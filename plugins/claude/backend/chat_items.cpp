@@ -284,6 +284,7 @@ void ChatList::Evict() {
         }
         last = FirstSeq_;
         OpenTools_.erase(last);
+        ImageDigests_.erase(last);
         Changed_.remove(last);
         Bytes_ -= Sizes_.front();
         Sizes_.pop_front();
