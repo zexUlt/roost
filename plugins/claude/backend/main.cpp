@@ -59,6 +59,11 @@ int main(int argc, char** argv) {
         "interrupt-gap-ms",
         "Milliseconds in which a second interrupt of a chat sends no Esc.",
         "ms");
+    const QCommandLineOption warmChatMs(
+        "warm-chat-ms",
+        "Milliseconds a closed chat stays loaded, with the adapter.", "ms");
+    const QCommandLineOption maxWarmChats(
+        "max-warm-chats", "How many closed chats stay loaded.", "n");
     const QCommandLineOption pasteSettleMs(
         "paste-settle-ms",
         "Milliseconds between the last pasted picture and the text of a send.",
@@ -125,7 +130,9 @@ int main(int argc, char** argv) {
                        acpTimeoutMs,
                        interruptGapMs,
                        pasteSettleMs,
-                       statusLineTimeoutMs});
+                       statusLineTimeoutMs,
+                       warmChatMs,
+                       maxWarmChats});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -188,6 +195,15 @@ int main(int argc, char** argv) {
         parser.value(acpTimeoutMs), options.Reading.Reader.Timeout);
     options.Reading.PasteSettle = roost::plugin::Milliseconds(
         parser.value(pasteSettleMs), options.Reading.PasteSettle);
+    options.Reading.WarmFor = roost::plugin::Milliseconds(
+        parser.value(warmChatMs), options.Reading.WarmFor);
+    if (parser.isSet(maxWarmChats)) {
+        bool ok = false;
+        const int count = parser.value(maxWarmChats).toInt(&ok);
+        if (ok && count >= 0) {
+            options.Reading.MaxWarmChats = static_cast<std::size_t>(count);
+        }
+    }
     options.Reading.StatusLineTimeout = roost::plugin::Milliseconds(
         parser.value(statusLineTimeoutMs), options.Reading.StatusLineTimeout);
     // The managed settings of an organisation: the system path, or the one of

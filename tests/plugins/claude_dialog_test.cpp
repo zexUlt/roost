@@ -639,6 +639,35 @@ private slots:
         QVERIFY(helper->readAllStandardOutput().isEmpty());
     }
 
+    // The closed chat stays loaded (warm), but a dialog is of an open chat: the
+    // one that waited ended with the close, and a new request is no one's.
+    void AWarmChatHasNoDialog() {
+        QVERIFY(OpenChat());
+        const auto first =
+            OpenDialog(Request("Bash", {{"command", "npm test"}}));
+        QVERIFY(first);
+        QVERIFY(
+            Backend_.Run("claude.chat.close", QJsonObject{{"session", "s1"}})
+                .contains("result"));
+        QVERIFY(Finished(*first));
+        QVERIFY(first->readAllStandardOutput().isEmpty());
+        const auto second = StartHelper(Path("roostd.sock"),
+                                        Request("Bash", {{"command", "ls"}}));
+        QVERIFY(Finished(*second));
+        QCOMPARE(second->exitCode(), 0);
+        QVERIFY(second->readAllStandardOutput().isEmpty());
+        QVERIFY(Backend_.Dialog().isEmpty());
+        // Opened again, the chat has no card of the old dialog.
+        const QJsonObject reopened =
+            Backend_.Run("claude.chat.open", QJsonObject{{"session", "s1"}});
+        QVERIFY(reopened.contains("result"));
+        QVERIFY(!reopened.value("result")
+                     .toObject()
+                     .value("status")
+                     .toObject()
+                     .contains("dialog"));
+    }
+
     // A request of a session with no open chat is no one's: no output, at once.
     void ARequestOfAnotherSessionGetsNoOutput() {
         QVERIFY(OpenChat());

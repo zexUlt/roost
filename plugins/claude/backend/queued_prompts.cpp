@@ -241,8 +241,14 @@ void QueuedPrompts::Feed(QByteArrayView line) {
         if (blocks.isEmpty()) {
             return;
         }
-        Prompts_.push_back(
-            {.Uuid = uuid, .Blocks = std::move(blocks), .Keys = {}});
+        // Claude Code 2.1.3xx writes `source_uuid` on the attachment, and the
+        // adapter then gives the prompt as `user_message_chunk` under that id
+        // (not the uuid of the record): the prompt is shown once only if both
+        // use the same id.
+        const QString source = attachment.value(Key("source_uuid")).toString();
+        Prompts_.push_back({.Uuid = source.isEmpty() ? uuid : source,
+                            .Blocks = std::move(blocks),
+                            .Keys = {}});
         // shortcut: a prompt of a branch that a rewind dropped is shown too,
         // as the chain of `parentUuid` is not built; do it if a rewind shows
         // up in practice.

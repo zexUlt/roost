@@ -247,7 +247,12 @@ jobs:
             # A selection of the bench alone is empty now.
             args+=(--no-tests=ignore)
           fi
-          ctest --preset ${{ matrix.preset }} "${args[@]}"
+          # As many tests at once as the runner has cores (the preset says 3,
+          # for a laptop), one more on macOS, whose runner has 3.
+          jobs=$(getconf _NPROCESSORS_ONLN)
+          if [ "$RUNNER_OS" = macOS ]; then jobs=$((jobs + 1)); fi
+          echo "Tests at once: $jobs"
+          ctest --preset ${{ matrix.preset }} --parallel "$jobs" "${args[@]}"
         env:
           ROOST_FRAME_BUDGET: report
           TESTS_ONLY: ${{ needs.changes.outputs.tests_only }}

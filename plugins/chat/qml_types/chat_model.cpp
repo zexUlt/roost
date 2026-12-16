@@ -16,9 +16,9 @@ namespace {
 // The roles are the fields ParseItem gives, in this order from Qt::UserRole.
 const QList<QByteArray>& roleNameList() {
     static const QList<QByteArray> NAMES = {
-        "seq",   "id",       "kind",      "at",        "text",   "level",
-        "name",  "toolKind", "title",     "input",     "status", "output",
-        "diffs", "parentId", "truncated", "imagePath", "entries"};
+        "seq",   "id",       "kind",      "at",        "text",    "level",
+        "name",  "toolKind", "title",     "input",     "status",  "output",
+        "diffs", "parentId", "truncated", "imagePath", "entries", "parts"};
     return NAMES;
 }
 
@@ -118,6 +118,8 @@ void ChatModel::refreshLastUser() {
     if (row != LastUserRow_ || text != LastUserText_) {
         LastUserRow_ = row;
         LastUserText_ = text;
+        LastUserShown_ =
+            row < 0 ? QString() : UserTextShown(last->value("parts").toList());
         emit lastUserChanged();
     }
 }
