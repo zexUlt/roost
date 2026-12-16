@@ -956,8 +956,10 @@ private slots:
         roost::Theme theme;
         theme.followFonts({{"uiFontSize", 26}});
         const QFontMetricsF metrics(theme.rowFont());
+        // The head is above the twelve lines, as in the terminal panel.
         QTRY_VERIFY_WITH_TIMEOUT(
-            least("minimumHeight") >= 2 * roost::Theme::panelPadding() +
+            least("minimumHeight") >= In("chatHead")->height() +
+                                          2 * roost::Theme::panelPadding() +
                                           12 * metrics.lineSpacing() &&
                 least("minimumWidth") >= 2 * roost::Theme::panelPadding() +
                                              32 * metrics.averageCharWidth(),

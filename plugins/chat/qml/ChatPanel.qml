@@ -90,7 +90,7 @@ FocusScope {
     // the font: a line of the input and the feed asks for the room of its
     // letters, so a large interface font makes the panel wider and taller.
     readonly property real minimumWidth: 2 * Roost.theme.panelPadding + Math.ceil(32 * panelMetrics.averageCharacterWidth)
-    readonly property real minimumHeight: 2 * Roost.theme.panelPadding + Math.ceil(12 * panelMetrics.lineSpacing)
+    readonly property real minimumHeight: head.height + 2 * Roost.theme.panelPadding + Math.ceil(12 * panelMetrics.lineSpacing)
 
     // Set by the loader before it destroys the panel (the owner is still
     // alive then): the session is closed while its commands have an owner.
