@@ -217,6 +217,11 @@ private:
     void Write(const QJsonObject& message) {
         Process_.write(QJsonDocument(message).toJson(QJsonDocument::Compact) +
                        '\n');
+        // QProcess writes one pipe buffer per event, and qWaitFor sleeps
+        // between events: a message of megabytes would take seconds to go.
+        while (Process_.bytesToWrite() > 0 &&
+               Process_.waitForBytesWritten(TIMEOUT_MS)) {
+        }
     }
 
     void OnOutput() {
