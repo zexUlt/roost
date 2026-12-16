@@ -1004,6 +1004,15 @@ private slots:
         QCOMPARE(QQmlProperty(handle, "color").read().value<QColor>(),
                  window->Singleton->theme()->textMuted());
 
+        // The list is still making delegates while the layout gives the area
+        // its height and the queued pin runs; a filter that shrinks the model
+        // then cancels a delegate that is being made for a row that is gone
+        // (Qt warns "DelegateModel::cancel: index out range", a failure).
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Area()->height(),
+            window->Area()->property("wantedHeight").toDouble(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->List()->property("pinQueued").toBool(), TIMEOUT_MS);
         // A filter that leaves a few lines: they fit, the bar is gone.
         QVERIFY(window->Model()->setProperty("text", "row 399"));
         QTRY_COMPARE_WITH_TIMEOUT(Rows(*window), 1, TIMEOUT_MS);
