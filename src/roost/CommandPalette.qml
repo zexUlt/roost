@@ -93,8 +93,9 @@ Popup {
     property var sessionRefs: []
     // The height of a palette row (design.md §18): 47, or the two lines of its
     // text and the paddings when the font is larger; the least the list may
-    // have.
-    readonly property real rowHeight: Math.max(47, Math.max(titleMetrics.height, keyMetrics.height) + sourceMetrics.height + 1 + 8)
+    // have. Both lines may hold a label of the meta font (the key, "captures
+    // input").
+    readonly property real rowHeight: Math.max(47, Math.max(titleMetrics.height, keyMetrics.height) + Math.max(sourceMetrics.height, keyMetrics.height) + 1 + 8)
     FontMetrics {
         id: titleMetrics
 
