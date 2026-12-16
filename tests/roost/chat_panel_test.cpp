@@ -2698,6 +2698,91 @@ private slots:
         QVERIFY(Calls("answer").isEmpty());
     }
 
+    void TheDialogCardsAreDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene : {"permission", "edit", "question", "plan",
+                                  "narrow", "bigfont", "focused"}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
+                << false << QString(scene);
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
+                << true << QString(scene);
+        }
+    }
+
+    // The cards for a person to look at (ROOST_TEST_SNAPSHOTS names the
+    // directory); it checks only that the scene is there.
+    void TheDialogCardsAreDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (scene == "bigfont") {
+            settings["uiFontSize"] = 32.5;
+            settings["terminalFont"] = QJsonObject{{"size", 32.5}};
+        }
+        QVERIFY(WriteSettings(settings));
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (scene == "narrow") {
+            Window()->resize(360, Window()->height());
+        }
+        QJsonObject dialog = PermissionDialog();
+        if (scene == "edit") {
+            dialog = {
+                {"id", "3"},
+                {"kind", "permission"},
+                {"tool", "Edit"},
+                {"summary", "src/core/pty.cpp"},
+                {"suggestions", QJsonArray{"mode acceptEdits"}},
+                {"diffs",
+                 QJsonArray{QJsonObject{
+                     {"path", "src/core/pty.cpp"},
+                     {"oldText", "#include <pty.h>\nint a;\n"},
+                     {"newText", "#include <util.h>\nint a;\nint b;\n"}}}}};
+        } else if (scene == "question" || scene == "bigfont") {
+            dialog = QuestionDialog();
+        } else if (scene == "plan") {
+            dialog = {{"id", "4"},
+                      {"kind", "plan"},
+                      {"tool", "ExitPlanMode"},
+                      {"plan", "1. Read the code\n2. Change it\n3. Test it"}};
+        }
+        if (scene == "focused") {
+            In("chatInput")->forceActiveFocus();
+        }
+        ShowDialog(dialog, 2);
+        if (scene == "focused") {
+            // Tab from the card to its first button.
+            QTest::keyClick(Window(), Qt::Key_Tab);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                In("chatDialogMessage")->hasActiveFocus() ||
+                    In("chatDialogAllow")->hasActiveFocus(),
+                TIMEOUT_MS);
+            if (In("chatDialogMessage")->hasActiveFocus()) {
+                QTest::keyClick(Window(), Qt::Key_Tab);
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(In("chatDialogAllow")->hasActiveFocus(),
+                                     TIMEOUT_MS);
+        }
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(
+            Window(),
+            QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
+    }
+
     void SendIsOffWhileTheSessionIsBlocked() {
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
               {"send", Result(QJsonValue())}});
