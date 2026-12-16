@@ -54,6 +54,10 @@ bool IsDecisionFor(const QJsonObject& request, const QJsonObject& output) {
     if (behavior != K("allow") && behavior != K("deny")) {
         return false;
     }
+    // A message is the reason of a denial, not of an allow.
+    if (behavior == K("allow") && decision.contains(K("message"))) {
+        return false;
+    }
     if (behavior == K("deny") && (decision.contains(K("updatedInput")) ||
                                   decision.contains(K("updatedPermissions")))) {
         return false;
@@ -78,6 +82,29 @@ bool IsDecisionFor(const QJsonObject& request, const QJsonObject& output) {
         QJsonObject given = decision.value(K("updatedInput")).toObject();
         QJsonObject asked = request.value(K("tool_input")).toObject();
         if (request.value(K("tool_name")).toString() == K("AskUserQuestion")) {
+            // The answers: strings by exactly the questions that were asked.
+            if (given.contains(K("answers"))) {
+                if (!given.value(K("answers")).isObject()) {
+                    return false;
+                }
+                QStringList questions;
+                for (const QJsonValue& one :
+                     asked.value(K("questions")).toArray()) {
+                    questions.append(
+                        one.toObject().value(K("question")).toString());
+                }
+                const QJsonObject answers =
+                    given.value(K("answers")).toObject();
+                if (answers.size() != questions.size()) {
+                    return false;
+                }
+                for (auto it = answers.begin(); it != answers.end(); ++it) {
+                    if (!it.value().isString() ||
+                        !questions.contains(it.key())) {
+                        return false;
+                    }
+                }
+            }
             given.remove(K("answers"));
             asked.remove(K("answers"));
         }

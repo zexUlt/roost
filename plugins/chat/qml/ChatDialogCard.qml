@@ -9,7 +9,7 @@ import Roost.Api
 // questions of AskUserQuestion with their options, or the plan of ExitPlanMode.
 // `dialog` is `ChatModel.dialog`; a card with no `kind` is not shown.
 //
-// The card only tells the person's choice in `answered(answer)`, as the backend
+// The card only tells the person's choice in `answered(dialog, answer)`, as the backend
 // takes it (claude.chat.answer): {choice: allow | allowAlways | deny, message?},
 // {choice: submit, answers: {<question>: <text>}} or {choice: approve |
 // keepPlanning, message?}. Nothing is chosen by default and no key is bound to
@@ -43,7 +43,15 @@ FocusScope {
     property var otherText: ({})
     property var otherOn: ({})
 
-    signal answered(var answer)
+    // A card that swaps to another dialog under the mouse can take a click aimed
+    // at the old one: the buttons stay off this long after a swap (as a browser
+    // keeps a permission prompt off for a moment).
+    property int swapGuardMs: 500
+    property bool guarded: false
+    property string shownId: ""
+
+    // `dialog` is the id the card showed when the person chose.
+    signal answered(string dialog, var answer)
 
     visible: kind !== ""
     activeFocusOnTab: true
@@ -64,6 +72,18 @@ FocusScope {
         otherText = {};
         otherOn = {};
         message.text = "";
+        guarded = shownId !== "" && dialogId !== "";
+        shownId = dialogId;
+        if (guarded) {
+            guardTimer.restart();
+        }
+    }
+
+    Timer {
+        id: guardTimer
+
+        interval: root.swapGuardMs
+        onTriggered: root.guarded = false
     }
 
     // What the person chose for question `index`, as the text of the answer.
@@ -111,7 +131,7 @@ FocusScope {
     }
 
     function choose(choice) {
-        if (busy) {
+        if (busy || guarded) {
             return;
         }
         const answer = {
@@ -120,18 +140,18 @@ FocusScope {
         if (message.text.trim() !== "") {
             answer.message = message.text.trim();
         }
-        answered(answer);
+        answered(dialogId, answer);
     }
 
     function submit() {
-        if (busy || !complete) {
+        if (busy || guarded || !complete) {
             return;
         }
         const answers = {};
         for (let i = 0; i < questions.length; ++i) {
             answers[questions[i].question] = answerOf(i);
         }
-        answered({
+        answered(dialogId, {
             "choice": "submit",
             "answers": answers
         });
@@ -396,7 +416,7 @@ FocusScope {
                 RoostButton {
                     objectName: "chatDialogAllow"
                     visible: root.kind === "permission"
-                    enabled: !root.busy
+                    enabled: !root.busy && !root.guarded
                     text: "Allow"
                     variant: "primary"
                     onClicked: root.choose("allow")
@@ -405,7 +425,7 @@ FocusScope {
                 RoostButton {
                     objectName: "chatDialogAllowAlways"
                     visible: root.kind === "permission" && root.suggestions.length > 0
-                    enabled: !root.busy
+                    enabled: !root.busy && !root.guarded
                     text: "Allow always"
                     onClicked: root.choose("allowAlways")
                 }
@@ -413,7 +433,7 @@ FocusScope {
                 RoostButton {
                     objectName: "chatDialogDeny"
                     visible: root.kind === "permission"
-                    enabled: !root.busy
+                    enabled: !root.busy && !root.guarded
                     text: "Deny"
                     onClicked: root.choose("deny")
                 }
@@ -421,7 +441,7 @@ FocusScope {
                 RoostButton {
                     objectName: "chatDialogSubmit"
                     visible: root.kind === "question"
-                    enabled: !root.busy && root.complete
+                    enabled: !root.busy && !root.guarded && root.complete
                     text: "Submit"
                     variant: "primary"
                     onClicked: root.submit()
@@ -430,7 +450,7 @@ FocusScope {
                 RoostButton {
                     objectName: "chatDialogApprove"
                     visible: root.kind === "plan"
-                    enabled: !root.busy
+                    enabled: !root.busy && !root.guarded
                     text: "Approve"
                     variant: "primary"
                     onClicked: root.choose("approve")
@@ -439,7 +459,7 @@ FocusScope {
                 RoostButton {
                     objectName: "chatDialogKeepPlanning"
                     visible: root.kind === "plan"
-                    enabled: !root.busy
+                    enabled: !root.busy && !root.guarded
                     text: "Keep planning"
                     onClicked: root.choose("keepPlanning")
                 }

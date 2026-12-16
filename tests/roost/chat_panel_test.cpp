@@ -2930,6 +2930,33 @@ private slots:
         QCOMPARE(Calls("answer").size(), 1);
     }
 
+    // A second dialog replaces the card under the mouse: a click right after
+    // the swap answers nothing, and a click after the guard answers the dialog
+    // the card shows, with its id.
+    void ACardThatSwapsDoesNotTakeAClickAimedAtTheOldDialog() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))},
+              {"answer", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(PermissionDialog("A"), 2);
+        // Long, so that the check below is not a race against the guard.
+        Card()->setProperty("swapGuardMs", 3000);
+        ShowDialog(PermissionDialog("B"), 3);
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("dialogId").toString(),
+                                  QString("B"), TIMEOUT_MS);
+        QVERIFY(!Enabled("chatDialogAllow"));
+        Click(In("chatDialogAllow"));
+        Barrier();
+        QVERIFY(Calls("answer").isEmpty());
+
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogAllow"), TIMEOUT_MS);
+        Click(In("chatDialogAllow"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 1, TIMEOUT_MS);
+        QCOMPARE(LastAnswer().value("dialog").toString(), QString("B"));
+    }
+
     void TheDialogCardsAreDrawnInTheLightAndTheDarkTheme_data() {
         QTest::addColumn<bool>("dark");
         QTest::addColumn<QString>("scene");

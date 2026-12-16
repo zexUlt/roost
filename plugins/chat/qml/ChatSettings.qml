@@ -360,6 +360,16 @@ Item {
                     text: root.dialogBusy ? (root.dialogState === "installed" ? "Removing\u2026" : "Installing\u2026") : root.dialogState === "installed" ? "Remove" : root.dialogState === "stale" ? "Reinstall" : "Install"
                     onClicked: root.runDialogPlugin(root.dialogState === "installed" ? "remove" : "install")
                 }
+
+                // A plugin whose helper is gone can be taken away, not only
+                // put back.
+                RoostButton {
+                    objectName: "chatDialogsRemove"
+                    visible: root.dialogState === "stale"
+                    enabled: !root.dialogBusy
+                    text: "Remove"
+                    onClicked: root.runDialogPlugin("remove")
+                }
             }
         }
 

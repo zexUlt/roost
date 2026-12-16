@@ -899,16 +899,16 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
         }
         const QString copy =
             Options_.Chat.DataDir + QStringLiteral("/claude-plugin");
-        if (const auto prepared = PrepareMarketplace(
-                Options_.Marketplace,
-                HookCommand(Options_.DialogHook, Options_.AppImage), copy);
-            !prepared) {
-            reply(Failed(prepared.error()));
-            return;
-        }
-        // Taken away first, so that a reinstall replaces the copy of an
-        // earlier install (a stale one) and not keeps it.
-        takeAway([=](QString) {
+        // The copy is rewritten only after the old install is gone: Claude
+        // still reads the old one while the plugin is installed.
+        const auto install = [=, this]() {
+            if (const auto prepared = PrepareMarketplace(
+                    Options_.Marketplace,
+                    HookCommand(Options_.DialogHook, Options_.AppImage), copy);
+                !prepared) {
+                reply(Failed(prepared.error()));
+                return;
+            }
             run({QStringLiteral("plugin"), QStringLiteral("marketplace"),
                  QStringLiteral("add"), copy},
                 QStringLiteral("plugin marketplace add"),
@@ -924,6 +924,26 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
                             readBack(installed ? QString()
                                                : installed.error().Message);
                         });
+                });
+        };
+        // Taken away first, so that a reinstall replaces the copy of an
+        // earlier install (a stale one) and not keeps it. A failure of the
+        // uninstall is normal when nothing was installed; it stops the install
+        // only when the plugin is still there.
+        takeAway([=](QString problem) {
+            if (problem.isEmpty()) {
+                install();
+                return;
+            }
+            run({QStringLiteral("plugin"), QStringLiteral("list"),
+                 QStringLiteral("--json")},
+                QStringLiteral("plugin list"),
+                [=](jsonrpc::Result result, QByteArray output) {
+                    if (result && PluginInstalled(output) == true) {
+                        readBack(problem);
+                        return;
+                    }
+                    install();
                 });
         });
     });

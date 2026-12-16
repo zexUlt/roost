@@ -171,7 +171,14 @@ std::optional<QJsonObject> CardOfRequest(const QJsonObject& request) {
         card.insert(K("plan"),
                     Whole(input.value(K("plan")).toString(), tooLong));
     }
-    if (tooLong) {
+    qsizetype total = summary.size() +
+                      card.value(K("description")).toString().size() +
+                      card.value(K("plan")).toString().size();
+    for (const QJsonValue& diff : diffs) {
+        total += diff.toObject().value(K("oldText")).toString().size() +
+                 diff.toObject().value(K("newText")).toString().size();
+    }
+    if (tooLong || total > MAX_CARD_TOTAL) {
         return std::nullopt;
     }
     return card;
@@ -265,16 +272,18 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
     }
     QDir(target).removeRecursively();
     // The command goes through a shell: every word in single quotes, then the
-    // whole escaped for the JSON string it sits in.
+    // whole written as the JSON string it sits in.
     QStringList quoted;
     for (const QString& word : command) {
         QString one = word;
         one.replace(u'\'', QStringLiteral("'\\''"));
         quoted.append(u'\'' + one + u'\'');
     }
-    QString shell = quoted.join(u' ');
-    shell.replace(u'\\', QStringLiteral("\\\\"));
-    shell.replace(u'"', QStringLiteral("\\\""));
+    // A one-element array minus its brackets is the escaped, quoted string.
+    const QByteArray literal = QJsonDocument(QJsonArray{quoted.join(u' ')})
+                                   .toJson(QJsonDocument::Compact)
+                                   .mid(1)
+                                   .chopped(1);
     QDirIterator files(source, QDir::Files | QDir::Hidden,
                        QDirIterator::Subdirectories);
     while (files.hasNext()) {
@@ -288,7 +297,7 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
                 QStringLiteral("cannot read %1 or write %2").arg(path, target));
         }
         QByteArray content = in.readAll();
-        content.replace("\"@HOOK_COMMAND@\"", ('"' + shell + '"').toUtf8());
+        content.replace("\"@HOOK_COMMAND@\"", literal);
         QFile out(destination);
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
             out.write(content) != content.size()) {

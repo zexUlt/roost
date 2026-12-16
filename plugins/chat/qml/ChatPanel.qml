@@ -55,7 +55,7 @@ FocusScope {
     property bool answeringDialog: false
     property string dialogError: ""
 
-    function answerDialog(answer) {
+    function answerDialog(dialogId, answer) {
         if (chat === null || openedRef === null || answeringDialog || Roost.commands === null) {
             return;
         }
@@ -65,7 +65,7 @@ FocusScope {
         const ref = openedRef;
         Roost.commands.run(ref.agent + ".chat.answer", {
             "session": ref.id,
-            "dialog": model.dialog.id,
+            "dialog": dialogId,
             "answer": answer
         }, error => {
             if (chat !== model) {
@@ -152,7 +152,7 @@ FocusScope {
     readonly property bool dialogOpen: state === "blocked" && chat !== null && !!chat.detail
     readonly property string dialogText: {
         if (chat !== null && chat.dialog.id !== undefined) {
-            return "Answer above or in the terminal";
+            return "Answer above";
         }
         const detail = chat ? chat.detail : "";
         return detail === "permission prompt" ? "Claude asks for permission in the terminal" : detail === "input needed" ? "Claude asks a question in the terminal" : "A dialog is open in the terminal";
@@ -1150,7 +1150,7 @@ FocusScope {
                         colorOf: kind => root.diffColor(kind)
                         busy: root.answeringDialog
                         error: root.dialogError
-                        onAnswered: answer => root.answerDialog(answer)
+                        onAnswered: (dialog, answer) => root.answerDialog(dialog, answer)
                         onDialogIdChanged: {
                             // The card takes the keyboard only from a chat that
                             // had it: no focus stealing.

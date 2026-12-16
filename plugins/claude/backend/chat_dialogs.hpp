@@ -19,10 +19,14 @@ namespace roost::claude {
 // request with a longer one gets no card: Allow would allow what the card does
 // not show.
 inline constexpr int MAX_CARD_TEXT = 20'000;
+// The longest text of the whole card (the sum of its fields): a MultiEdit of
+// five big edits fits every field and still makes a card that takes seconds to
+// draw. Over it: no card, as for a field.
+inline constexpr int MAX_CARD_TOTAL = 50'000;
 
 // The card of a `PermissionRequest` input, or nullopt when the input is not
 // one (no `session_id`, `tool_name` or `tool_input` object) or has a text over
-// MAX_CARD_TEXT:
+// MAX_CARD_TEXT or texts over MAX_CARD_TOTAL together:
 //   {kind: permission | question | plan, tool, summary, description?,
 //    noSandbox?, inBackground? (a Bash with those flags on),
 //    diffs?: [{path, oldText, newText}],

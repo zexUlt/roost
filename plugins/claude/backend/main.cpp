@@ -170,9 +170,9 @@ int main(int argc, char** argv) {
     // adapter on macOS, in bin/ on Linux (design.md §8); the marketplace is
     // in the directory of the plugin, where roostd starts the backend.
     options.DialogHook = parser.value(dialogHook);
+    const QString here =
+        QFileInfo(QCoreApplication::applicationFilePath()).canonicalPath();
     if (!parser.isSet(dialogHook)) {
-        const QString here =
-            QFileInfo(QCoreApplication::applicationFilePath()).canonicalPath();
         for (const QString& candidate :
              {here + QStringLiteral("/roost-claude-hook"),
               here + QStringLiteral("/../../../../../bin/roost-claude-hook")}) {
@@ -182,9 +182,16 @@ int main(int argc, char** argv) {
             }
         }
     }
-    options.AppImage = parser.isSet(appImage)
-                           ? parser.value(appImage)
-                           : qEnvironmentVariable("APPIMAGE");
+    // An $APPIMAGE of another app's environment does not count: this backend
+    // has to run inside $APPDIR (as DaemonLauncher::CommandFor checks; the
+    // plugin does not link roost_core for five lines).
+    const QString appDir = QDir::cleanPath(qEnvironmentVariable("APPDIR"));
+    const bool inAppImage =
+        !qEnvironmentVariable("APPDIR").isEmpty() &&
+        (here == appDir || here.startsWith(appDir + QLatin1Char('/')));
+    options.AppImage = parser.isSet(appImage) ? parser.value(appImage)
+                       : inAppImage           ? qEnvironmentVariable("APPIMAGE")
+                                              : QString();
     options.Marketplace =
         parser.isSet(marketplace)
             ? parser.value(marketplace)

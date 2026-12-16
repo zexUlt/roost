@@ -5674,6 +5674,31 @@ private slots:
             (QJsonObject{{"action", "install"}}), TIMEOUT_MS);
     }
 
+    // The stale plugin can also be removed: a second button, only in that
+    // state.
+    void ThePluginOfTheDialogsWithAMissingHelperCanBeRemoved() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(testing::WriteChatAnswers(
+            ClaudeDir(),
+            {{"runtime",
+              QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+             {"dialogPlugin",
+              QJsonObject{{"result", QJsonObject{{"state", "stale"}}}}}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatDialogsRemove") != nullptr &&
+                window->Find("chatDialogsRemove")->isVisible(),
+            TIMEOUT_MS);
+        Click(*window, window->Find("chatDialogsRemove"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "dialogPlugin")
+                .last()
+                .value("args")
+                .toObject(),
+            (QJsonObject{{"action", "remove"}}), TIMEOUT_MS);
+    }
+
     // The download is in words, as the one of an update: the percent of the
     // bytes that came. Cancel stops it, and the page follows the events.
     void TheChatPageShowsTheDownloadAndCancelsIt() {
