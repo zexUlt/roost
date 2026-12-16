@@ -26,6 +26,12 @@
 //   {newSession: "error"?,      `session/new` answers an error, else a session
 //                               `quota-session-<n>` (the n-th, over all runs)
 //    hangNew: true?,            `session/new` is never answered
+//    commands: [command...]?,   the `availableCommands` of the `session/update`
+//                               that follows the answer to `session/new`
+//                               (AvailableCommand of ACP: {name, description,
+//                               input: {hint}|null}); absent: a list of the
+//                               shapes claude-agent-acp 0.117.1 gives, with an
+//                               MCP prompt in it; `noCommands: true`: no update
 //    stderr: line?,             the second adapter writes it at `initialize`
 //    noCapability: true?,       `initialize` has no `agentCapabilities.quota`
 //    steps: [step...]}          the n-th `quota/status` (over all runs) does
@@ -308,9 +314,46 @@ void NewSession(const QJsonValue& id) {
                                          {"message", "cannot start claude"}}}});
         return;
     }
-    Reply(id, {{"result",
-                QJsonObject{{"sessionId",
-                             QStringLiteral("quota-session-%1").arg(n)}}}});
+    const QString session = QStringLiteral("quota-session-%1").arg(n);
+    Reply(id, {{"result", QJsonObject{{"sessionId", session}}}});
+    const QJsonObject control = ReadJson("quota.json");
+    if (control.value("noCommands").toBool()) {
+        return;
+    }
+    // The shapes of the update of claude-agent-acp 0.117.1
+    // (src/slash-commands.ts, getAvailableSlashCommands): a command with an
+    // argument hint has `input: {hint}`, one without it `input: null`; an MCP
+    // prompt is `mcp:<server>:<prompt>`; `/mcp` is the adapter's own.
+    const QJsonArray commands =
+        control.contains("commands")
+            ? control.value("commands").toArray()
+            : QJsonArray{
+                  QJsonObject{
+                      {"name", "compact"},
+                      {"description",
+                       "Clear conversation history but "
+                       "keep a summary in context"},
+                      {"input", QJsonObject{{"hint", "<instructions>"}}}},
+                  QJsonObject{{"name", "context"},
+                              {"description", "Show current context usage"},
+                              {"input", QJsonValue::Null}},
+                  QJsonObject{{"name", "mcp:srv:prompt"},
+                              {"description", "A prompt of an MCP server"},
+                              {"input", QJsonValue::Null}},
+                  QJsonObject{{"name", "mcp"},
+                              {"description", "Manage MCP servers"},
+                              {"input", QJsonValue::Null}}};
+    Out(QJsonDocument(
+            QJsonObject{
+                {"jsonrpc", "2.0"},
+                {"method", "session/update"},
+                {"params",
+                 QJsonObject{{"sessionId", session},
+                             {"update",
+                              QJsonObject{{"sessionUpdate",
+                                           "available_commands_update"},
+                                          {"availableCommands", commands}}}}}})
+            .toJson(QJsonDocument::Compact));
 }
 
 void QuotaStatus(const QJsonValue& id) {

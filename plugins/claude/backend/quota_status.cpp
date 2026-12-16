@@ -93,6 +93,13 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
                 if (method == QStringLiteral("quota/status_update") &&
                     !Session_.isEmpty()) {
                     SetLimits(ParseQuotaStatus(params, Options_.Now()));
+                } else if (method == QStringLiteral("session/update")) {
+                    // Claude Code lists its commands after `session/new`, and
+                    // again when they change; the one session is the only
+                    // source of updates here.
+                    if (auto commands = ParseAvailableCommands(params)) {
+                        Commands_ = std::move(*commands);
+                    }
                 }
             });
 }
@@ -182,6 +189,7 @@ void QuotaWatcher::Reset(bool unexpected) {
     RestartTimer_.stop();
     Request_ = 0;
     Session_.clear();
+    Commands_.clear();
     SetLimits({});
     if (unexpected) {
         ScheduleRestart();

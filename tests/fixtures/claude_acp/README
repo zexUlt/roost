@@ -42,3 +42,12 @@ once per chat (a warning with the name of the kind and no content), so a new
 Claude Code shows in the log panel before it shows in a bug. Recapturing
 changes the cursors of every `*.updates.ndjson` (they are random per run); copy
 only the files of the cases that changed.
+
+skill_listing.jsonl is written by hand, not captured: three `attachment`
+records of type `skill_listing` with the keys of the real one of Claude Code
+2.1.346 (`content`, `skillCount`, `isInitial`, `names`, `digests`) and the
+envelope of the records in record_zoo. The skill names, descriptions and
+digests are made up; `content` has the real form, a line `- <name>: <text>`
+for each skill. The first record is an initial listing, the second one a
+later one (`isInitial` false), the third one an initial one again. It is read
+by the backend itself, not by the adapter, so there is no `.updates.ndjson`.
