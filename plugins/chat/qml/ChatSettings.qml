@@ -14,6 +14,13 @@ import Roost.Api
 // reconnect, and follows the event `claude.chat.runtime`. The panel chat.view
 // shows one line of it and sends the person here. No plugin claude, no section.
 //
+// Then "Dialogs": the plugin `roost` of Claude Code with a PermissionRequest
+// hook, which lets the chat answer the permission, question and plan dialogs of
+// a session (07-agent-adapters.md, "Диалоги в чате"). Install and Remove run
+// only on a click; the state is read from `claude plugin list` through the
+// backend (`claude.chat.dialogPlugin`) when the page is first shown, never
+// assumed.
+//
 // Below, one switch, off by default, that picks what a session opens in, the
 // agent's own TUI or the panel chat.view. The window reads the value and swaps
 // the view of the terminal slot of the default layout (roost/shell.cpp).
@@ -44,6 +51,16 @@ Item {
     // A `setup` is sent and its event has not come: a second press (a double
     // click, a double Enter) is the same answer, not a new one.
     property bool answering: false
+
+    // The state of the plugin of the dialogs: "installed", "absent", or ""
+    // while it is not read or could not be.
+    property string dialogState: ""
+    // Install or Remove is running.
+    property bool dialogBusy: false
+    // Why the last read, Install or Remove failed or was incomplete.
+    property string dialogError: ""
+    // Counts the runs: the answer of an earlier one is dropped.
+    property int dialogGeneration: 0
 
     readonly property string runtimeState: runtime && typeof runtime.state === "string" ? runtime.state : ""
     readonly property bool known: ["consent", "declined", "installing", "failed", "ready"].indexOf(runtimeState) >= 0
@@ -111,6 +128,37 @@ Item {
         });
     }
 
+    // action: status, install or remove. The result is the state read back from
+    // `claude plugin list`; a `problem` in it is a step that failed.
+    function runDialogPlugin(action) {
+        if (Roost.commands === null || !Roost.connected || (dialogBusy && action !== "status")) {
+            return;
+        }
+        const mine = ++dialogGeneration;
+        dialogBusy = action !== "status";
+        if (action !== "status") {
+            dialogError = "";
+        }
+        Roost.commands.run(agent + ".chat.dialogPlugin", {
+            "action": action
+        }, (error, result) => {
+            if (mine !== dialogGeneration) {
+                return;
+            }
+            dialogBusy = false;
+            if (error) {
+                dialogState = "";
+                dialogError = errorText(error);
+            } else if (result && typeof result.state === "string") {
+                dialogState = result.state;
+                dialogError = result.problem ? String(result.problem) : "";
+            }
+            if (dialogError !== "") {
+                Accessible.announce(dialogError, Accessible.Assertive);
+            }
+        });
+    }
+
     // On a window, and shown: an item with no parent counts as visible, and the
     // window puts the page in its place only after it is made.
     readonly property bool onScreen: visible && Window.window !== null
@@ -120,6 +168,7 @@ Item {
         if (!asked && onScreen) {
             asked = true;
             readRuntime();
+            runDialogPlugin("status");
         }
     }
 
@@ -283,6 +332,37 @@ Item {
         }
 
         SettingsGroup {
+            objectName: "chatDialogsSection"
+            visible: root.dialogState !== "" || root.dialogError !== ""
+            title: "Dialogs"
+
+            SettingsRow {
+                id: dialogRow
+
+                title: "Answer dialogs in the chat"
+                help: (root.dialogState === "installed" ? "Installed in Claude Code. " : "Not installed. ") + "Permission requests, questions and plans of Claude sessions show as cards in the chat; without the plugin they are answered in the terminal. Running sessions get it on their next start."
+                helpName: "chatDialogsText"
+                footer: Label {
+                    objectName: "chatDialogsError"
+                    Layout.fillWidth: true
+                    visible: root.dialogError !== ""
+                    text: root.dialogError
+                    font: Roost.theme.metaFont
+                    color: Roost.theme.error
+                    wrapMode: Text.Wrap
+                }
+
+                RoostButton {
+                    objectName: "chatDialogsAction"
+                    enabled: !root.dialogBusy
+                    variant: root.dialogState === "installed" ? "normal" : "primary"
+                    text: root.dialogBusy ? (root.dialogState === "installed" ? "Removing\u2026" : "Installing\u2026") : root.dialogState === "installed" ? "Remove" : "Install"
+                    onClicked: root.runDialogPlugin(root.dialogState === "installed" ? "remove" : "install")
+                }
+            }
+        }
+
+        SettingsGroup {
             title: "Sessions"
 
             SettingsRow {
@@ -316,6 +396,7 @@ Item {
         function onConnectedChanged() {
             if (Roost.connected && root.asked) {
                 root.readRuntime();
+                root.runDialogPlugin("status");
             }
         }
     }

@@ -21,6 +21,7 @@
 #include <limits>
 #include <utility>
 
+#include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/queued_prompts.hpp"
 #include "common/backend_process.hpp"
 
@@ -309,6 +310,17 @@ struct ChatSessions::Chat {
     qint64 LastMilliseconds = 0;
     std::vector<Reply> Waiters;
     QJsonObject LastStatus;
+    // The card of the hook's request that waits for the person. `Seen`: the
+    // listing has shown the dialog open since, so that its end is told by the
+    // listing and not by the one that was older than the request.
+    struct PendingDialog {
+        QString Id;
+        QJsonObject Request;
+        QJsonObject Card;
+        Reply Settle;
+        bool Seen = false;
+    };
+    std::optional<PendingDialog> Dialog;
 };
 
 ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
@@ -411,6 +423,11 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     }
     if (!chat.Problem.isEmpty()) {
         status.insert(Key("problem"), chat.Problem);
+    }
+    if (chat.Present && chat.Dialog) {
+        QJsonObject card = chat.Dialog->Card;
+        card.insert(Key("id"), chat.Dialog->Id);
+        status.insert(Key("dialog"), card);
     }
     // From the transcript, as the last read left it.
     if (!chat.Queued.Model().isEmpty()) {
@@ -775,6 +792,7 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
 void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     if (found == nullptr) {
         chat.Present = false;
+        EndDialog(chat);
         PublishStatus(chat);
         return;
     }
@@ -785,6 +803,14 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     chat.State = found->State;
     chat.WaitingFor = found->WaitingFor;
     chat.Status = found->Status;
+    if (chat.Dialog) {
+        if (DialogOpen(chat.WaitingFor, chat.Status)) {
+            chat.Dialog->Seen = true;
+        } else if (chat.Dialog->Seen) {
+            // Answered in the terminal: the hook waits for nothing now.
+            EndDialog(chat);
+        }
+    }
     if (changed) {
         // Another file: the cursor, the answer that is on its way and the
         // path are the old one's.
@@ -920,6 +946,7 @@ bool ChatSessions::Close(const QString& id) {
     }
     ++chat.Generation;
     AnswerWaiters(chat);
+    EndDialog(chat);
     Reader_.Forget(chat.TranscriptId);
     Chats_.erase(it);
     SyncWatcher();
@@ -927,6 +954,63 @@ bool ChatSessions::Close(const QString& id) {
         Reader_.Stop();
     }
     return true;
+}
+
+void ChatSessions::EndDialog(Chat& chat) {
+    if (!chat.Dialog) {
+        return;
+    }
+    const Reply settle = std::move(chat.Dialog->Settle);
+    chat.Dialog.reset();
+    settle(QJsonValue());
+    PublishStatus(chat);
+}
+
+void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
+    const std::optional<QJsonObject> card = CardOfRequest(request);
+    if (!card) {
+        reply(QJsonValue());
+        return;
+    }
+    const QString transcript = request.value(Key("session_id")).toString();
+    for (auto& [id, chat] : Chats_) {
+        if (chat->TranscriptId != transcript || chat->Opens <= 0 ||
+            !chat->Present) {
+            continue;
+        }
+        if (chat->Dialog) {
+            reply(QJsonValue());
+            return;
+        }
+        chat->Dialog = Chat::PendingDialog{
+            QString::number(++NextDialog_), request, *card, std::move(reply),
+            DialogOpen(chat->WaitingFor, chat->Status)};
+        PublishStatus(*chat);
+        Host_.PollSoon();
+        return;
+    }
+    reply(QJsonValue());
+}
+
+void ChatSessions::Answer(const QString& id, const QString& dialog,
+                          const QJsonObject& answer, Reply reply) {
+    const auto it = Chats_.find(id);
+    if (it == Chats_.end() || !it->second->Dialog ||
+        it->second->Dialog->Id != dialog) {
+        reply(InvalidParams(QStringLiteral("the dialog is gone")));
+        return;
+    }
+    Chat& chat = *it->second;
+    const auto decision = DecisionOfAnswer(chat.Dialog->Request, answer);
+    if (!decision) {
+        reply(InvalidParams(decision.error()));
+        return;
+    }
+    const Reply settle = std::move(chat.Dialog->Settle);
+    chat.Dialog.reset();
+    settle(*decision);
+    PublishStatus(chat);
+    reply(QJsonValue());
 }
 
 jsonrpc::Result ChatSessions::History(const QJsonObject& args) {

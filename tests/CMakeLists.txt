@@ -718,6 +718,18 @@ target_compile_definitions(claude_chat_reader_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_dependencies(claude_chat_reader_test claude-adapter fake_acp_adapter)
 
+# The dialogs of a session answered in the chat: the real helper of the hook,
+# the real adapter behind a fake `claude`, the test as roostd.
+roost_add_qt_test(claude_dialog_test plugins/claude_dialog_test.cpp
+    claude_adapter_lib)
+target_compile_definitions(claude_dialog_test PRIVATE
+    CLAUDE_ADAPTER_PATH="$<TARGET_FILE:claude-adapter>"
+    DIALOG_HOOK_PATH="$<TARGET_FILE:roost-claude-hook>"
+    MARKETPLACE_DIR="${PROJECT_SOURCE_DIR}/plugins/claude/marketplace"
+    FAKE_ACP_PATH="$<TARGET_FILE:fake_acp_adapter>")
+target_include_directories(claude_dialog_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_dependencies(claude_dialog_test claude-adapter roost-claude-hook fake_acp_adapter)
+
 # ClaudeRun on a run that cannot start, in a child process of its own.
 roost_add_qt_test(claude_run_test plugins/claude_run_test.cpp claude_adapter_lib)
 

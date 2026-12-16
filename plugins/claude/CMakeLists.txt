@@ -8,6 +8,7 @@ add_library(claude_adapter_lib STATIC
     backend/adapter.cpp
     backend/agents.cpp
     backend/background_work.cpp
+    backend/chat_dialogs.cpp
     backend/chat_items.cpp
     backend/chat_runtime.cpp
     backend/chat_sessions.cpp
@@ -32,3 +33,16 @@ install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/claude
 install(FILES backend/claude-acp.json
     DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/claude/backend COMPONENT roost)
 roost_install_plugin_binary(claude claude-adapter backend)
+
+# The marketplace of that plugin; the adapter copies it, with the path of the
+# helper, to where Claude Code installs from.
+file(GLOB_RECURSE _marketplace_files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/marketplace
+    CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/marketplace/.claude-plugin/*
+    ${CMAKE_CURRENT_SOURCE_DIR}/marketplace/roost/*)
+foreach(file ${_marketplace_files})
+    configure_file(marketplace/${file}
+        ${ROOST_CLAUDE_PLUGIN_DIR}/claude-marketplace/${file} COPYONLY)
+endforeach()
+install(DIRECTORY marketplace/
+    DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/claude/claude-marketplace
+    COMPONENT roost)

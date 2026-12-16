@@ -41,4 +41,13 @@ bool IsTrue(const QVariantMap& map, const char* key);
 // are empty when the backend cut the diff, so that only its path is shown.
 std::optional<QVariantMap> ParseItem(const QVariantMap& raw);
 
+// The `dialog` of a `status` of the backend: the card of a dialog that waits
+// for the person (07-agent-adapters.md, "Диалоги в чате"). Empty when it is
+// not a card: no `id`, or a `kind` other than permission, question or plan.
+// The result has `id`, `kind`, `tool`, `summary`, `description`, `plan`
+// (strings, "" when missing), `suggestions` (strings), `questions` ({question,
+// header, multiSelect, options: [{label, description}]}) and `diffs`, as the
+// diffs of a tool item.
+QVariantMap ParseDialog(const QVariantMap& raw);
+
 }  // namespace roost::chat

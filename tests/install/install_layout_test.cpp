@@ -248,6 +248,11 @@ private:
             plugins + "/claude/plugin.json",
             plugins + "/claude/backend/" + CLAUDE_ADAPTER_FILE,
             plugins + "/claude/backend/claude-acp.json",
+            plugins +
+                "/claude/claude-marketplace/.claude-plugin/marketplace.json",
+            plugins +
+                "/claude/claude-marketplace/roost/.claude-plugin/plugin.json",
+            plugins + "/claude/claude-marketplace/roost/hooks/hooks.json",
             plugins + "/logs/plugin.json",
             plugins + "/logs/qml/LogPanel.qml",
             plugins + "/logs/qml/LogStatus.qml",
@@ -272,6 +277,7 @@ private:
             plugins + "/pulls/qml/RoostPulls/PullsButton.qml",
             plugins + "/chat/plugin.json",
             plugins + "/chat/qml/ChatCodeBlocks.qml",
+            plugins + "/chat/qml/ChatDialogCard.qml",
             plugins + "/chat/qml/ChatPanel.qml",
             plugins + "/chat/qml/ChatSettings.qml",
             plugins + "/chat/qml/ChatWork.qml",
@@ -309,6 +315,7 @@ private:
                     NOTIFICATIONS_BACKEND_FILE,
                 QString("roost.app/Contents/MacOS/") + PULLS_BACKEND_FILE,
                 "roost.app/Contents/MacOS/keepawake-backend",
+                "roost.app/Contents/MacOS/roost-claude-hook",
                 QString("roost.app/Contents/PlugIns/roost/") +
                     SESSIONS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE,
@@ -320,6 +327,7 @@ private:
             files.unite({
                 "bin/roost",
                 "bin/roostd",
+                "bin/roost-claude-hook",
                 "share/applications/roost.desktop",
             });
             for (const int size : ICON_SIZES) {

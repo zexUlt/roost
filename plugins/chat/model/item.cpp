@@ -80,6 +80,46 @@ QString OneOf(const QString& value, const QSet<QString>& known,
 
 }  // namespace
 
+QVariantMap ParseDialog(const QVariantMap& raw) {
+    const QString id = StringOf(raw, "id").value_or(QString());
+    const QString kind = StringOf(raw, "kind").value_or(QString());
+    if (id.isEmpty() ||
+        (kind != "permission" && kind != "question" && kind != "plan")) {
+        return {};
+    }
+    QVariantMap card{{"id", id}, {"kind", kind}};
+    for (const char* key : {"tool", "summary", "description", "plan"}) {
+        card.insert(key, StringOf(raw, key).value_or(QString()));
+    }
+    QVariantList suggestions;
+    for (const QVariant& one : raw.value("suggestions").toList()) {
+        if (one.typeId() == QMetaType::QString) {
+            suggestions.append(one);
+        }
+    }
+    card.insert("suggestions", suggestions);
+    QVariantList questions;
+    for (const QVariant& one : raw.value("questions").toList()) {
+        const QVariantMap question = one.toMap();
+        QVariantList options;
+        for (const QVariant& option : question.value("options").toList()) {
+            options.append(QVariantMap{
+                {"label",
+                 StringOf(option.toMap(), "label").value_or(QString())},
+                {"description",
+                 StringOf(option.toMap(), "description").value_or(QString())}});
+        }
+        questions.append(QVariantMap{
+            {"question", StringOf(question, "question").value_or(QString())},
+            {"header", StringOf(question, "header").value_or(QString())},
+            {"multiSelect", IsTrue(question, "multiSelect")},
+            {"options", options}});
+    }
+    card.insert("questions", questions);
+    card.insert("diffs", ParseDiffs(raw.value("diffs")));
+    return card;
+}
+
 std::optional<QVariantMap> ParseItem(const QVariantMap& raw) {
     const std::optional<qlonglong> seq = WholeNumber(raw.value("seq"));
     const QString id = StringOf(raw, "id").value_or(QString());

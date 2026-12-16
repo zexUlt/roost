@@ -107,6 +107,17 @@ public:
               const QJsonValue& images, Reply reply);
     void Interrupt(const QString& id, Reply reply);
 
+    // The request of the `PermissionRequest` hook of the roost plugin
+    // (chat_dialogs.hpp) for the chat whose transcript id is its `session_id`.
+    // `reply` gets {hookSpecificOutput} once the person answers on the card,
+    // or null when the request is not for an open chat, another dialog is
+    // pending, or the dialog closes in the terminal first.
+    void Dialog(const QJsonObject& request, Reply reply);
+    // The answer of the person to the card `dialog` of session `id`
+    // (DecisionOfAnswer); InvalidParams for a card that is gone.
+    void Answer(const QString& id, const QString& dialog,
+                const QJsonObject& answer, Reply reply);
+
     // Tells whether the session has a chat open.
     bool IsOpen(const QString& id) const;
     // The first listing has come.
@@ -133,6 +144,9 @@ private:
     void AbandonReads();
     QString ConfigDirectory() const;
     void RemoveGoneImages();
+    // The pending dialog ends with no decision: the helper exits with no
+    // output and the dialog goes on in the terminal.
+    void EndDialog(Chat& chat);
     // Sends the requests of `session.send` one after the other; the reply is
     // that of the first failure or of the last.
     void SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
@@ -155,6 +169,7 @@ private:
     bool Listed_ = false;
     unsigned long long Started_ = 0;
     unsigned long long Applied_ = 0;
+    unsigned long long NextDialog_ = 0;
     // The last Esc sent, by session.
     std::map<QString, QElapsedTimer> Interrupts_;
     std::set<QString> Warned_;

@@ -272,11 +272,11 @@ for library in QtQuick/Controls/Fusion/libqtquickcontrols2fusionstyleplugin.so \
         fail "usr/qml/$library is missing"
 done
 for file in plugins/codex/plugin.json plugins/codex/backend/codex-adapter \
-    plugins/claude/backend/claude-adapter plugins/sessions/qml/RoostSessions/qmldir \
+    plugins/claude/backend/claude-adapter plugins/claude/claude-marketplace/.claude-plugin/marketplace.json plugins/claude/claude-marketplace/roost/hooks/hooks.json plugins/sessions/qml/RoostSessions/qmldir \
     plugins/sessions/qml/RoostSessions/libsessions_qml.so plugins/claude/plugin.json \
     plugins/logs/plugin.json plugins/logs/qml/RoostLogs/qmldir \
     plugins/logs/qml/RoostLogs/liblogs_qml.so \
-    plugins/chat/plugin.json plugins/chat/qml/ChatCodeBlocks.qml plugins/chat/qml/ChatPanel.qml plugins/chat/qml/ChatSettings.qml plugins/chat/qml/ChatWork.qml plugins/chat/qml/RoostChat/qmldir \
+    plugins/chat/plugin.json plugins/chat/qml/ChatCodeBlocks.qml plugins/chat/qml/ChatDialogCard.qml plugins/chat/qml/ChatPanel.qml plugins/chat/qml/ChatSettings.qml plugins/chat/qml/ChatWork.qml plugins/chat/qml/RoostChat/qmldir \
     plugins/chat/qml/RoostChat/libchat_qml.so \
     plugins/notifications/plugin.json plugins/notifications/backend/notifications-backend \
     plugins/notifications/lib/libnotifications.so \

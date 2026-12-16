@@ -15,6 +15,7 @@
 #include <optional>
 #include <utility>
 
+#include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/claude_run.hpp"
 #include "common/backend_process.hpp"
 
@@ -65,6 +66,9 @@ constexpr QLatin1StringView CHAT_CLOSE{"claude.chat.close"};
 constexpr QLatin1StringView CHAT_HISTORY{"claude.chat.history"};
 constexpr QLatin1StringView CHAT_SEND{"claude.chat.send"};
 constexpr QLatin1StringView CHAT_INTERRUPT{"claude.chat.interrupt"};
+constexpr QLatin1StringView CHAT_DIALOG{"claude.chat.dialog"};
+constexpr QLatin1StringView CHAT_ANSWER{"claude.chat.answer"};
+constexpr QLatin1StringView CHAT_DIALOG_PLUGIN{"claude.chat.dialogPlugin"};
 
 constexpr std::array<CommandSpec, 4> COMMANDS{{
     {QLatin1StringView("claude.stop"), QLatin1StringView("stop"), true,
@@ -428,6 +432,14 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
             return jsonrpc::Result(Chat_.Runtime());
         });
     }
+    if (id == CHAT_DIALOG) {
+        return Async([=, this](ChatSessions::Reply reply) {
+            Sessions_.Dialog(object, std::move(reply));
+        });
+    }
+    if (id == CHAT_DIALOG_PLUGIN) {
+        return RunDialogPlugin(args);
+    }
     const QString session = object.value(QStringLiteral("session")).toString();
     // `runtime` is an event of the agent, not of a session.
     if (!args.isObject() || !IsSessionId(session) ||
@@ -481,6 +493,14 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
     }
     if (id == CHAT_HISTORY) {
         return jsonrpc::Ready(Sessions_.History(object));
+    }
+    if (id == CHAT_ANSWER) {
+        return Async([=, this](ChatSessions::Reply reply) {
+            Sessions_.Answer(session,
+                             object.value(QStringLiteral("dialog")).toString(),
+                             object.value(QStringLiteral("answer")).toObject(),
+                             std::move(reply));
+        });
     }
     if (id == CHAT_SEND) {
         return Async([=, this](ChatSessions::Reply reply) {
@@ -633,7 +653,8 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
     }
     if (id == CHAT_SETUP || id == CHAT_RUNTIME || id == CHAT_OPEN ||
         id == CHAT_CLOSE || id == CHAT_HISTORY || id == CHAT_SEND ||
-        id == CHAT_INTERRUPT) {
+        id == CHAT_INTERRUPT || id == CHAT_DIALOG || id == CHAT_ANSWER ||
+        id == CHAT_DIALOG_PLUGIN) {
         return RunChatCommand(id, params.value(QStringLiteral("args")));
     }
     const auto spec = std::ranges::find(
@@ -769,6 +790,119 @@ jsonrpc::Result Adapter::RefuseUntrusted(const RunOutput& output,
     }
     return std::unexpected(jsonrpc::Error::FromCode(
         jsonrpc::EErrorCode::InternalError, reason, data));
+}
+
+QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
+    const QString action =
+        args.toObject().value(QStringLiteral("action")).toString();
+    if (action != QStringLiteral("status") &&
+        action != QStringLiteral("install") &&
+        action != QStringLiteral("remove")) {
+        return jsonrpc::Ready(InvalidParams(QStringLiteral(
+            "claude.chat.dialogPlugin takes {action: status, install or "
+            "remove}")));
+    }
+    const auto run =
+        [this](QStringList arguments, QString verb,
+               std::function<void(jsonrpc::Result, QByteArray)> then) {
+            // Failed or not, the next step reads the state back.
+            auto* process = new ClaudeRun({.Program = Options_.Program,
+                                           .Args = std::move(arguments),
+                                           .Timeout = Options_.Timeouts.Respawn,
+                                           .Name = QStringLiteral("claude"),
+                                           .Environment = std::nullopt},
+                                          this);
+            process->Start().then(
+                QtFuture::Launch::Sync,
+                [verb = std::move(verb),
+                 then = std::move(then)](RunResult result) {
+                    if (!result) {
+                        then(Failed(result.error()), {});
+                    } else if (result->ExitCode != 0) {
+                        then(Failed(FailureReason(*result, verb)), {});
+                    } else {
+                        then(QJsonValue(), result->StandardOutput);
+                    }
+                });
+        };
+    return Async([=, this](ChatSessions::Reply reply) {
+        // The state of the plugin, read back, is the answer of every action.
+        const auto readBack = [=](QString problem) {
+            run({QStringLiteral("plugin"), QStringLiteral("list"),
+                 QStringLiteral("--json")},
+                QStringLiteral("plugin list"),
+                [=](jsonrpc::Result result, QByteArray output) {
+                    const std::optional<bool> installed =
+                        result ? PluginInstalled(output) : std::nullopt;
+                    if (!installed) {
+                        reply(Failed(
+                            result ? QStringLiteral("claude plugin list "
+                                                    "printed no JSON list")
+                                   : result.error().Message));
+                        return;
+                    }
+                    QJsonObject state{{QStringLiteral("state"),
+                                       *installed ? QStringLiteral("installed")
+                                                  : QStringLiteral("absent")}};
+                    if (!problem.isEmpty()) {
+                        state.insert(QStringLiteral("problem"), problem);
+                    }
+                    reply(state);
+                });
+        };
+        if (action == QStringLiteral("status")) {
+            readBack({});
+            return;
+        }
+        const QString name = QString::fromLatin1(MARKETPLACE_NAME);
+        if (action == QStringLiteral("remove")) {
+            run({QStringLiteral("plugin"), QStringLiteral("uninstall"),
+                 QString::fromLatin1(PLUGIN_ID)},
+                QStringLiteral("plugin uninstall"),
+                [=](jsonrpc::Result first, QByteArray) {
+                    run({QStringLiteral("plugin"),
+                         QStringLiteral("marketplace"),
+                         QStringLiteral("remove"), name},
+                        QStringLiteral("plugin marketplace remove"),
+                        [=](jsonrpc::Result second, QByteArray) {
+                            readBack(!first    ? first.error().Message
+                                     : !second ? second.error().Message
+                                               : QString());
+                        });
+                });
+            return;
+        }
+        if (Options_.DialogHook.isEmpty() || Options_.Marketplace.isEmpty() ||
+            Options_.Chat.DataDir.isEmpty()) {
+            reply(Failed(QStringLiteral(
+                "the plugin files of roost are not in this installation")));
+            return;
+        }
+        const QString copy =
+            Options_.Chat.DataDir + QStringLiteral("/claude-plugin");
+        if (const auto prepared = PrepareMarketplace(Options_.Marketplace,
+                                                     Options_.DialogHook, copy);
+            !prepared) {
+            reply(Failed(prepared.error()));
+            return;
+        }
+        run({QStringLiteral("plugin"), QStringLiteral("marketplace"),
+             QStringLiteral("add"), copy},
+            QStringLiteral("plugin marketplace add"),
+            [=](jsonrpc::Result added, QByteArray) {
+                if (!added) {
+                    readBack(added.error().Message);
+                    return;
+                }
+                run({QStringLiteral("plugin"), QStringLiteral("install"),
+                     QString::fromLatin1(PLUGIN_ID)},
+                    QStringLiteral("plugin install"),
+                    [=](jsonrpc::Result installed, QByteArray) {
+                        readBack(installed ? QString()
+                                           : installed.error().Message);
+                    });
+            });
+    });
 }
 
 QFuture<jsonrpc::Result> Adapter::Launch(
