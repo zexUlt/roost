@@ -12,11 +12,28 @@ import QtQuick.Layouts
 // control goes under the text, and so do the controls of the other rows of its
 // group. What is put inside is the control; `footer` is
 // whatever goes under the whole row (a problem of the theme, swatches).
+//
+// The row takes part in the search of the settings window (21-ui.md,
+// "Настройки"): once it is on a window that has `registerRow`, it tells the
+// window its `title`, `help` and `keywords`, and while a query is typed it
+// is shown only if every word of the query is in them, the matches marked
+// with `searchMatch`. A page of a plugin needs no schema for it.
 Item {
     id: row
 
     property string title: ""
     property string help: ""
+    // More words that find the row, apart from the title and the help.
+    property string keywords: ""
+    // The row has a place on the page for the user now. A row that is not
+    // there (a beta channel that the build has no use for) is not found:
+    // it is not shown, whatever the query. Not `visible`: the search hides
+    // the rows that do not match by it, and a binding of a page to `visible`
+    // would take that over.
+    property bool present: true
+    // A row of a page that is a setting takes part in the search; a row that
+    // is a line of a list of commands (the Keys page) does not.
+    property bool searchable: true
     // The value differs from the default: the word and the button show.
     property bool modified: false
     // The control that the keyboard goes to when the button has it and goes.
@@ -83,6 +100,68 @@ Item {
         return padding + (measuredNarrow ? text + 8 + controlBox.implicitHeight : Math.max(text, controlBox.implicitHeight));
     }
 
+    // The words of the query of the window, in lower case, none when there is
+    // no query. The row is found if each is in its title, help or keywords.
+    readonly property bool isSettingsRow: true
+    readonly property var searchWords: searchable ? (Window.window?.searchWords ?? []) : []
+    readonly property bool found: {
+        if (!present) {
+            return false;
+        }
+        if (searchWords.length === 0) {
+            return true;
+        }
+        const text = (title + "\n" + help + "\n" + keywords).toLowerCase();
+        return searchWords.every(word => text.includes(word));
+    }
+    // Found, with a query: the title and the help show the matches.
+    readonly property bool marked: searchWords.length > 0 && found
+    // The row that Enter of the search field goes to.
+    readonly property bool current: searchWords.length > 0 && (Window.window?.activeResult ?? null) === row
+    // The window that the row told about itself.
+    property var reportedTo: null
+
+    // Tells the window (the settings window has `registerRow`) that the row
+    // is there, or that it is gone (`window` null).
+    function reportTo(window) {
+        const target = searchable && window && typeof window.registerRow === "function" ? window : null;
+        if (target === reportedTo) {
+            return;
+        }
+        if (reportedTo) {
+            reportedTo.unregisterRow(row);
+        }
+        reportedTo = target;
+        if (target) {
+            target.registerRow(row);
+        }
+    }
+
+    // The control that the keyboard goes to from the search: `returnTo`, else
+    // the first control of the row that takes the keyboard by Tab.
+    function firstControl() {
+        if (returnTo && returnTo.visible && returnTo.enabled) {
+            return returnTo;
+        }
+        const walk = item => {
+            for (const child of item.children) {
+                if (child.visible && child.enabled && child.activeFocusOnTab) {
+                    return child;
+                }
+                const inner = walk(child);
+                if (inner) {
+                    return inner;
+                }
+            }
+            return null;
+        };
+        return walk(controlBox);
+    }
+
+    Window.onWindowChanged: row.reportTo(Window.window)
+    Component.onCompleted: row.reportTo(Window.window)
+    Component.onDestruction: row.reportTo(null)
+
     signal reset
     // The keyboard was taken from the button by `returnTo`.
     signal focusReturned
@@ -91,14 +170,28 @@ Item {
     // Narrow, the control is under the text: the row is as wide as the wider.
     readonly property real leastWidth: 2 * padding + Math.max(textMinimum, controlMinimum + controlBox.spacing + slotWidth)
     Layout.minimumWidth: leastWidth
-    implicitHeight: grid.implicitHeight + 2 * padding
+    // A row that the query does not find takes no room and shows nothing.
+    implicitHeight: found ? grid.implicitHeight + 2 * padding : 0
+    visible: present
+
+    // The row that Enter of the search goes to: the cursor of a list, inside
+    // the row, as a row of a list has it.
+    Rectangle {
+        objectName: "settingCursor"
+        anchors.fill: parent
+        visible: row.current
+        radius: Roost.theme.radiusControl
+        color: Roost.theme.cursorFocused
+        border.width: Roost.theme.cursorRingWidth
+        border.color: Roost.theme.focus
+    }
 
     Rectangle {
         objectName: "settingSeparator"
         width: parent.width
         height: 1
         // Not above the first row of its group.
-        visible: row.y > 0
+        visible: row.found && row.y > 0
         color: Roost.theme.line
     }
 
@@ -124,6 +217,7 @@ Item {
 
         anchors.fill: parent
         anchors.margins: row.padding
+        visible: row.found
         columns: row.narrow ? 1 : 2
         columnSpacing: row.gap
         // The gaps under the text and above the footer are the margins of
@@ -149,7 +243,9 @@ Item {
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     wrapMode: Text.Wrap
-                    text: row.title
+                    textFormat: row.marked ? Text.RichText : Text.AutoText
+                    text: row.marked ? (Window.window?.markup(row.title) ?? row.title) : row.title
+                    Accessible.name: row.title
                 }
 
                 // The word, not only the colour or the button: a changed value
@@ -176,7 +272,9 @@ Item {
                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 color: row.helpColor
                 font: row.helpFont
-                text: row.help
+                textFormat: row.marked ? Text.RichText : Text.AutoText
+                text: row.marked ? (Window.window?.markup(row.help) ?? row.help) : row.help
+                Accessible.name: row.help
             }
         }
 

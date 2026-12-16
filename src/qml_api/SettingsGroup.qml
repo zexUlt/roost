@@ -18,17 +18,34 @@ ColumnLayout {
     // Where the card starts, from the top of the group: the heading and the
     // help over it with the gaps. Not read from the layout, so it holds for a
     // group that is not shown.
+    // With a query typed, the group shows only if a row of it is found; a group
+    // of no setting shows nothing then.
+    readonly property bool shown: {
+        if (!(Window.window?.searching ?? false)) {
+            return true;
+        }
+        for (const row of card.children) {
+            if (row.isSettingsRow === true && row.found) {
+                return true;
+            }
+        }
+        return false;
+    }
     readonly property real cardTop: (title !== "" ? heading.implicitHeight + spacing : 0) + (help !== "" ? helpText.implicitHeight + spacing : 0)
 
     Layout.fillWidth: true
-    Layout.topMargin: 8
+    Layout.topMargin: shown ? 8 : 0
+    // Not shown, it takes no room: said to the layout of the page, which does
+    // not hear that the group inside it has nothing to show.
+    Layout.preferredHeight: shown ? -1 : 0
+    Layout.maximumHeight: shown ? Number.POSITIVE_INFINITY : 0
     spacing: 8
 
     Label {
         id: heading
 
         Layout.fillWidth: true
-        visible: group.title !== ""
+        visible: group.title !== "" && group.shown
         elide: Text.ElideRight
         color: Roost.theme.text
         font: Roost.theme.groupFont
@@ -43,7 +60,7 @@ ColumnLayout {
         // At most 80 characters wide (21-ui.md, "Шрифт").
         Layout.fillWidth: true
         Layout.maximumWidth: Math.ceil(80 * helpMetrics.averageCharacterWidth)
-        visible: text !== ""
+        visible: text !== "" && group.shown
         wrapMode: Text.Wrap
         color: Roost.theme.textMuted
         font: Roost.theme.metaFont
@@ -59,6 +76,7 @@ ColumnLayout {
     Rectangle {
         id: frame
 
+        visible: group.shown
         Layout.fillWidth: true
         implicitHeight: card.implicitHeight + 2
         // The card is no layout item of its own: the least width of the group

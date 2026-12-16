@@ -27,6 +27,7 @@
 | `primary`, `primaryHover`, `primaryText` | главная кнопка, под мышью, её текст | `#2e66ce`, `#2658b5`, `#ffffff` |
 | `primaryPressed`, `errorHover`, `errorPressed` | главная кнопка нажатая; кнопка необратимого действия под мышью; она же нажатая; белый текст 4.5:1 на всех | `#1f4c9e`, `#a32026`, `#8a1b20` |
 | `pressedBackground` | тихая кнопка и строка нажатые (темнее `hoverBackground`); `text` и `textSecondary` на нём 4.5:1 | `#e6ecf2` |
+| `searchMatch` | фон совпадения в поиске по настройкам (не `selection`: тот читается как выделенный текст); `text`, `textSecondary` и `textMuted` на нём 4.5:1 | `#fdf0bf` |
 | `codeBackground` | блок кода в чате (`ChatCodeBlocks`); `text`, `textSecondary`, `accent`, `stateWorking`, `warning`, `error` на нём 4.5:1 | `#eef2f6` |
 | `promptBackground` | пузырь запроса в чате и закреплённая полоса последнего запроса; `text` и `textSecondary` на нём 4.5:1 | `#e9f1ff` |
 | `controlBorder` | рамка поля ввода и списка выбора, 3:1 к `surface`, `controlBackground`, `canvas`, `inputBackground`; кнопки, карточки и меню остаются на `line` | `#7d8b99` |
