@@ -214,8 +214,8 @@ private slots:
         Daemon_->AnswerList(0, {Row("s1", "idle")}, Down());
         QTRY_COMPARE_WITH_TIMEOUT(Api_->Sessions().Unavailable().size(), 1,
                                   TIMEOUT_MS);
-        // Not asked at once, but after the first wait.
-        QCOMPARE(Daemon_->Lists(), 1);
+        // Not asked at once, but after the first wait: WaitAfter(0) below. The
+        // count is not read here, a slow runner lets the wait run out first.
         QTRY_COMPARE_WITH_TIMEOUT(Daemon_->Lists(), 2, TIMEOUT_MS);
         auto* retry = Api_->Sessions().findChild<QTimer*>();
         QVERIFY(retry != nullptr);
@@ -227,8 +227,8 @@ private slots:
                                  TIMEOUT_MS);
         QCOMPARE(Api_->Sessions().Rows(),
                  (QList<QJsonObject>{Row("s2", "working")}));
-        // Long past the retry that a still unavailable agent would have had.
-        QTest::qWait(500);
+        // No retry is scheduled: the timer, not a pause, says nothing comes.
+        QVERIFY(!retry->isActive());
         QCOMPARE(Daemon_->Lists(), 2);
     }
 
