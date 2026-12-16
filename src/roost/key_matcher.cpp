@@ -20,6 +20,9 @@ const QString PANEL_SLOT = QStringLiteral("panelSlot");
 // The shell area of the window (ShellArea.qml) is a place of the keymap that is
 // no slot of the layout: tests and the layout count the slots by their name.
 const QString SHELL_PANEL = QStringLiteral("shellPanel");
+// The content of the settings window (SettingsWindow.qml): the place of the
+// key of its search, `when` settings.window.
+const QString SETTINGS_PANEL = QStringLiteral("settingsPanel");
 // The class of the item that Popup and Dialog live in (Qt Quick Templates);
 // the class is private, so it is found by name.
 const char* const OVERLAY_CLASS = "QQuickOverlay";
@@ -148,7 +151,8 @@ QString KeyMatcher::PanelTypeOf(const QQuickItem* focus) {
     for (const QQuickItem* item = focus; item != nullptr;
          item = item->parentItem()) {
         if (item->objectName() == PANEL_SLOT ||
-            item->objectName() == SHELL_PANEL) {
+            item->objectName() == SHELL_PANEL ||
+            item->objectName() == SETTINGS_PANEL) {
             // A slot says what it shows: a chat in place of the terminal has
             // the type of the chat, so the keys of the terminal do not act.
             const QString shown = item->property("shownType").toString();

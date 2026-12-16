@@ -106,6 +106,7 @@ class Theme : public QObject {
     Q_PROPERTY(QColor errorHover READ errorHover NOTIFY changed)
     Q_PROPERTY(QColor errorPressed READ errorPressed NOTIFY changed)
     Q_PROPERTY(QColor pressedBackground READ pressedBackground NOTIFY changed)
+    Q_PROPERTY(QColor searchMatch READ searchMatch NOTIFY changed)
     Q_PROPERTY(QColor codeBackground READ codeBackground NOTIFY changed)
     // The bubble of a request in the chat.
     Q_PROPERTY(QColor promptBackground READ promptBackground NOTIFY changed)
@@ -263,6 +264,7 @@ public:
     QColor errorHover() const { return ErrorHover_; }
     QColor errorPressed() const { return ErrorPressed_; }
     QColor pressedBackground() const { return PressedBackground_; }
+    QColor searchMatch() const { return SearchMatch_; }
     QColor codeBackground() const { return CodeBackground_; }
     QColor promptBackground() const { return PromptBackground_; }
     QColor controlBorder() const { return ControlBorder_; }
@@ -394,6 +396,7 @@ private:
     QColor ErrorHover_;
     QColor ErrorPressed_;
     QColor PressedBackground_;
+    QColor SearchMatch_;
     QColor CodeBackground_;
     QColor PromptBackground_;
     QColor ControlBorder_;

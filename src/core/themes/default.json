@@ -50,6 +50,7 @@
     "errorHover": "#a32026",
     "errorPressed": "#8a1b20",
     "pressedBackground": "#e6ecf2",
+    "searchMatch": "#fdf0bf",
     "codeBackground": "#eef2f6",
     "promptBackground": "#e9f1ff",
     "controlBorder": "#7d8b99",

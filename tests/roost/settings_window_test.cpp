@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -104,6 +105,61 @@ Item {
             field.text = settings.note
         }
     })
+}
+)";
+
+// The page of the plugin `gadget`: one row of the shared SettingsRow with
+// keywords that its title and help do not have, which the search finds.
+const QByteArray SEARCH_PAGE = R"(
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Roost.Api
+Item {
+    id: root
+    property string pluginId
+    implicitHeight: column.implicitHeight
+    ColumnLayout {
+        id: column
+        width: parent.width
+        SettingsGroup {
+            id: group
+            title: "Gadget"
+            SettingsRow {
+                objectName: "gadgetRow"
+                title: "Calibration"
+                help: "How the gadget is tuned."
+                keywords: "zebra"
+                TextField { objectName: "gadgetField" }
+            }
+            // The control is under the row, not in it.
+            SettingsRow {
+                objectName: "footerRow"
+                title: "Under the row"
+                keywords: "yak"
+                footer: TextField { objectName: "footerField" }
+            }
+            // Hidden by its author, with `visible`.
+            SettingsRow {
+                objectName: "hiddenRow"
+                visible: false
+                title: "Tucked away"
+                keywords: "owl"
+                TextField {}
+            }
+        }
+        SettingsGroup {
+            objectName: "hiddenGroup"
+            visible: false
+            title: "Tucked group"
+            SettingsRow {
+                objectName: "hiddenInGroup"
+                title: "Tucked in a group"
+                keywords: "owl"
+                TextField {}
+            }
+        }
+    }
 }
 )";
 
@@ -214,7 +270,8 @@ const char* const DARK_THEME = R"({
             "focus": "#7fb0ff", "primary": "#3d78d8",
             "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
             "primaryText": "#ffffff", "terminalBackground": "#11161c",
-            "terminalForeground": "#d6dde4"})";
+            "terminalForeground": "#d6dde4",
+            "searchMatch": "#3a3112"})";
 
 // The built plugin `id` in the plugins directory of the daemon, as built: its
 // directory linked, but for `claude`: its manifest is copied and its backend
@@ -819,6 +876,13 @@ private:
         return titles;
     }
 
+    // Whether a page takes room on the form: with a query every page is
+    // `visible`, one with no result collapsed.
+    static bool OnForm(const SettingsWindow& window, const QString& name) {
+        const QQuickItem* item = window.Find(name);
+        return item != nullptr && item->isVisible() && item->height() > 0;
+    }
+
     // Whether the page of a category is the one shown.
     static bool PageIsShown(const SettingsWindow& window, const QString& name) {
         return IsShown(window, name);
@@ -1156,6 +1220,109 @@ private:
         }
     }
 
+    // ---- The search of the settings (SettingsWindow.qml) ----
+
+    // roostd with the `shell` plugin (the key of the search is its) and the
+    // plugin `gadget`, whose page has a row with keywords.
+    bool StartForSearch() {
+        return Daemon_->Stop() && AddBuiltIn(*Daemon_, "shell") &&
+               AddPluginDeclaring(*Daemon_, "gadget",
+                                  QJsonObject{{"qml", "qml/Settings.qml"},
+                                              {"title", "Gadget"}},
+                                  {{"qml/Settings.qml", SEARCH_PAGE}}) &&
+               StartDaemon();
+    }
+
+    // The window of StartForSearch on screen, with its pages and its keymap.
+    std::unique_ptr<SettingsWindow> OpenForSearch() {
+        auto window = OpenWindow();
+        if (!window || !IsOnScreen(*window) ||
+            !QTest::qWaitFor(
+                [&] {
+                    return CategoryTitles(*window).contains("Gadget") &&
+                           window->Api->Keymap().IsLoaded() &&
+                           window->Find("gadgetRow") != nullptr;
+                },
+                TIMEOUT_MS)) {
+            return nullptr;
+        }
+        return window;
+    }
+
+    // The key of the search, as the table says it: Cmd+F, Ctrl+Shift+F.
+    static void PressSearchKey(const SettingsWindow& window) {
+        QTest::keyClick(window.Window(), Qt::Key_F,
+                        ON_MAC ? Qt::ControlModifier
+                               : Qt::ControlModifier | Qt::ShiftModifier);
+    }
+
+    static bool SearchHasKeyboard(const SettingsWindow& window) {
+        const QQuickItem* focused = Focused(window);
+        return focused != nullptr && focused->objectName() == "settingsSearch";
+    }
+
+    static bool Searching(const SettingsWindow& window) {
+        return window.Object->property("searching").toBool();
+    }
+
+    // The rows of the shared type under the item of `page`.
+    static QList<QQuickItem*> SettingsRowsOf(QQuickItem* page) {
+        QList<QQuickItem*> rows;
+        QList<QQuickItem*> todo{page};
+        while (!todo.isEmpty()) {
+            QQuickItem* item = todo.takeFirst();
+            todo.append(item->childItems());
+            if (item->property("isSettingsRow").toBool()) {
+                rows.append(item);
+            }
+        }
+        return rows;
+    }
+
+    // The row of the list of categories with this title.
+    static QQuickItem* CategoryRow(const SettingsWindow& window,
+                                   const QString& title) {
+        for (QQuickItem* row : window.FindAll("categoryItem")) {
+            if (row->property("text").toString() == title) {
+                return row;
+            }
+        }
+        return nullptr;
+    }
+
+    // The number that the row of a category shows with a query, -1 when it
+    // shows none.
+    static int CountOf(const SettingsWindow& window, const QString& title) {
+        const QQuickItem* row = CategoryRow(window, title);
+        const QList<QQuickItem*> counts =
+            row == nullptr
+                ? QList<QQuickItem*>{}
+                : FindAll(CategoryRow(window, title), "categoryCount");
+        return counts.isEmpty() || !counts.first()->isVisible()
+                   ? -1
+                   : counts.first()->property("text").toInt();
+    }
+
+    static bool IsMuted(const SettingsWindow& window, const QString& title) {
+        const QQuickItem* row = CategoryRow(window, title);
+        return row != nullptr && row->property("muted").toBool();
+    }
+
+    // The words of a row that the query is looked for in, in lower case.
+    static QString RowText(const QQuickItem* row) {
+        return (row->property("title").toString() + '\n' +
+                row->property("help").toString() + '\n' +
+                row->property("keywords").toString())
+            .toLower();
+    }
+
+    static QString ActiveResultTitle(const SettingsWindow& window) {
+        const auto* result =
+            window.Object->property("activeResult").value<QObject*>();
+        return result == nullptr ? QString()
+                                 : result->property("title").toString();
+    }
+
 private slots:
     // The style of the window, as main() selects it, before the first engine.
     void initTestCase() { roost::SelectControlsStyle(); }
@@ -1344,8 +1511,14 @@ private slots:
 #endif
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QCOMPARE(Focused(*window), window->Find("updatesCheckNowButton"));
+        // Round: the search field is the first stop of the window, the list
+        // the second.
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
+        QVERIFY(SearchHasKeyboard(*window));
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         QVERIFY(ListHasKeyboard(*window));
+        QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
+        QVERIFY(SearchHasKeyboard(*window));
         QTest::keyClick(window->Window(), Qt::Key_Tab, Qt::ShiftModifier);
         QCOMPARE(Focused(*window), window->Find("updatesCheckNowButton"));
     }
@@ -2159,8 +2332,7 @@ private slots:
     void TheThemeRowIsHiddenWhileThereIsOneTheme() {
         auto window = OpenWindow();
         QVERIFY(window);
-        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "appearancePage"),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(OnForm(*window, "appearancePage"), TIMEOUT_MS);
         QQuickItem* row = window->Find("themeRow");
         QVERIFY(row != nullptr);
         QVERIFY(!row->isVisible());
@@ -3987,7 +4159,10 @@ private slots:
     // the heading is cut, not the other way round.
     void AViewTooShortForTheHeadingKeepsTheControl() {
         QStringList entries;
-        for (const QString key : {"A", "B", "C", "D", "E", "F", "G", "H"}) {
+        // Sixteen: the search field makes the least window, and so the view,
+        // higher by a field, and the row must still be taller than the view.
+        for (const QString key : {"A", "B", "C", "D", "E", "F", "G", "H", "I",
+                                  "J", "K", "L", "M", "N", "O", "P"}) {
             entries.append(QString(R"({"command": "layout.splitRight", )"
                                    R"("key": "Ctrl+Alt+%1"})")
                                .arg(key));
@@ -4025,7 +4200,8 @@ private slots:
             return found;
         };
         const auto addNow = [&] {
-            return ButtonOf(*window, "layout.splitRight", "removeKeyButton", 7);
+            return ButtonOf(*window, "layout.splitRight", "removeKeyButton",
+                            15);
         };
         QTRY_VERIFY_WITH_TIMEOUT(layoutNow() != nullptr && addNow() != nullptr,
                                  TIMEOUT_MS);
@@ -4460,7 +4636,10 @@ private slots:
         QCOMPARE(Focused(*window), add);
         QTest::keyClick(window->Window(), Qt::Key_Tab);
         // The page has nothing after the last row: the keyboard goes round to
-        // the list of the categories, to its current row, not to the Reset.
+        // the search field, and from it to the list of the categories, to its
+        // current row, not to the Reset.
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Tab);
         QTRY_VERIFY_WITH_TIMEOUT(
             Focused(*window) != nullptr &&
                 Focused(*window)->objectName() == "categoryItem" &&
@@ -5887,7 +6066,8 @@ private slots:
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains("gamma"),
                                  TIMEOUT_MS);
-        QVERIFY(CategoryTitles(*window).contains(FIXTURE));
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains(FIXTURE),
+                                 TIMEOUT_MS);
         // The mark is a muted word at the right of the row, not a part of the
         // name; the row of a finished plugin has none.
         // The flag comes with the list of the plugins, a moment after the
@@ -9250,6 +9430,777 @@ Item {
         QVERIFY(window->Edit("uiSizeField", "14"));
         QTRY_VERIFY_WITH_TIMEOUT(!ui->isVisible(), TIMEOUT_MS);
         QCOMPARE(ui->property("text"), QVariant(InUseText(theme->uiFont())));
+    }
+
+    // The key of the search is a command of the keymap: it puts the keyboard
+    // in the field from anywhere in the window, and the words typed there
+    // show the rows of every page that have them, not only the chosen page.
+    void TheSearchKeyAndTypingFindTheBuiltInRowsOfAnyPage() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        Choose(*window, "updates");
+        window->Find("categoryList")->forceActiveFocus(Qt::TabFocusReason);
+
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "font");
+
+        // Updates is the chosen page and has no such row; Appearance has them.
+        QTRY_VERIFY_WITH_TIMEOUT(Searching(*window) &&
+                                     OnForm(*window, "appearancePage") &&
+                                     !OnForm(*window, "updatesPage"),
+                                 TIMEOUT_MS);
+        const QList<QQuickItem*> rows =
+            SettingsRowsOf(window->Find("appearancePage"));
+        int found = 0;
+        for (QQuickItem* row : rows) {
+            const bool expected = RowText(row).contains("font");
+            QCOMPARE(row->property("found").toBool(), expected);
+            if (expected) {
+                ++found;
+                continue;
+            }
+            // A row that is not found takes no room.
+            QCOMPARE(row->implicitHeight(), 0.0);
+            // (A row in a group that is not shown is not laid out: the
+            // group is collapsed by the size of its card.)
+            QQuickItem* group = row->parentItem();
+            while (group != nullptr && !group->property("shown").isValid()) {
+                group = group->parentItem();
+            }
+            if (row->isVisible() &&
+                (group == nullptr || group->property("shown").toBool())) {
+                QTRY_COMPARE_WITH_TIMEOUT(row->height(), 0.0, TIMEOUT_MS);
+            }
+        }
+        QVERIFY(found >= 2 && found < rows.size());
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Appearance"), found,
+                                  TIMEOUT_MS);
+        QCOMPARE(CountOf(*window, "Updates"), -1);
+        QVERIFY(IsMuted(*window, "Updates"));
+        QVERIFY(!IsMuted(*window, "Appearance"));
+    }
+
+    // A row of a plugin's page needs no schema: it is found by the words of
+    // its title, help and keywords that it reports, and its page is shown with
+    // the others.
+    void APluginRowIsFoundByItsKeywords() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+
+        TypeText(window->Window(), "zebra");
+
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "gadgetField") &&
+                                     !OnForm(*window, "appearancePage"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Gadget"), 1, TIMEOUT_MS);
+        QVERIFY(window->Find("gadgetRow")->property("found").toBool());
+        QVERIFY(IsMuted(*window, "Appearance"));
+        QVERIFY(IsMuted(*window, "Keys"));
+        QCOMPARE(CountOf(*window, "Appearance"), -1);
+
+        // The title is as well found by its own words.
+        for (int i = 0; i < 5; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        }
+        TypeText(window->Window(), "calibration");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("gadgetRow")->property("found").toBool() &&
+                CountOf(*window, "Gadget") == 1,
+            TIMEOUT_MS);
+    }
+
+    // The commands of Keys are found by name and by key. One button opens
+    // Keys on them: the query is gone, the page shows these commands only,
+    // and "Show all" brings the others back.
+    void TheCommandsOfKeysAreFoundAndTheButtonOpensKeysOnThem() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+
+        // By name: the command "Hello" of each of the two fixture plugins.
+        TypeText(window->Window(), "hello");
+        QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("keysResultLine").size(), 2,
+                                  TIMEOUT_MS);
+        QVERIFY(IsShown(*window, "keysResults"));
+        for (const QQuickItem* line : window->FindAll("keysResultLine")) {
+            QVERIFY(line->property("text").toString().contains("Hello"));
+        }
+        QCOMPARE(CountOf(*window, "Keys"), 2);
+        QCOMPARE(window->Find("keysShowButton")->property("text").toString(),
+                 QString("Show 2 in Keys"));
+
+        // By key: "Ctrl+Alt+O" is the key of "Other" of the first plugin
+        // (the second plugin's same key is not bound: the first one holds it).
+        for (int i = 0; i < 5; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        }
+        TypeText(window->Window(), "alt+o");
+        QTRY_COMPARE_WITH_TIMEOUT(window->FindAll("keysResultLine").size(), 1,
+                                  TIMEOUT_MS);
+        for (const QQuickItem* line : window->FindAll("keysResultLine")) {
+            QVERIFY(line->property("text").toString().contains("Other"));
+        }
+
+        // Enter on the commands: Keys, filtered, the query cleared.
+        for (int i = 0; i < 5; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        }
+        TypeText(window->Window(), "hello");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ActiveResultTitle(*window).isEmpty() &&
+                window->Object->property("activeResult").value<QObject*>() ==
+                    window->Find("keysResults"),
+            TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(ShownKey(*window), QString("keys"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Searching(*window) &&
+                                     IsShown(*window, "keysFilterLine") &&
+                                     window->FindAll("keymapRow").size() == 2,
+                                 TIMEOUT_MS);
+        QCOMPARE(window->Object->property("keysFilter").toString(),
+                 QString("hello"));
+        for (const QQuickItem* row : window->FindAll("keymapRow")) {
+            QCOMPARE(row->property("title").toString(), QString("Hello"));
+        }
+        QCOMPARE(window->Find("settingsSearch")->property("text").toString(),
+                 QString());
+        // The keyboard is in the page, on the first row.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Focused(*window) != nullptr &&
+                window->Find("keymapRow")->isAncestorOf(Focused(*window)),
+            TIMEOUT_MS);
+
+        // The page shows the commands only: the file's group is not there.
+        QVERIFY(!IsShown(*window, "openKeymapButton"));
+
+        Click(*window, window->Find("keysFilterClear"));
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "openKeymapButton") &&
+                                     !IsShown(*window, "keysFilterLine") &&
+                                     window->FindAll("keymapRow").size() > 2,
+                                 TIMEOUT_MS);
+    }
+
+    // Up and Down of the field walk the results, Enter takes the keyboard to
+    // the control of the one that the cursor is on.
+    void UpAndDownWalkTheResultsAndEnterGoesToTheControl() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "font");
+
+        // The first result is under the cursor at once.
+        QTRY_COMPARE_WITH_TIMEOUT(ActiveResultTitle(*window),
+                                  QString("Terminal font"), TIMEOUT_MS);
+        // Up at the first one stays on it.
+        QTest::keyClick(window->Window(), Qt::Key_Up);
+        QTest::keyClick(window->Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(ActiveResultTitle(*window),
+                                  QString("Terminal font size"), TIMEOUT_MS);
+
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Focused(*window) != nullptr &&
+                Focused(*window)->objectName() == "terminalSizeField",
+            TIMEOUT_MS);
+
+        // Back to the field by the key, and up: the first row, whose control
+        // is the box of the family.
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Up);
+        QTRY_COMPARE_WITH_TIMEOUT(ActiveResultTitle(*window),
+                                  QString("Terminal font"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Enter);
+        QQuickItem* box = window->Find("terminalFamilyBox");
+        QVERIFY(box != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            box->hasActiveFocus() || box->isAncestorOf(Focused(*window)),
+            TIMEOUT_MS);
+    }
+
+    // Escape takes the query away, wherever the keyboard is; a second one
+    // closes the window.
+    void EscapeClearsTheQueryAndASecondOneClosesTheWindow() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        Choose(*window, "updates");
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "font");
+        QTRY_VERIFY_WITH_TIMEOUT(Searching(*window), TIMEOUT_MS);
+
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Searching(*window) &&
+                                     OnForm(*window, "updatesPage") &&
+                                     !OnForm(*window, "appearancePage"),
+                                 TIMEOUT_MS);
+        QCOMPARE(window->Find("settingsSearch")->property("text").toString(),
+                 QString());
+        QVERIFY(window->Window()->isVisible());
+        QVERIFY(SearchHasKeyboard(*window));
+        QCOMPARE(CountOf(*window, "Appearance"), -1);
+
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Window()->isVisible(), TIMEOUT_MS);
+
+        // From a control of a page the same Escape takes the query: the
+        // keyboard does not end up nowhere.
+        OpenAt(*window, QVariant());
+        QVERIFY(IsOnScreen(*window));
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "zebra");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "gadgetField"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Focused(*window) != nullptr &&
+                Focused(*window)->objectName() == "gadgetField",
+            TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Searching(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Focused(*window) != nullptr && Focused(*window)->isVisible() &&
+                Focused(*window) != window->Window()->contentItem(),
+            TIMEOUT_MS);
+        QVERIFY(window->Window()->isVisible());
+    }
+
+    // A query that finds nothing says so, with the query; what is found is
+    // counted aloud for a reader of the screen.
+    void TheEmptyStateAndTheCountAreSaid() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        const Announcements announced;
+
+        TypeText(window->Window(), "font");
+        QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                 TIMEOUT_MS);
+        int total = 0;
+        for (const QString& title :
+             {"Appearance", "Keys", "Updates", "Plugins", "Gadget"}) {
+            total += std::max(0, CountOf(*window, title));
+        }
+        QVERIFY(total >= 2);
+        const QString count = QString("%1 settings found").arg(total);
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(count), TIMEOUT_MS);
+        QVERIFY(!IsShown(*window, "searchEmpty"));
+
+        TypeText(window->Window(), "zzz");
+        const QString none = "No settings match \"fontzzz\"";
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"), TIMEOUT_MS);
+        QCOMPARE(window->Find("searchEmpty")->property("text").toString(),
+                 none);
+        QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(none), TIMEOUT_MS);
+        QVERIFY(!OnForm(*window, "appearancePage"));
+        for (const QString& title :
+             {"Appearance", "Keys", "Updates", "Plugins", "Gadget"}) {
+            QVERIFY2(IsMuted(*window, title), qPrintable(title));
+        }
+    }
+
+    // A match is on the colour of the token `searchMatch`, in the title and in
+    // the help; the name that a reader of the screen hears has no markup.
+    void TheMatchesAreMarkedWithTheSearchMatchToken() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "font");
+
+        QQuickItem* row = window->Find("terminalSizeRow");
+        QVERIFY(row != nullptr);
+        const QString color = window->Singleton->theme()
+                                  ->property("searchMatch")
+                                  .value<QColor>()
+                                  .name();
+        QQuickItem* title = FindAll(row, "settingTitle").first();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            title->property("text").toString(),
+            QString("Terminal <span style=\"background-color:%1\">font</span> "
+                    "size")
+                .arg(color),
+            TIMEOUT_MS);
+        QCOMPARE(row->property("title").toString(),
+                 QString("Terminal font size"));
+        // The help has no "font": no mark in it.
+        QQuickItem* help = FindAll(row, "settingHelp").first();
+        QVERIFY(!help->property("text").toString().contains("<span"));
+        // Without a query the text is plain again.
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(title->property("text").toString(),
+                                  QString("Terminal font size"), TIMEOUT_MS);
+    }
+
+    // At a large font the field, the counts and the names of the categories
+    // keep to the list: nothing is cut or on another.
+    void TheSearchFitsTheListAtALargeFont() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        QVERIFY(window->Edit("uiSizeField", "26"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Singleton->theme()->uiFont().pointSizeF(), 26.0,
+            TIMEOUT_MS);
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "font");
+        QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                 TIMEOUT_MS);
+        QVERIFY(WaitForFrames(*window));
+
+        const QQuickItem* field = window->Find("settingsSearch");
+        const QQuickItem* list = window->Find("categoryList");
+        const QFontMetricsF metrics(field->property("font").value<QFont>());
+        QVERIFY(field->height() >= metrics.height());
+        const auto sceneLeft = [](const QQuickItem* item) {
+            return item->mapToScene(QPointF(0, 0)).x();
+        };
+        QVERIFY(sceneLeft(field) >= sceneLeft(list));
+        QVERIFY(sceneLeft(field) + field->width() <=
+                sceneLeft(list) + list->width() + 0.5);
+        for (QQuickItem* row : window->FindAll("categoryItem")) {
+            const auto counts = FindAll(row, "categoryCount");
+            if (counts.isEmpty() || !counts.first()->isVisible()) {
+                continue;
+            }
+            const QQuickItem* count = counts.first();
+            const QQuickItem* name = FindAll(row, "categoryTitle").first();
+            QVERIFY2(sceneLeft(count) + count->width() <=
+                         sceneLeft(row) + row->width(),
+                     qPrintable(row->property("text").toString()));
+            QVERIFY2(sceneLeft(name) + name->width() <= sceneLeft(count) + 0.5,
+                     qPrintable(row->property("text").toString()));
+        }
+    }
+
+    // A row or a group that its author hides with `visible` is no result:
+    // not found, not counted, not under the cursor. The theme row of a build
+    // with one theme is the case of the page; a group of a plugin the other.
+    void ARowTheAuthorHidesIsNotAResult() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        QQuickItem* theme = window->Find("themeRow");
+        QVERIFY(theme != nullptr);
+        QVERIFY(!theme->isVisible());
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "colors");
+        QTRY_VERIFY_WITH_TIMEOUT(Searching(*window), TIMEOUT_MS);
+        // No other row of the page has the word: nothing is found, the cursor
+        // is nowhere, and the page says so.
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"), TIMEOUT_MS);
+        QVERIFY(!theme->property("found").toBool());
+        QCOMPARE(CountOf(*window, "Appearance"), -1);
+        QVERIFY(window->Object->property("activeResult").value<QObject*>() ==
+                nullptr);
+        // Its group draws nothing, no heading over an empty card.
+        for (QQuickItem* up = theme->parentItem(); up != nullptr;
+             up = up->parentItem()) {
+            if (up->property("cardTop").isValid()) {
+                QVERIFY(!up->property("shown").toBool());
+                break;
+            }
+        }
+
+        // A hidden row, and a row of a hidden group, of a plugin's page.
+        for (int i = 0; i < 6; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        }
+        TypeText(window->Window(), "owl");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"), TIMEOUT_MS);
+        QVERIFY(!window->Find("hiddenRow")->property("found").toBool());
+        QVERIFY(!window->Find("hiddenInGroup")->property("found").toBool());
+        QCOMPARE(CountOf(*window, "Gadget"), -1);
+
+        // The page that was collapsed comes back with a query it has.
+        for (int i = 0; i < 3; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        }
+        TypeText(window->Window(), "zebra");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Gadget"), 1, TIMEOUT_MS);
+        QVERIFY(!IsShown(*window, "searchEmpty"));
+    }
+
+    // Keys opened from the search hides the group of the file; a new query
+    // takes that filter away and finds it.
+    void ANewQueryAfterShowInKeysFindsTheKeymapFile() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "keymap.json");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Keys"), 1, TIMEOUT_MS);
+        for (int i = 0; i < 11; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        }
+        TypeText(window->Window(), "hello");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("activeResult").value<QObject*>() ==
+                window->Find("keysResults"),
+            TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysFilterLine"),
+                                 TIMEOUT_MS);
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "keymap.json");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Keys"), 1, TIMEOUT_MS);
+        QVERIFY(!IsShown(*window, "keysFilterLine"));
+    }
+
+    // "Show all" takes its own line away: the keyboard that it had goes to a
+    // place that is shown.
+    void ShowAllLeavesTheKeyboardOnAShownItem() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "hello");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("activeResult").value<QObject*>() ==
+                window->Find("keysResults"),
+            TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysFilterLine"),
+                                 TIMEOUT_MS);
+        QQuickItem* clear = window->Find("keysFilterClear");
+        QVERIFY(clear != nullptr);
+        clear->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window), clear, TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "keysFilterLine"),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Focused(*window) != nullptr && Focused(*window) != clear &&
+                Focused(*window)->isVisible() &&
+                Focused(*window) != window->Window()->contentItem(),
+            TIMEOUT_MS);
+    }
+
+    // Enter on the commands of Keys never lands on a control that a second
+    // Enter would do harm with: the × of a key. It is "Add key", and a second
+    // Enter opens the dialog that Escape closes; the file stays as it is.
+    void EnterOnTheKeysResultDoesNotRemoveAKey() {
+        KeymapEdited_ = true;
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "hello");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("activeResult").value<QObject*>() ==
+                window->Find("keysResults"),
+            TIMEOUT_MS);
+        const QJsonArray before = KeymapFile();
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Focused(*window) != nullptr &&
+                Focused(*window)->objectName() == "addKeyButton",
+            TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(DialogIsOpen(*window), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!DialogIsOpen(*window), TIMEOUT_MS);
+        NothingBeforeTheBarrierWasWritten(*window, before);
+    }
+
+    // Only the item with the keyboard has the ring: the cursor of the result
+    // is a fill, and a category with nothing found does not look chosen.
+    void TheResultCursorHasNoRingAndAMutedCategoryIsNotChosen() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "zebra");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Gadget"), 1, TIMEOUT_MS);
+        const QColor selected =
+            window->Singleton->theme()->selectedBackground();
+        QQuickItem* cursor =
+            window->Find("gadgetRow")->findChild<QQuickItem*>("settingCursor");
+        QVERIFY(cursor != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(cursor->isVisible(), TIMEOUT_MS);
+        QCOMPARE(cursor->property("color").value<QColor>(), selected);
+
+        // Appearance is the chosen one, and has nothing for the query.
+        QQuickItem* row = CategoryRow(*window, "Appearance");
+        QVERIFY(row != nullptr);
+        QVERIFY(IsMuted(*window, "Appearance"));
+        QVERIFY(row->property("highlighted").toBool());
+        QVERIFY(row->property("background")
+                    .value<QQuickItem*>()
+                    ->property("color")
+                    .value<QColor>() != selected);
+    }
+
+    // A click on the category that is chosen already, with a query, scrolls
+    // to its page: the page is on the form with the others.
+    void AClickOnTheChosenCategoryScrollsToItsPage() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "e");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            CountOf(*window, "Appearance") > 0 && CountOf(*window, "Keys") > 0,
+            TIMEOUT_MS);
+        QQuickItem* flick = window->Find("settingsScroll")
+                                ->property("contentItem")
+                                .value<QQuickItem*>();
+        QVERIFY(flick != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            flick->property("contentHeight").toDouble() > flick->height() + 300,
+            TIMEOUT_MS);
+        QCOMPARE(ShownKey(*window), QString("appearance"));
+        flick->setProperty("contentY", 300.0);
+        QCOMPARE(flick->property("contentY").toDouble(), 300.0);
+        const QQuickItem* appearance = CategoryRow(*window, "Appearance");
+        QTest::mouseClick(window->Window(), Qt::LeftButton, Qt::NoModifier,
+                          appearance
+                              ->mapToScene(QPointF(appearance->width() / 2,
+                                                   appearance->height() / 2))
+                              .toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(flick->property("contentY").toDouble(), 0.0,
+                                  TIMEOUT_MS);
+    }
+
+    // The control of a row may be in its footer: Enter goes there.
+    void EnterOnARowWithTheControlInTheFooterGoesToIt() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "yak");
+        QTRY_COMPARE_WITH_TIMEOUT(ActiveResultTitle(*window),
+                                  QString("Under the row"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Focused(*window), window->Find("footerField"),
+                                  TIMEOUT_MS);
+    }
+
+    // The search drawn, for a person to look at (ROOST_TEST_SNAPSHOTS names
+    // the directory; without it nothing is saved): the query "font" over the
+    // pages, the empty state, Keys filtered; light and dark; the default font
+    // and 26 pt.
+    void TheSearchIsDrawn() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddBuiltIn(*Daemon_, "terminal"));
+        QVERIFY(AddBuiltIn(*Daemon_, "notifications"));
+        QVERIFY(AddBuiltIn(*Daemon_, "keepawake"));
+        const auto shots = [this](const QString& prefix) {
+            auto window = OpenForSearch();
+            QVERIFY(window);
+            window->Window()->resize(900, 800);
+            KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+            PressSearchKey(*window);
+            QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+            TypeText(window->Window(), "font");
+            QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0 &&
+                                         IsShown(*window, "keysResults"),
+                                     TIMEOUT_MS);
+            QVERIFY(WaitForFrames(*window));
+            QVERIFY(testing::SaveSnapshot(window->Window(), prefix + "-font"));
+
+            QVERIFY(window->Edit("uiSizeField", "26"));
+            QTRY_COMPARE_WITH_TIMEOUT(
+                window->Singleton->theme()->uiFont().pointSizeF(), 26.0,
+                TIMEOUT_MS);
+            QVERIFY(WaitForFrames(*window));
+            QVERIFY(
+                testing::SaveSnapshot(window->Window(), prefix + "-font-26"));
+            QVERIFY(window->Edit("uiSizeField", ""));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                window->Singleton->theme()->uiFont().pointSizeF() < 20.0,
+                TIMEOUT_MS);
+
+            // A row that its author hides is no result: the page says so.
+            for (int i = 0; i < 4; ++i) {
+                QTest::keyClick(window->Window(), Qt::Key_Backspace);
+            }
+            TypeText(window->Window(), "colors");
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"),
+                                     TIMEOUT_MS);
+            QVERIFY(WaitForFrames(*window));
+            QVERIFY(
+                testing::SaveSnapshot(window->Window(), prefix + "-colors"));
+            for (int i = 0; i < 6; ++i) {
+                QTest::keyClick(window->Window(), Qt::Key_Backspace);
+            }
+            TypeText(window->Window(), "font");
+            QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                     TIMEOUT_MS);
+
+            QTest::keyClick(window->Window(), Qt::Key_Down, Qt::NoModifier);
+            TypeText(window->Window(), "zzz");
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"),
+                                     TIMEOUT_MS);
+            QVERIFY(WaitForFrames(*window));
+            QVERIFY(testing::SaveSnapshot(window->Window(), prefix + "-empty"));
+            for (int i = 0; i < 7; ++i) {
+                QTest::keyClick(window->Window(), Qt::Key_Backspace);
+            }
+            TypeText(window->Window(), "font");
+            QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysShowButton"),
+                                     TIMEOUT_MS);
+            // Down to the commands of Keys, the last result.
+            for (int i = 0;
+                 i < 60 &&
+                 window->Object->property("activeResult").value<QObject*>() !=
+                     window->Find("keysResults");
+                 ++i) {
+                QTest::keyClick(window->Window(), Qt::Key_Down);
+            }
+            QTest::keyClick(window->Window(), Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                IsShown(*window, "keysFilterLine") &&
+                    !window->FindAll("keymapRow").isEmpty(),
+                TIMEOUT_MS);
+            QVERIFY(WaitForFrames(*window));
+            QVERIFY(testing::SaveSnapshot(window->Window(), prefix + "-keys"));
+        };
+        QVERIFY(StartForSearch());
+        shots("light");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(Daemon_->Stop());
+        const QString themeFile = WriteDarkTheme();
+        QVERIFY(!themeFile.isEmpty());
+        testing::ScopedEnv theme("ROOST_TEST_THEME_FILE", themeFile.toUtf8());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"theme": "test"})"));
+        QVERIFY(StartDaemon());
+        shots("dark");
+    }
+
+    // A group that the query collapsed is found again by the next query: the
+    // text is cut back after an empty result.
+    void AGroupCollapsedByTheQueryIsFoundAgainAfterBackspace() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "font");
+        QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                 TIMEOUT_MS);
+        const int before = CountOf(*window, "Appearance");
+        TypeText(window->Window(), "zz");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "searchEmpty"), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        QTest::keyClick(window->Window(), Qt::Key_Backspace);
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Appearance"), before,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!IsShown(*window, "searchEmpty"), TIMEOUT_MS);
+    }
+
+    // The search key selects the text; a new query typed over it finds what a
+    // fresh one finds, in a group that the old query collapsed.
+    void AQueryTypedOverASelectedOneFindsWhatAFreshOneFinds() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "scrollback");
+        QTRY_VERIFY_WITH_TIMEOUT(CountOf(*window, "Appearance") > 0,
+                                 TIMEOUT_MS);
+        const int fresh = CountOf(*window, "Appearance");
+        QTest::keyClick(window->Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!Searching(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "zebra");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Gadget"), 1, TIMEOUT_MS);
+        PressSearchKey(*window);
+        TypeText(window->Window(), "scrollback");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Appearance"), fresh,
+                                  TIMEOUT_MS);
+    }
+
+    // What a query collapsed is not in the tree of accessibility: not a
+    // heading of a page, not a field of a plugin page outside a row.
+    void WhatTheQueryCollapsedIsInvisibleToAccessibility() {
+        QVERIFY(StartForSearch());
+        auto window = OpenForSearch();
+        QVERIFY(window);
+        KeyMatcher matcher(window->Api->Keymap(), window->Api->Commands());
+        PressSearchKey(*window);
+        QTRY_VERIFY_WITH_TIMEOUT(SearchHasKeyboard(*window), TIMEOUT_MS);
+        TypeText(window->Window(), "zebra");
+        QTRY_COMPARE_WITH_TIMEOUT(CountOf(*window, "Gadget"), 1, TIMEOUT_MS);
+        QVERIFY(WaitForFrames(*window));
+        QAccessibleInterface* root =
+            QAccessible::queryAccessibleInterface(window->Window());
+        QVERIFY(root != nullptr);
+        QStringList seen;
+        QList<QAccessibleInterface*> todo{root};
+        while (!todo.isEmpty()) {
+            QAccessibleInterface* iface = todo.takeFirst();
+            for (int i = 0; i < iface->childCount(); ++i) {
+                if (QAccessibleInterface* child = iface->child(i)) {
+                    todo.append(child);
+                }
+            }
+            auto* item = qobject_cast<QQuickItem*>(iface->object());
+            if (item == nullptr || iface->state().invisible) {
+                continue;
+            }
+            // A plugin's own item outside a row (the field of the fixture) is
+            // not ours to hide: its page is `visible`, which its rows read.
+            if (item->objectName() == "fixtureField") {
+                continue;
+            }
+            for (QQuickItem* up = item; up != nullptr; up = up->parentItem()) {
+                const QString name = up->objectName();
+                if (name.endsWith("Page") || name == "pluginSettings") {
+                    if (!up->isVisible() || up->height() <= 0) {
+                        seen << name + ": " + iface->text(QAccessible::Name) +
+                                    " " + item->metaObject()->className() +
+                                    " " + item->objectName() + " role " +
+                                    QString::number(iface->role());
+                    }
+                    break;
+                }
+            }
+        }
+        QVERIFY2(seen.isEmpty(), qPrintable(seen.join(", ")));
     }
 };
 
