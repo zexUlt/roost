@@ -96,6 +96,7 @@ void QueuedPrompts::Reset() {
     Model_.clear();
     Mode_.clear();
     Usage_.reset();
+    WideWindow_ = false;
     Turns_ = 0;
     Compactions_ = 0;
     Work_.Clear();
@@ -279,6 +280,10 @@ void QueuedPrompts::Feed(QByteArrayView line) {
                         NumberAfter(usage, "\"cache_creation_input_tokens\":"),
                     .CacheRead =
                         NumberAfter(usage, "\"cache_read_input_tokens\":")};
+                WideWindow_ =
+                    WideWindow_ ||
+                    Usage_->Input + Usage_->CacheCreation + Usage_->CacheRead >
+                        200'000;
             }
         }
     }

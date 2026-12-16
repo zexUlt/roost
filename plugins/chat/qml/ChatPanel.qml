@@ -2452,8 +2452,9 @@ FocusScope {
             }
         }
 
-        // The footer under the input: the model and the permission mode of
-        // the session, as the TUI shows them. Display only, no keyboard focus.
+        // The footer under the input: the permission mode of the session, as
+        // the TUI shows it, and the running work. The model is in the status
+        // line of Claude Code. Display only, no keyboard focus.
         // No theme token is made for the modes: plan is the colour of a
         // working session, auto and bypass are the warning and the error.
         RowLayout {
@@ -2466,33 +2467,8 @@ FocusScope {
             Layout.leftMargin: Roost.theme.space
             Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignLeft
-            visible: root.chat !== null && root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "" || chatWork.shown.length > 0)
+            visible: root.chat !== null && root.feedShown && (root.chat.modeName !== "" || chatWork.shown.length > 0)
             spacing: Roost.theme.panelGap
-
-            Label {
-                objectName: "chatFooterModel"
-                visible: root.chat !== null && root.chat.modelId !== ""
-                text: root.chat !== null ? root.chat.modelName : ""
-                elide: Text.ElideRight
-                // Shrinks in a narrow panel; the cap is the label's own width,
-                // not the row's, so there is no layout loop. It asks for the
-                // whole text, rounded up: the layout makes a label of a
-                // fraction of a pixel less than its text, and elides it.
-                Layout.fillWidth: true
-                Layout.preferredWidth: Math.ceil(implicitWidth)
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                font: Roost.theme.metaFont
-                color: Roost.theme.textSecondary
-                Accessible.role: Accessible.StaticText
-                Accessible.name: "Model " + (root.chat !== null ? root.chat.modelId : "")
-                ToolTip.visible: modelHover.hovered
-                ToolTip.delay: 600
-                ToolTip.text: root.chat !== null ? root.chat.modelId : ""
-
-                HoverHandler {
-                    id: modelHover
-                }
-            }
 
             Label {
                 objectName: "chatFooterMode"

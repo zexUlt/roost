@@ -1485,6 +1485,27 @@ private slots:
         QVERIFY(scanner.Model().isEmpty() && scanner.Mode().isEmpty());
     }
 
+    // More than 200k tokens in one turn make the window wide for good: a
+    // later, smaller turn after `/compact` does not narrow it.
+    void TheWideWindowIsKeptOnceSeen() {
+        const auto assistant = [](int cacheRead) {
+            return QStringLiteral(
+                       "{\"type\":\"assistant\",\"message\":{\"model\":"
+                       "\"claude-opus-5-5\",\"usage\":{\"input_tokens\":1,"
+                       "\"cache_creation_input_tokens\":0,"
+                       "\"cache_read_input_tokens\":%1,\"output_tokens\":1}}}")
+                .arg(cacheRead)
+                .toUtf8();
+        };
+        QueuedPrompts scanner;
+        scanner.Feed(assistant(150000));
+        QVERIFY(!scanner.WideWindow());
+        scanner.Feed(assistant(342000));
+        QVERIFY(scanner.WideWindow());
+        scanner.Feed(assistant(20000));
+        QVERIFY(scanner.WideWindow());
+    }
+
     // Some sessions have no `permission-mode` record: the mode is on the
     // `user` records; the last of the two kinds wins, and a `permissionMode`
     // in the escaped text of a tool result is nothing.

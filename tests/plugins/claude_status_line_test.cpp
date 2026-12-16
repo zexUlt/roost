@@ -524,7 +524,7 @@ private slots:
         const QJsonObject context = json.value("context_window").toObject();
         QCOMPARE(context.value("total_input_tokens").toInt(), 20006);
         QCOMPARE(context.value("total_output_tokens").toInt(), 7);
-        QCOMPARE(context.value("used_percentage").toInt(), 10);
+        QCOMPARE(context.value("used_percentage").toInt(), 5);
         QCOMPARE(context.value("current_usage")
                      .toObject()
                      .value("cache_read_input_tokens")
@@ -534,6 +534,125 @@ private slots:
         QVERIFY(!json.contains("cost"));
         QVERIFY(!json.contains("rate_limits"));
         QVERIFY(!json.contains("version"));
+    }
+
+    // The transcript names the model without `[1m]`: 342k tokens in the
+    // context cannot be in a window of 200k.
+    void MoreThan200kTokensMakeTheWindow1M() {
+        StatusLineSession session;
+        session.ModelId = "claude-opus-5-5";
+        session.Usage = TokenUsage{.Input = 2,
+                                   .Output = 500,
+                                   .CacheCreation = 2000,
+                                   .CacheRead = 340000};
+        const QJsonObject json =
+            QJsonDocument::fromJson(StatusLineJson(session)).object();
+        const QJsonObject context = json.value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 1000000);
+        QCOMPARE(context.value("used_percentage").toInt(), 85);
+        QCOMPARE(context.value("remaining_percentage").toInt(), 15);
+        // The threshold is 200k whatever the window is.
+        QVERIFY(json.value("exceeds_200k_tokens").toBool());
+    }
+
+    void TheWindowStaysWideAfterCompactAndWithTheSuffix() {
+        StatusLineSession session;
+        session.Usage = TokenUsage{.Input = 100000};
+        session.WideWindow = true;
+        QJsonObject context = QJsonDocument::fromJson(StatusLineJson(session))
+                                  .object()
+                                  .value("context_window")
+                                  .toObject();
+        QCOMPARE(context.value("used_percentage").toInt(), 25);
+        session.WideWindow = false;
+        session.ModelId = "claude-opus-5-5[1m]";
+        context = QJsonDocument::fromJson(StatusLineJson(session))
+                      .object()
+                      .value("context_window")
+                      .toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 1000000);
+    }
+
+    void A200kSessionKeepsItsWindow() {
+        StatusLineSession session;
+        session.ModelId = "claude-opus-4-6";
+        session.Usage = TokenUsage{.Input = 150000};
+        const QJsonObject json =
+            QJsonDocument::fromJson(StatusLineJson(session)).object();
+        const QJsonObject context = json.value("context_window").toObject();
+        QCOMPARE(context.value("context_window_size").toInt(), 200000);
+        QCOMPARE(context.value("used_percentage").toInt(), 75);
+        QVERIFY(!json.value("exceeds_200k_tokens").toBool());
+    }
+
+    void TheWindowFollowsTheModel_data() {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<qint64>("window");
+        const qint64 kilo = 1000;
+        QTest::newRow("opus-5-5") << "claude-opus-5-5" << 1000 * kilo;
+        QTest::newRow("opus-5-5 [1m]") << "claude-opus-5-5[1m]" << 1000 * kilo;
+        QTest::newRow("opus-4-7") << "claude-opus-4-7" << 1000 * kilo;
+        QTest::newRow("sonnet-5") << "claude-sonnet-5" << 1000 * kilo;
+        QTest::newRow("sonnet-5 [1m]") << "claude-sonnet-5[1m]" << 1000 * kilo;
+        QTest::newRow("haiku-5-5") << "claude-haiku-5-5" << 1000 * kilo;
+        QTest::newRow("haiku-5-5 [1m]")
+            << "claude-haiku-5-5[1m]" << 1000 * kilo;
+        QTest::newRow("haiku-4-5") << "claude-haiku-4-5" << 200 * kilo;
+        QTest::newRow("fable-5-2") << "claude-fable-5-2" << 1000 * kilo;
+        QTest::newRow("fable-5-2 [1m]")
+            << "claude-fable-5-2[1m]" << 1000 * kilo;
+        QTest::newRow("opus-4-6") << "claude-opus-4-6" << 200 * kilo;
+        QTest::newRow("opus-4-6 [1m]") << "claude-opus-4-6[1m]" << 1000 * kilo;
+        QTest::newRow("sonnet-4-6") << "claude-sonnet-4-6" << 200 * kilo;
+        QTest::newRow("sonnet-4-6 [1m]")
+            << "claude-sonnet-4-6[1m]" << 1000 * kilo;
+        QTest::newRow("opus-4 with a date")
+            << "claude-opus-4-20250514" << 200 * kilo;
+        QTest::newRow("opus-5-5 with a date")
+            << "claude-opus-5-5-20260101" << 1000 * kilo;
+        QTest::newRow("opus-4-6 with a date")
+            << "claude-opus-4-6-20260101" << 200 * kilo;
+        QTest::newRow("unknown") << "some-model" << 200 * kilo;
+        QTest::newRow("empty") << "" << 200 * kilo;
+    }
+
+    void TheWindowFollowsTheModel() {
+        QFETCH(QString, id);
+        QFETCH(qint64, window);
+        QCOMPARE(ContextWindowTokens(id, false), window);
+        // A session seen over 200k is 1M whatever the table says.
+        QCOMPARE(ContextWindowTokens(id, true), 1'000'000);
+    }
+
+    // The percent is of the auto-compact window: 400k of a 1M window.
+    void ThePercentIsOfTheAutoCompactWindow_data() {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<int>("tokens");
+        QTest::addColumn<int>("used");
+        QTest::addColumn<int>("remaining");
+        QTest::newRow("100k") << "claude-opus-5-5" << 100000 << 25 << 75;
+        QTest::newRow("342k") << "claude-opus-5-5" << 342000 << 85 << 15;
+        QTest::newRow("450k") << "claude-opus-5-5" << 450000 << 112 << 0;
+        QTest::newRow("200k model") << "claude-opus-4-6" << 100000 << 50 << 50;
+        QTest::newRow("[1m] of 4-6")
+            << "claude-opus-4-6[1m]" << 100000 << 25 << 75;
+    }
+
+    void ThePercentIsOfTheAutoCompactWindow() {
+        QFETCH(QString, id);
+        QFETCH(int, tokens);
+        QFETCH(int, used);
+        QFETCH(int, remaining);
+        StatusLineSession session;
+        session.ModelId = id;
+        session.Usage = TokenUsage{.Input = tokens};
+        const QJsonObject context =
+            QJsonDocument::fromJson(StatusLineJson(session))
+                .object()
+                .value("context_window")
+                .toObject();
+        QCOMPARE(context.value("used_percentage").toInt(), used);
+        QCOMPARE(context.value("remaining_percentage").toInt(), remaining);
     }
 
     void NoUsageNoModelNoName() {
