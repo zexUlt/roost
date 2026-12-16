@@ -2481,6 +2481,69 @@ private slots:
         QVERIFY(DirectoryField()->hasActiveFocus());
     }
 
+    // Tab that completes the text drops the rows of the old text: the popup
+    // shows the subdirectories of the completed path.
+    void TabCompletionRefreshesTheSuggestions() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        for (const char* name : {"one", "two"}) {
+            QVERIFY(QDir().mkpath(Dir_->filePath("home/proj/beta/") + name));
+        }
+        TypeTheDirectoryAndWaitForTheSuggestions("~/proj/be");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList(),
+            (QStringList{"~/proj/beta/"}), TIMEOUT_MS);
+        Tab();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsNewDirectory"),
+                                  QString("~/proj/beta/"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList(),
+            (QStringList{"~/proj/beta/one/", "~/proj/beta/two/"}), TIMEOUT_MS);
+    }
+
+    // In a short window the popup stays inside it and does not cover the
+    // field: it opens above the field or is cut to the room under it.
+    void ThePopupStaysInsideAShortWindow() {
+        FailOnWarnings();
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        MakeTree();
+        OPEN_FORM();
+        Type("Ship it");
+        TO_NAME();
+        ToDirectory();
+        Window()->resize(Window()->width(), 560);
+        RetypeDirectory("~/proj/al");
+        QTRY_VERIFY_WITH_TIMEOUT(SuggestionsOpen(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Suggestions()->property("model").toStringList().size(), 2,
+            TIMEOUT_MS);
+        const QQuickItem* const list = ItemsNamed("suggestionList").value(0);
+        QVERIFY(list != nullptr);
+        const QQuickItem* const field = DirectoryField();
+        const auto inside = [&] {
+            const qreal top = list->mapToScene(QPointF(0, 0)).y();
+            const qreal bottom =
+                list->mapToScene(QPointF(0, list->height())).y();
+            const qreal fieldTop = field->mapToScene(QPointF(0, 0)).y();
+            const qreal fieldBottom =
+                field->mapToScene(QPointF(0, field->height())).y();
+            return list->height() > 60 && top >= 0 &&
+                   bottom <= Window()->height() &&
+                   (bottom <= fieldTop || top >= fieldBottom);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(inside(), TIMEOUT_MS);
+    }
+
     // Esc closes the popup and only it; the next Esc closes the form.
     void EscClosesOnlyThePopup() {
         FailOnWarnings();

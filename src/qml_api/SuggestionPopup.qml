@@ -26,11 +26,27 @@ Popup {
         }
     }
 
+    // Keeps the list inside the window: under the field, or above it when
+    // there is more room there; the height is cut to the room that is left.
+    function place() {
+        if (!parent || !parent.Window.window) {
+            return;
+        }
+        const top = parent.mapToItem(null, 0, 0).y;
+        const below = parent.Window.height - top - parent.height - 2 - margins;
+        const above = top - 2 - margins;
+        const want = Math.min(contentItem.contentHeight, 8 * (Roost.theme.controlHeight + Roost.theme.rowGap)) + 2 * padding;
+        const up = want > below && above > below;
+        height = Math.max(0, Math.min(want, up ? above : below));
+        y = up ? -height - 2 : parent.height + 2;
+    }
+
     y: (parent ? parent.height : 0) + 2
     width: parent ? parent.width : 200
     margins: 4
     padding: 4
     focus: false
+    onAboutToShow: place()
     closePolicy: Popup.NoAutoClose
 
     contentItem: ListView {
@@ -41,6 +57,9 @@ Popup {
         currentIndex: control.currentIndex
         spacing: Roost.theme.rowGap
         interactive: false
+        onContentHeightChanged: control.place()
+        onCurrentIndexChanged: if (currentIndex >= 0)
+            positionViewAtIndex(currentIndex, ListView.Contain)
 
         delegate: Rectangle {
             required property string modelData
@@ -49,7 +68,7 @@ Popup {
             width: ListView.view.width
             height: Roost.theme.controlHeight
             radius: Roost.theme.radiusControl
-            color: index === control.currentIndex ? Roost.theme.hoverBackground : "transparent"
+            color: index === control.currentIndex ? Roost.theme.selectedBackground : "transparent"
 
             Text {
                 anchors.fill: parent

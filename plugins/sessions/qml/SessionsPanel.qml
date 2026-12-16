@@ -987,6 +987,10 @@ FocusScope {
         } else if (result.text !== typed) {
             setDirectory(result.text);
             dirAmbiguous = names.length > 1 ? result.text : "";
+            // The rows are of the old text: drop them and ask for the new one.
+            suggestions = [];
+            suggestAt = -1;
+            suggestTimer.restart();
         } else if (names.length === 0 || names.length === 1 || listed) {
             newCategoryBox.forceActiveFocus(Qt.TabFocusReason);
         } else if (dirAmbiguous === typed) {
