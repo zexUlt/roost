@@ -1059,8 +1059,10 @@ FocusScope {
                 // The row at the top of the view; kept when the point falls
                 // between two rows.
                 property int topRow: 0
-                // The column of text at the left edge: as wide as the feed, up to readableColumns.
+                // The column of text, in the middle of the feed: as wide as the feed, up to readableColumns.
                 readonly property real column: Math.min(width, root.columnWidth)
+                // Where the column starts: the room is the same at both sides.
+                readonly property real columnLeft: Math.round((width - column) / 2)
 
                 function updateTopRow() {
                     const row = indexAt(0, contentY + 1);
@@ -1306,7 +1308,7 @@ FocusScope {
                                     readonly property real most: (feed.column - 16) * 0.85
                                     readonly property int pad: 4 * Math.max(2, Math.round(codeTextMetrics.height / 8))
                                     y: Roost.theme.panelGap
-                                    x: feed.column - 8 - width
+                                    x: feed.columnLeft + feed.column - 8 - width
                                     width: Math.min(most, Math.max(queuedText.implicitWidth, queuedLabel.implicitWidth) + 2 * pad)
                                     height: queuedText.height + queuedLabel.height + Roost.theme.spaceSmall + 2 * pad
                                     radius: Roost.theme.bubbleRadius
@@ -1344,7 +1346,7 @@ FocusScope {
                     ChatDialogCard {
                         id: dialogCard
 
-                        x: 8
+                        x: feed.columnLeft + 8
                         y: queuedColumn.height + Roost.theme.panelGap
                         width: feed.column - 16
                         dialog: root.chat !== null ? root.chat.dialog : ({})
@@ -1412,7 +1414,7 @@ FocusScope {
                                 // The room around the text grows with the font, on the 4-grid: 8 at the base size.
                                 readonly property int pad: 4 * Math.max(2, Math.round(codeTextMetrics.height / 8))
                                 y: userRow.gap
-                                x: feed.column - 8 - width
+                                x: feed.columnLeft + feed.column - 8 - width
                                 width: Math.min(most, (userRow.hasImage ? userImage.width : userText.implicitWidth) + 2 * pad)
                                 height: (userRow.hasImage ? userImage.height : userText.implicitHeight) + 2 * pad
                                 radius: Roost.theme.bubbleRadius
@@ -1546,7 +1548,7 @@ FocusScope {
                             // The ring of the message that has the keyboard.
                             Rectangle {
                                 objectName: "chatRowRing"
-                                x: 2
+                                x: feed.columnLeft + 2
                                 y: 0
                                 // The always-on bar lies over the feed's right edge: the ring stops before it.
                                 width: Math.min(feed.column, parent.width) - 2 - Math.max(2, feed.contentHeight > feed.height && feed.column >= parent.width ? feed.ScrollBar.vertical.width : 0)
@@ -1592,7 +1594,7 @@ FocusScope {
                                 Component.onCompleted: setHtml()
 
                                 objectName: "chatRowText"
-                                x: 8
+                                x: feed.columnLeft + 8
                                 y: 4
                                 width: feed.column - 16
                                 textFormat: TextEdit.RichText
@@ -1726,7 +1728,7 @@ FocusScope {
                             RowLayout {
                                 id: thinkingLine
 
-                                x: 8
+                                x: feed.columnLeft + 8
                                 y: 4
                                 width: feed.column - 16
                                 spacing: Roost.theme.space
@@ -1772,7 +1774,7 @@ FocusScope {
                                 id: noticeText
 
                                 objectName: "chatRowText"
-                                x: 8
+                                x: feed.columnLeft + 8
                                 y: 4
                                 width: feed.column - 16
                                 text: (noticeRow.level === "error" ? "Error: " : "") + root.clip(noticeRow.text, root.shownTextCharacters)
@@ -1802,7 +1804,7 @@ FocusScope {
                             Rectangle {
                                 id: planCard
 
-                                x: 8
+                                x: feed.columnLeft + 8
                                 width: feed.column - 16
                                 height: planColumn.implicitHeight + 24
                                 radius: Roost.theme.radiusCard
@@ -1978,6 +1980,7 @@ FocusScope {
                                     readonly property real widest: feed.column - 16
 
                                     objectName: "chatToolPill"
+                                    x: feed.columnLeft
                                     width: Math.min(pillRow.implicitWidth + 2 * toolRow.padX, widest)
                                     height: 4 * Math.ceil((toolRow.lineHeight + 2 * toolRow.padY) / 4)
                                     radius: height / 2
@@ -2173,8 +2176,10 @@ FocusScope {
                                     id: toolBody
 
                                     objectName: "chatToolBody"
-                                    width: parent.width
                                     height: bodyColumn.implicitHeight + 16
+                                    // The same edges as the pill: the column.
+                                    x: feed.columnLeft
+                                    width: Math.min(parent.width, feed.column - 16)
                                     visible: toolRow.open && toolRow.hasBody
                                     radius: Roost.theme.radiusControl
                                     color: Roost.theme.codeBackground
@@ -2236,6 +2241,7 @@ FocusScope {
 
                                 RoostButton {
                                     objectName: "chatToolAnswer"
+                                    x: feed.columnLeft
                                     visible: toolRow.status === "waiting"
                                     text: "Answer in terminal"
                                     onClicked: root.answerInTerminal()
@@ -2312,7 +2318,7 @@ FocusScope {
                 objectName: "chatPinnedPrompt"
                 anchors.top: parent.top
                 // In the column, between the edges of the text and of the bubble.
-                x: 8
+                x: feed.columnLeft + 8
                 width: feed.column - 16
                 height: pinnedText.implicitHeight + 16
                 visible: feed.visible && !!root.chat && root.chat.lastUserRow >= 0 && pinnedText.text !== "" && feed.topRow > root.chat.lastUserRow && feed.height > 2 * height
@@ -2372,7 +2378,7 @@ FocusScope {
                 frameColor: Roost.theme.controlBorder
                 focusPolicy: Qt.NoFocus
                 z: 2
-                x: Math.round((feed.column - width) / 2)
+                x: feed.columnLeft + Math.round((feed.column - width) / 2)
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Roost.theme.space
                 // Tabler Icons, icons/outline/arrow-down.svg (THIRD_PARTY_LICENSES).
@@ -2415,7 +2421,7 @@ FocusScope {
             Layout.maximumWidth: root.columnWidth - 16
             Layout.leftMargin: Roost.theme.space
             Layout.rightMargin: Roost.theme.space
-            Layout.alignment: Qt.AlignLeft
+            Layout.alignment: Qt.AlignHCenter
             visible: root.feedShown && root.stateText !== ""
             spacing: Roost.theme.rowGap * 2
 
@@ -2511,7 +2517,7 @@ FocusScope {
             Layout.maximumWidth: root.columnWidth - 16
             Layout.leftMargin: Roost.theme.space
             Layout.rightMargin: Roost.theme.space
-            Layout.alignment: Qt.AlignLeft
+            Layout.alignment: Qt.AlignHCenter
             Layout.preferredHeight: field.implicitHeight
             visible: root.feedShown
             focus: root.feedShown
@@ -2664,11 +2670,11 @@ FocusScope {
 
             objectName: "chatFooter"
             Layout.fillWidth: true
-            // In the column of the field, from its left edge.
+            // In the column of the field, with the same edges.
             Layout.maximumWidth: root.columnWidth - 16
             Layout.leftMargin: Roost.theme.space
             Layout.rightMargin: Roost.theme.space
-            Layout.alignment: Qt.AlignLeft
+            Layout.alignment: Qt.AlignHCenter
             visible: root.chat !== null && root.feedShown && (root.chat.modeName !== "" || chatWork.shown.length > 0)
             spacing: Roost.theme.panelGap
 
@@ -2727,7 +2733,7 @@ FocusScope {
             Layout.maximumWidth: root.columnWidth - 16
             Layout.leftMargin: Roost.theme.space
             Layout.rightMargin: Roost.theme.space
-            Layout.alignment: Qt.AlignLeft
+            Layout.alignment: Qt.AlignHCenter
             onColumnsRequested: columns => root.sendColumns(columns)
             onFocusReturned: input.forceActiveFocus()
             onTextTyped: text => {
