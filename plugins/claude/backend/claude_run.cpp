@@ -59,7 +59,7 @@ ClaudeRun::~ClaudeRun() {
         Finished_ = true;
         Promise_.addResult(std::unexpected(
             QStringLiteral("the adapter stopped before %1 %2 finished")
-                .arg(Request_.Name, Request_.Args.value(0))));
+                .arg(Request_.Name, VerbOf())));
         Promise_.finish();
     }
 }
@@ -67,7 +67,7 @@ ClaudeRun::~ClaudeRun() {
 QFuture<RunResult> ClaudeRun::Start() {
     Q_ASSERT(!Started_);
     Started_ = true;
-    const QString verb = Request_.Args.value(0);
+    const QString verb = VerbOf();
     QFuture<RunResult> future = Promise_.future();
     Promise_.start();
 
@@ -84,7 +84,9 @@ QFuture<RunResult> ClaudeRun::Start() {
     if (Request_.Environment) {
         Process_.setProcessEnvironment(*Request_.Environment);
     }
-    Process_.setStandardInputFile(QProcess::nullDevice());
+    if (!Request_.Input) {
+        Process_.setStandardInputFile(QProcess::nullDevice());
+    }
     // Default signal handlers. The session, a group of its own to kill on a
     // timeout, is made by Lifeline_.Arm, which also makes claude die with the
     // adapter, however that ends.
@@ -112,6 +114,26 @@ QFuture<RunResult> ClaudeRun::Start() {
                              .StandardOutput = Process_.readAllStandardOutput(),
                              .StandardError = Process_.readAllStandardError()});
         });
+    if (Request_.MaxOutput > 0) {
+        // Both channels: QProcess keeps everything a program prints until it
+        // is read, and a stderr flood would grow until the timeout.
+        const auto check = [this, verb,
+                            name](QProcess::ProcessChannel channel) {
+            Process_.setReadChannel(channel);
+            const qint64 buffered = Process_.bytesAvailable();
+            Process_.setReadChannel(QProcess::StandardOutput);
+            if (buffered > Request_.MaxOutput) {
+                Finish(std::unexpected(
+                    QStringLiteral("%1 %2 printed more than %3 bytes")
+                        .arg(name, verb)
+                        .arg(Request_.MaxOutput)));
+            }
+        };
+        connect(&Process_, &QProcess::readyReadStandardOutput, this,
+                [check] { check(QProcess::StandardOutput); });
+        connect(&Process_, &QProcess::readyReadStandardError, this,
+                [check] { check(QProcess::StandardError); });
+    }
     connect(&TimeoutTimer_, &QTimer::timeout, this, [this, verb, name] {
         Finish(std::unexpected(QStringLiteral("%1 %2 did not finish in %3 ms")
                                    .arg(name, verb)
@@ -125,6 +147,10 @@ QFuture<RunResult> ClaudeRun::Start() {
     }
     TimeoutTimer_.start(Request_.Timeout);
     Process_.start();
+    if (Request_.Input && Process_.state() != QProcess::NotRunning) {
+        Process_.write(*Request_.Input);
+        Process_.closeWriteChannel();
+    }
     return future;
 }
 

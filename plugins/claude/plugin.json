@@ -18,7 +18,8 @@
       { "id": "claude.chat.close", "title": "Close the Claude chat of a session", "internal": true },
       { "id": "claude.chat.history", "title": "Older items of the Claude chat of a session", "internal": true },
       { "id": "claude.chat.send", "title": "Send a prompt to a Claude session from its chat", "internal": true },
-      { "id": "claude.chat.interrupt", "title": "Interrupt a Claude session from its chat", "internal": true }
+      { "id": "claude.chat.interrupt", "title": "Interrupt a Claude session from its chat", "internal": true },
+      { "id": "claude.chat.columns", "title": "Tell the Claude chat the width of its column", "internal": true }
     ],
     "keybindings": [
       { "command": "claude.respawn", "key": "Ctrl+Shift+R", "mac": "Cmd+R" },

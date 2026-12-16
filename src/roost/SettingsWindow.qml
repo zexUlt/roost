@@ -227,13 +227,21 @@ ApplicationWindow {
         }
         return groups;
     }
-    // The width of a combo box and of a short field in a row of a page.
-    readonly property real comboWidth: 280
+    // The width of a combo box and of a short field in a row of a page: the
+    // number, or what the font asks when it is more (20 letters and the room
+    // of the padding and the arrow; the placeholder of a size field and the
+    // padding), so that a large font does not cut what the control shows.
+    readonly property real comboWidth: Math.max(280, Math.ceil(20 * formMetrics.averageCharacterWidth) + 24 + Math.round(20 * Roost.theme.fontScale))
     // The least width of a combo box when the window is narrow: the page shown
     // asks no more than the Keys page does, so the least size of the window
     // does not change with the page.
     readonly property real comboLeast: 120
-    readonly property real fieldWidth: 120
+    readonly property real fieldWidth: {
+        void formMetrics.font;
+        // The longest of the placeholders: the two sizes and the scrollback.
+        const longest = Math.max(formMetrics.advanceWidth("default: " + Roost.theme.sizeText(Roost.theme.defaultTerminalFont)), formMetrics.advanceWidth("default: " + Roost.theme.sizeText(Roost.theme.defaultUiFont)), formMetrics.advanceWidth("default: 10000"));
+        return Math.max(120, Math.ceil(longest) + 24 + 2 * Roost.theme.cursorRingWidth);
+    }
     // The row the capture dialog is for, null when it is closed; and what a
     // key that another command holds waits with until "Move key".
     property var capturing: null
@@ -1992,11 +2000,12 @@ ApplicationWindow {
     // What the ring of a focused control takes outside of it: the gap and the
     // ring (design.md §18). The scroll area leaves it free.
     readonly property int ringSpace: 2 + Roost.theme.cursorRingWidth
-    // The height of a row of the list of categories.
-    readonly property real categoryRowHeight: 34
     // The room round the block of the commands that the search finds: as a
     // row has it.
     readonly property real resultPadding: 12
+    // The height of a row of the list of categories: `controlHeight`, or the
+    // line of its name with 8 above and below at a large font.
+    readonly property real categoryRowHeight: Math.max(Roost.theme.controlHeight, Math.ceil(categoryMetrics.height) + 16)
     // The padding of a row of the list, at each side of its name.
     readonly property real categoryPadding: 12
     // The icon of a row, the gap after it and the gap before "experimental".
@@ -2171,6 +2180,19 @@ ApplicationWindow {
         color: Roost.theme.surface
         border.width: root.cardBorder
         border.color: Roost.theme.line
+    }
+
+    FontMetrics {
+        id: formMetrics
+
+        font: Roost.theme.uiFont
+    }
+
+    // The line of the name of a category, in the font of its row.
+    FontMetrics {
+        id: categoryMetrics
+
+        font: Roost.theme.rowFont
     }
 
     RowLayout {
@@ -2536,7 +2558,9 @@ ApplicationWindow {
                             id: fontRow
 
                             measureWidth: root.rowWidth
-                            controlLeast: root.comboLeast
+                            // A name longer than the usual width keeps its width: the window is
+                            // not narrower than the box that shows it whole.
+                            controlLeast: terminalFamilyBox.shownWidth > root.comboWidth ? terminalFamilyBox.shownWidth : root.comboLeast
                             title: "Terminal font"
                             help: "Used in every terminal. Monospace families are listed; any name can be typed."
                             returnTo: terminalFamilyBox
@@ -2563,10 +2587,13 @@ ApplicationWindow {
 
                                 objectName: "terminalFamilyBox"
                                 Accessible.name: fontRow.title
-                                Layout.preferredWidth: root.comboWidth
+                                // As wide as the shown name asks when that is more than the
+                                // usual width: the field scrolls a longer text, and its start is cut.
+                                readonly property real shownWidth: Math.max(root.comboWidth, Math.ceil(formMetrics.advanceWidth(root.shownFamilyText)) + leftPadding + rightPadding + contentItem.leftPadding + contentItem.rightPadding)
+                                Layout.preferredWidth: shownWidth
                                 // Fills down to its least when the row is narrow, up to its width.
                                 Layout.fillWidth: true
-                                Layout.maximumWidth: root.comboWidth
+                                Layout.maximumWidth: shownWidth
                                 Layout.minimumWidth: root.comboLeast
                                 editable: true
                                 onActivated: index => root.commitFamily(textAt(index))
@@ -2944,8 +2971,8 @@ ApplicationWindow {
                                             readonly property string presetName: modelData.toLowerCase() === Roost.theme.focusBaseText.toLowerCase() ? "Base" : modelData.toLowerCase() === Roost.theme.focusContrastText.toLowerCase() ? "Contrast" : ""
 
                                             objectName: "focusSwatch" + index
-                                            implicitWidth: 28
-                                            implicitHeight: 28
+                                            implicitWidth: Roost.theme.iconButtonSize
+                                            implicitHeight: Roost.theme.iconButtonSize
                                             activeFocusOnTab: swatchRow.focused === index || (swatchRow.focused < 0 && swatchRow.entry === index)
                                             onActiveFocusChanged: {
                                                 if (activeFocus) {
@@ -3019,7 +3046,7 @@ ApplicationWindow {
 
                                 objectName: "focusPresetBox"
                                 Accessible.name: focusRow.title
-                                Layout.preferredWidth: root.fieldWidth
+                                Layout.preferredWidth: Math.max(root.fieldWidth, widestWidth)
                                 model: ["Base", "Contrast", "Custom"]
                                 onActivated: index => {
                                     const preset = root.focusPresets[index];
@@ -3452,7 +3479,7 @@ ApplicationWindow {
                                     objectName: "pluginSwitch"
                                     // As high as the reset button of the row, not as a
                                     // switch of a form: a row of a name is not taller.
-                                    minHeight: 28
+                                    minHeight: Roost.theme.iconButtonSize
                                     // A plugin that the window needs cannot be switched
                                     // off; one that a hand edit already switched off can
                                     // be switched on.
@@ -4038,8 +4065,8 @@ ApplicationWindow {
                                                     id: removeKeyButton
 
                                                     objectName: "removeKeyButton"
-                                                    implicitWidth: 28
-                                                    implicitHeight: 28
+                                                    implicitWidth: Roost.theme.iconButtonSize
+                                                    minHeight: Roost.theme.iconButtonSize
                                                     leftPadding: 0
                                                     rightPadding: 0
                                                     text: "\u00d7"

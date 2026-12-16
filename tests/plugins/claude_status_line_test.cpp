@@ -1,0 +1,555 @@
+// The status line of the chat without a process: the cut of the output of the
+// command into rows of spans (ANSI SGR and OSC 8 kept, the rest dropped), the
+// `statusLine` setting with its precedence and the trust of the workspace, and
+// the JSON that the command reads.
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include "claude/backend/status_line.hpp"
+
+constexpr int TIMEOUT_MS = 10000;
+
+using namespace roost::claude;
+
+namespace {
+
+QJsonObject Span(const QJsonArray& rows, int row, int span) {
+    return rows.at(row).toArray().at(span).toObject();
+}
+
+}  // namespace
+
+class ClaudeStatusLineTest : public QObject {
+    Q_OBJECT
+
+private:
+    void Write(const QString& relative, const QJsonObject& object) {
+        const QString path = Dir_->filePath(relative);
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(object).toJson());
+    }
+    static QJsonObject StatusLine(const QString& command) {
+        return {{"statusLine",
+                 QJsonObject{{"type", "command"}, {"command", command}}}};
+    }
+    void Trust(const QString& cwd, bool accepted) {
+        Write("claude.json",
+              {{"projects",
+                QJsonObject{{cwd, QJsonObject{{"hasTrustDialogAccepted",
+                                               accepted}}}}}});
+    }
+    StatusLineFiles Files() const {
+        return {
+            .UserSettings = Dir_->filePath("user/settings.json"),
+            .ClaudeJson = Dir_->filePath("claude.json"),
+            .ManagedSettings = Dir_->filePath("managed/managed-settings.json")};
+    }
+    QString Project() const { return Dir_->filePath("work/project"); }
+    void WriteText(const QString& relative, const QString& text) {
+        const QString path = Dir_->filePath(relative);
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(text.toUtf8());
+    }
+    // `<relative>/.git` of a repository, and a linked worktree of it.
+    void MakeRepository(const QString& relative) {
+        QVERIFY(QDir().mkpath(Dir_->filePath(relative + "/.git")));
+    }
+    void MakeWorktree(const QString& main, const QString& relative) {
+        WriteText(main + "/.git/worktrees/wt/commondir", "../..\n");
+        WriteText(
+            relative + "/.git",
+            "gitdir: " + Dir_->filePath(main + "/.git/worktrees/wt") + "\n");
+    }
+
+private slots:
+    void init() {
+        Dir_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(Dir_->isValid());
+    }
+
+    void ColoursAndStylesAreKept() {
+        const QJsonArray rows = ParseStatusLineOutput(
+            "plain \033[1;31mbold red\033[0m \033[2;3;4mdim\033[22;23;24m "
+            "\033[92mhigh\033[39m \033[38;5;196mc256\033[0m "
+            "\033[38;2;1;2;255mrgb\033[0m\n");
+        QCOMPARE(rows.size(), 1);
+        const QJsonArray spans = rows.at(0).toArray();
+        QCOMPARE(Span(rows, 0, 0).value("t").toString(), "plain ");
+        QVERIFY(!Span(rows, 0, 0).contains("fg"));
+        const QJsonObject red = Span(rows, 0, 1);
+        QCOMPARE(red.value("t").toString(), "bold red");
+        QCOMPARE(red.value("fg").toInt(-1), 1);
+        QVERIFY(red.value("b").toBool());
+        QVERIFY(!red.contains("u"));
+        // The space after the reset has no style again.
+        QVERIFY(!Span(rows, 0, 2).contains("fg"));
+        QVERIFY(!Span(rows, 0, 2).contains("b"));
+        const QJsonObject dim = Span(rows, 0, 3);
+        QCOMPARE(dim.value("t").toString(), "dim");
+        QVERIFY(dim.value("d").toBool() && dim.value("i").toBool() &&
+                dim.value("u").toBool());
+        // `22;23;24` turn them off.
+        QVERIFY(!Span(rows, 0, 4).contains("d"));
+        QCOMPARE(Span(rows, 0, 5).value("fg").toInt(-1), 10);
+        QCOMPARE(Span(rows, 0, 7).value("fg").toString(), "#ff0000");
+        QCOMPARE(Span(rows, 0, 9).value("fg").toString(), "#0102ff");
+        Q_UNUSED(spans);
+    }
+
+    void BackgroundsAreDropped() {
+        const QJsonArray rows =
+            ParseStatusLineOutput("\033[41;37mon red\033[48;5;20m x\033[0m");
+        QCOMPARE(Span(rows, 0, 0).value("t").toString(), "on red");
+        QCOMPARE(Span(rows, 0, 0).value("fg").toInt(-1), 7);
+        // `48;5;20` is read to its end: no `5` or `20` leaks as a style.
+        QCOMPARE(Span(rows, 0, 1).value("t").toString(), " x");
+        QCOMPARE(Span(rows, 0, 1).value("fg").toInt(-1), 7);
+    }
+
+    void LinksOfTheWebAreKeptWithBothTerminators() {
+        const QJsonArray rows = ParseStatusLineOutput(
+            "\033]8;;https://example.com/a?b=1\aone\033]8;;\a "
+            "\033]8;id=7;http://example.com\033\\two\033]8;;\033\\ after");
+        QCOMPARE(Span(rows, 0, 0).value("t").toString(), "one");
+        QCOMPARE(Span(rows, 0, 0).value("href").toString(),
+                 "https://example.com/a?b=1");
+        QVERIFY(!Span(rows, 0, 1).contains("href"));
+        QCOMPARE(Span(rows, 0, 2).value("t").toString(), "two");
+        QCOMPARE(Span(rows, 0, 2).value("href").toString(),
+                 "http://example.com");
+        QCOMPARE(Span(rows, 0, 3).value("t").toString(), " after");
+        QVERIFY(!Span(rows, 0, 3).contains("href"));
+    }
+
+    void ALinkThatIsNotWebKeepsItsTextOnly_data() {
+        QTest::addColumn<QString>("uri");
+        QTest::newRow("file") << "file:///etc/passwd";
+        QTest::newRow("javascript") << "javascript:alert(1)";
+        QTest::newRow("mailto") << "mailto:a@b.c";
+        QTest::newRow("spaces") << "https://a b";
+    }
+    void ALinkThatIsNotWebKeepsItsTextOnly() {
+        QFETCH(QString, uri);
+        const QJsonArray rows = ParseStatusLineOutput(
+            ("\033]8;;" + uri + "\atext\033]8;;\a").toUtf8());
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(Span(rows, 0, 0).value("t").toString(), "text");
+        QVERIFY(!Span(rows, 0, 0).contains("href"));
+    }
+
+    void OtherControlSequencesAreDropped() {
+        // Clear screen, cursor home, a title, a charset switch, a DCS string,
+        // carriage returns, bell, backspace, bidi override.
+        const QJsonArray rows = ParseStatusLineOutput(
+            "\033[2J\033[Hab\033]0;title\acd\033(Bef\033P1;2|data\033\\g\r"
+            "\a\bh\xe2\x80\xae"
+            "i\033[?25l\n");
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.at(0).toArray().size(), 1);
+        QCOMPARE(Span(rows, 0, 0).value("t").toString(), "abcdefghi");
+    }
+
+    void RowsAreLinesAndTrailingEmptyOnesGo() {
+        const QJsonArray rows =
+            ParseStatusLineOutput("first\n\nthird\tx\n\n\n");
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(Span(rows, 0, 0).value("t").toString(), "first");
+        QVERIFY(rows.at(1).toArray().isEmpty());
+        QCOMPARE(Span(rows, 2, 0).value("t").toString(), "third    x");
+        QVERIFY(ParseStatusLineOutput("\n\n").isEmpty());
+        QVERIFY(ParseStatusLineOutput("").isEmpty());
+    }
+
+    void TheNumberOfRowsIsCapped() {
+        QByteArray many;
+        for (int i = 0; i < 100; ++i) {
+            many += "row\n";
+        }
+        QCOMPARE(ParseStatusLineOutput(many).size(), MAX_STATUS_ROWS);
+    }
+
+    void AnUnfinishedSequenceAtTheEndIsNoText() {
+        QCOMPARE(ParseStatusLineOutput("a\033").size(), 1);
+        QCOMPARE(
+            Span(ParseStatusLineOutput("a\033[3"), 0, 0).value("t").toString(),
+            "a");
+        QCOMPARE(Span(ParseStatusLineOutput("a\033]8;;https://x"), 0, 0)
+                     .value("t")
+                     .toString(),
+                 "a");
+    }
+
+    void ThePrecedenceIsLocalThenProjectThenUser() {
+        Write("user/settings.json", StatusLine("user"));
+        Trust(Project(), true);
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "user");
+        Write("work/project/.claude/settings.json", StatusLine("project"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "project");
+        Write("work/project/.claude/settings.local.json", StatusLine("local"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "local");
+    }
+
+    void PaddingAndTheRefreshIntervalAreRead() {
+        Trust(Project(), true);
+        Write("user/settings.json",
+              {{"statusLine", QJsonObject{{"type", "command"},
+                                          {"command", "x"},
+                                          {"padding", 2},
+                                          {"refreshInterval", 5}}}});
+        const auto setting = ReadStatusLineSetting(Files(), Project());
+        QVERIFY(setting);
+        QCOMPARE(setting->Padding, 2);
+        QCOMPARE(setting->RefreshSeconds, 5);
+    }
+
+    void NoSettingOrNoCommandIsNoStatusLine() {
+        Trust(Project(), true);
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Write("user/settings.json",
+              {{"statusLine", QJsonObject{{"type", "text"}}}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Write("user/settings.json",
+              {{"statusLine", QJsonObject{{"type", "command"}}}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+    }
+
+    // Claude Code turns the status line off in a folder it does not trust:
+    // the user's command and the managed one too.
+    void NoStatusLineInAnUntrustedWorkspace() {
+        Write("user/settings.json", StatusLine("user"));
+        Write("work/project/.claude/settings.local.json", StatusLine("local"));
+        // No `~/.claude.json`: nothing is trusted.
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Trust(Project(), false);
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Write("managed/managed-settings.json", StatusLine("managed"));
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Trust(Project(), true);
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "managed");
+    }
+
+    // Only the managed settings are read under `allowManagedHooksOnly`.
+    void AllowManagedHooksOnlyNarrowsTheStatusLineToTheManagedSettings() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("user"));
+        Write("work/project/.claude/settings.local.json", StatusLine("local"));
+        Write("managed/managed-settings.json",
+              {{"allowManagedHooksOnly", true}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        QJsonObject managed = StatusLine("managed");
+        managed.insert("allowManagedHooksOnly", true);
+        Write("managed/managed-settings.json", managed);
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "managed");
+        // The key of a drop-in counts as well.
+        Write("managed/managed-settings.json", {});
+        Write("managed/managed-settings.d/10-a.json",
+              {{"allowManagedHooksOnly", true}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        // `false`, or the key out of the managed settings: nothing narrows.
+        Write("managed/managed-settings.d/10-a.json",
+              {{"allowManagedHooksOnly", false}});
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "local");
+        QFile::remove(Dir_->filePath("managed/managed-settings.d/10-a.json"));
+        Write("user/settings.json",
+              {{"statusLine", StatusLine("user").value("statusLine")},
+               {"allowManagedHooksOnly", true}});
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "local");
+    }
+
+    // A statusLine that is split over the drop-ins is one object.
+    void TheDropInsOfTheManagedSettingsMergeNestedBlocks() {
+        Trust(Project(), true);
+        Write("managed/managed-settings.json",
+              {{"statusLine",
+                QJsonObject{{"type", "command"}, {"command", "managed"}}}});
+        Write("managed/managed-settings.d/10-a.json",
+              {{"statusLine", QJsonObject{{"padding", 3}}}});
+        const auto setting = ReadStatusLineSetting(Files(), Project());
+        QVERIFY(setting);
+        QCOMPARE(setting->Command, "managed");
+        QCOMPARE(setting->Padding, 3);
+        // A later file replaces a value of an earlier one.
+        Write("managed/managed-settings.d/20-b.json",
+              {{"statusLine", QJsonObject{{"command", "b"}}}});
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "b");
+    }
+
+    void TrustOfAParentCounts() {
+        Trust(Dir_->filePath("work"), true);
+        QVERIFY(IsTrusted(Files().ClaudeJson, Project()));
+        QVERIFY(!IsTrusted(Files().ClaudeJson, Dir_->filePath("other")));
+        QVERIFY(!IsTrusted(Files().ClaudeJson, ""));
+    }
+
+    void TheTrustOfAParentDoesNotReachANestedRepository() {
+        Write("user/settings.json", StatusLine("user"));
+        Trust(Dir_->filePath("src"), true);
+        const QString evil = Dir_->filePath("src/evil");
+        Write("src/evil/.claude/settings.json", StatusLine("project"));
+        // A parent that is no repository: its trust reaches a folder of it.
+        QVERIFY(IsTrusted(Files().ClaudeJson, evil));
+        QCOMPARE(ReadStatusLineSetting(Files(), evil)->Command, "project");
+        // A clone of its own: the trust of the parent does not reach it.
+        MakeRepository("src/evil");
+        QVERIFY(!IsTrusted(Files().ClaudeJson, evil));
+        QVERIFY(!IsTrusted(Files().ClaudeJson, evil + "/deep/er"));
+        QVERIFY(!ReadStatusLineSetting(Files(), evil));
+        // Its own root is.
+        Trust(evil, true);
+        QVERIFY(IsTrusted(Files().ClaudeJson, evil + "/deep/er"));
+        QCOMPARE(ReadStatusLineSetting(Files(), evil)->Command, "project");
+    }
+
+    void ASubmoduleIsItsOwnRoot() {
+        MakeRepository("work/project");
+        WriteText("work/project/sub/.git", "gitdir: ../.git/modules/sub\n");
+        Trust(Project(), true);
+        QVERIFY(IsTrusted(Files().ClaudeJson, Project() + "/deep"));
+        QVERIFY(!IsTrusted(Files().ClaudeJson, Project() + "/sub"));
+        QCOMPARE(FindProjectRoot(Project() + "/sub/x").Path,
+                 Project() + "/sub");
+    }
+
+    // The settings of a folder inside a repository: the shared file of the
+    // folder Claude Code started in, the local file at the root of the
+    // repository (where it keeps it), the trust of the root.
+    void ASubdirectoryReadsItsSharedFileAndTheLocalFileOfTheRoot() {
+        MakeRepository("work/project");
+        Trust(Project(), true);
+        const QString sub = Project() + "/pkg/a";
+        Write("work/project/pkg/a/.claude/settings.json", StatusLine("shared"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "shared");
+        Write("work/project/.claude/settings.local.json", StatusLine("root"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "root");
+        // The file an older version left in the folder: the root's wins.
+        Write("work/project/pkg/a/.claude/settings.local.json",
+              StatusLine("old"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "root");
+        QVERIFY(QFile::remove(Project() + "/.claude/settings.local.json"));
+        QCOMPARE(ReadStatusLineSetting(Files(), sub)->Command, "old");
+        // The shared file of the root is not that of the folder.
+        Write("work/project/.claude/settings.json", StatusLine("rootshared"));
+        QVERIFY(QFile::remove(sub + "/.claude/settings.local.json"));
+        QVERIFY(QFile::remove(sub + "/.claude/settings.json"));
+        QVERIFY(!ReadStatusLineSetting(Files(), sub));
+    }
+
+    // A linked worktree outside the tree of the repository: trusted by the
+    // root of the main checkout, whose local file it reads.
+    void AWorktreeIsKeyedByTheMainCheckout() {
+        MakeRepository("main");
+        MakeWorktree("main", "elsewhere/wt");
+        const QString wt = Dir_->filePath("elsewhere/wt");
+        QCOMPARE(FindProjectRoot(wt + "/pkg").Path, Dir_->filePath("main"));
+        QVERIFY(FindProjectRoot(wt).InGit);
+        Write("elsewhere/wt/.claude/settings.json", StatusLine("project"));
+        Write("user/settings.json", StatusLine("user"));
+        QVERIFY(!ReadStatusLineSetting(Files(), wt));
+        Trust(wt, true);
+        // The trust of the worktree folder itself is not the one of Claude
+        // Code, which keys it by the main checkout.
+        QVERIFY(!ReadStatusLineSetting(Files(), wt));
+        Trust(Dir_->filePath("main"), true);
+        QVERIFY(IsTrusted(Files().ClaudeJson, wt));
+        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "project");
+        Write("main/.claude/settings.local.json", StatusLine("local"));
+        QCOMPARE(ReadStatusLineSetting(Files(), wt)->Command, "local");
+    }
+
+    void TheManagedSettingsStandAboveAll() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("user"));
+        Write("work/project/.claude/settings.local.json", StatusLine("local"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "local");
+        Write("managed/managed-settings.json", StatusLine("managed"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "managed");
+        // A drop-in wins a key of the file, and the last of them its elder.
+        Write("managed/managed-settings.d/10-a.json", StatusLine("a"));
+        Write("managed/managed-settings.d/20-b.json", StatusLine("b"));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "b");
+    }
+
+    void DisableAllHooksTurnsTheStatusLineOffButAManagedOne_data() {
+        QTest::addColumn<QString>("where");
+        QTest::addColumn<bool>("managedLine");
+        QTest::addColumn<bool>("expected");
+        QTest::newRow("user") << "user" << false << false;
+        QTest::newRow("project") << "project" << false << false;
+        QTest::newRow("local") << "local" << false << false;
+        QTest::newRow("user, managed line stands") << "user" << true << true;
+        QTest::newRow("managed, managed line goes too")
+            << "managed" << true << false;
+        QTest::newRow("managed, user line") << "managed" << false << false;
+        QTest::newRow("nowhere") << "" << false << true;
+    }
+    void DisableAllHooksTurnsTheStatusLineOffButAManagedOne() {
+        QFETCH(QString, where);
+        QFETCH(bool, managedLine);
+        QFETCH(bool, expected);
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("user"));
+        const QString path =
+            where == "managed"   ? "managed/managed-settings.json"
+            : where == "project" ? "work/project/.claude/settings.json"
+            : where == "local"   ? "work/project/.claude/settings.local.json"
+                                 : "user/settings.json";
+        QJsonObject object =
+            where == "user" ? StatusLine("user") : QJsonObject{};
+        if (managedLine && where == "managed") {
+            object = StatusLine("managed");
+        }
+        if (!where.isEmpty()) {
+            object.insert("disableAllHooks", true);
+            Write(path, object);
+        }
+        if (managedLine && where != "managed") {
+            Write("managed/managed-settings.json", StatusLine("managed"));
+        }
+        const auto setting = ReadStatusLineSetting(Files(), Project());
+        QCOMPARE(bool(setting), expected);
+        if (expected && managedLine) {
+            QCOMPARE(setting->Command, "managed");
+        }
+    }
+
+    // `false` in a higher file is the value of the key.
+    void ADisableAllHooksFalseAboveTrueKeepsTheStatusLine() {
+        Trust(Project(), true);
+        Write("user/settings.json",
+              {{"statusLine", StatusLine("u").value("statusLine")},
+               {"disableAllHooks", true}});
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
+        Write("work/project/.claude/settings.local.json",
+              {{"disableAllHooks", false}});
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command, "u");
+    }
+
+    // A build in the folder of the project makes a hundred events of its
+    // directory; the settings are read for the change of a settings file, once
+    // for all of them, and not for a file that is no settings file.
+    void ManyFilesInTheProjectAreOneReadOfTheSettings() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("echo user"));
+        QVERIFY(QDir().mkpath(Project()));
+        roost::claude::StatusLine line(Files(), std::chrono::milliseconds(50),
+                                       std::chrono::milliseconds(10'000));
+        QSignalSpy changed(&line, &roost::claude::StatusLine::Changed);
+        StatusLineSession session;
+        session.SessionId = "sid";
+        session.Cwd = Project();
+        line.SetSession(session);
+        QCOMPARE(line.SettingReads(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!line.Output().isEmpty(), TIMEOUT_MS);
+        for (int n = 0; n < 40; ++n) {
+            WriteText(QString("work/project/build/%1.o").arg(n), "x");
+            WriteText(QString("work/project/%1.tmp").arg(n), "x");
+        }
+        // The barrier: a settings file, which the batch of the events covers.
+        Write("work/project/.claude/settings.local.json",
+              StatusLine("echo local"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            line.Output().value("rows").toArray().size() == 1 &&
+                Span(line.Output().value("rows").toArray(), 0, 0)
+                        .value("t")
+                        .toString() == "local",
+            TIMEOUT_MS);
+        QCOMPARE(line.SettingReads(), 2);
+    }
+
+    // Events that never stop (a build in the folder) do not postpone the
+    // read of the settings: the pause is started by the first of them.
+    void EventsThatKeepComingDoNotPostponeTheReadOfTheSettings() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine("echo user"));
+        QVERIFY(QDir().mkpath(Project()));
+        roost::claude::StatusLine line(Files(), std::chrono::milliseconds(1000),
+                                       std::chrono::milliseconds(10'000));
+        StatusLineSession session;
+        session.SessionId = "sid";
+        session.Cwd = Project();
+        line.SetSession(session);
+        QTRY_VERIFY_WITH_TIMEOUT(!line.Output().isEmpty(), TIMEOUT_MS);
+        Write("work/project/.claude/settings.local.json",
+              StatusLine("echo local"));
+        const auto shown = [&] {
+            const QJsonArray rows = line.Output().value("rows").toArray();
+            return rows.size() == 1 && Span(rows, 0, 0).value("t") == "local";
+        };
+        // A file is made well within the pause, over and over, until the
+        // settings are read: a short wait between the attempts, one deadline.
+        QElapsedTimer deadline;
+        deadline.start();
+        for (int n = 0; !shown() && !deadline.hasExpired(TIMEOUT_MS); ++n) {
+            WriteText(QString("work/project/%1.o").arg(n), "x");
+            QTest::qWait(20);
+        }
+        QVERIFY(shown());
+    }
+
+    void TheJsonHasWhatRoostKnowsAndNothingMore() {
+        StatusLineSession session;
+        session.SessionId = "sid";
+        session.SessionName = "my name";
+        session.TranscriptPath = "/t/sid.jsonl";
+        session.Cwd = "/work/p";
+        session.ModelId = "claude-opus-5-5-20260101";
+        session.Usage = TokenUsage{
+            .Input = 6, .Output = 7, .CacheCreation = 1000, .CacheRead = 19000};
+        const QJsonObject json =
+            QJsonDocument::fromJson(StatusLineJson(session)).object();
+        QCOMPARE(json.value("session_id").toString(), "sid");
+        QCOMPARE(json.value("session_name").toString(), "my name");
+        QCOMPARE(json.value("transcript_path").toString(), "/t/sid.jsonl");
+        QCOMPARE(json.value("cwd").toString(), "/work/p");
+        const QJsonObject workspace = json.value("workspace").toObject();
+        QCOMPARE(workspace.value("current_dir").toString(), "/work/p");
+        QCOMPARE(workspace.value("project_dir").toString(), "/work/p");
+        QVERIFY(workspace.value("added_dirs").isArray());
+        QVERIFY(workspace.value("added_dirs").toArray().isEmpty());
+        const QJsonObject model = json.value("model").toObject();
+        QCOMPARE(model.value("id").toString(), "claude-opus-5-5-20260101");
+        QCOMPARE(model.value("display_name").toString(), "Opus 5.5");
+        const QJsonObject context = json.value("context_window").toObject();
+        QCOMPARE(context.value("total_input_tokens").toInt(), 20006);
+        QCOMPARE(context.value("total_output_tokens").toInt(), 7);
+        QCOMPARE(context.value("used_percentage").toInt(), 10);
+        QCOMPARE(context.value("current_usage")
+                     .toObject()
+                     .value("cache_read_input_tokens")
+                     .toInt(),
+                 19000);
+        // What roost does not know is absent, not zero.
+        QVERIFY(!json.contains("cost"));
+        QVERIFY(!json.contains("rate_limits"));
+        QVERIFY(!json.contains("version"));
+    }
+
+    void NoUsageNoModelNoName() {
+        StatusLineSession session;
+        session.SessionId = "sid";
+        session.Cwd = "/w";
+        const QJsonObject json =
+            QJsonDocument::fromJson(StatusLineJson(session)).object();
+        QVERIFY(!json.contains("context_window"));
+        QVERIFY(!json.contains("model"));
+        QVERIFY(!json.contains("session_name"));
+    }
+
+private:
+    std::unique_ptr<QTemporaryDir> Dir_;
+};
+
+QTEST_GUILESS_MAIN(ClaudeStatusLineTest)
+#include "claude_status_line_test.moc"

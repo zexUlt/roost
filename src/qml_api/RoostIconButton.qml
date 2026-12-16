@@ -14,8 +14,8 @@ RoostButton {
     property real iconSize: 16
 
     variant: "quiet"
-    implicitWidth: 28
-    minHeight: 28
+    implicitWidth: Roost.theme.iconButtonSize
+    minHeight: Roost.theme.iconButtonSize
     leftPadding: 0
     rightPadding: 0
 

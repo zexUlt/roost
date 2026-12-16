@@ -58,9 +58,11 @@ FocusScope {
     // list opens the session there.
     signal terminalRequested
 
-    // The least size of the panel (the window reads them, PanelSlot.qml).
-    readonly property real minimumWidth: 260
-    readonly property real minimumHeight: 200
+    // The least size of the panel (the window reads them, PanelSlot.qml), from
+    // the font: a line of the input and the feed asks for the room of its
+    // letters, so a large interface font makes the panel wider and taller.
+    readonly property real minimumWidth: 2 * Roost.theme.panelPadding + Math.ceil(32 * panelMetrics.averageCharacterWidth)
+    readonly property real minimumHeight: 2 * Roost.theme.panelPadding + Math.ceil(12 * panelMetrics.lineSpacing)
 
     // Set by the loader before it destroys the panel (the owner is still
     // alive then): the session is closed while its commands have an owner.
@@ -378,6 +380,19 @@ FocusScope {
         input.forceActiveFocus();
     }
 
+    // The width of the column in characters: the status line command reads it
+    // as COLUMNS. A session that is not open answers with an error, which is
+    // of no use to the person.
+    function sendColumns(columns) {
+        const ref = openedRef;
+        if (ref) {
+            Roost.commands.run(ref.agent + ".chat.columns", {
+                "session": ref.id,
+                "columns": columns
+            }, error => {});
+        }
+    }
+
     function interrupt() {
         if (!canInterrupt) {
             return;
@@ -449,6 +464,12 @@ FocusScope {
     // on the 4-grid); the line is the target of Copy, 24 at the least.
     readonly property int codePadding: 12 * Math.max(1, Math.round(codeTextMetrics.height / 16))
     readonly property real codeLabelHeight: 4 * Math.ceil(Math.max(codeLabelMetrics.height, 24) / 4)
+
+    FontMetrics {
+        id: panelMetrics
+
+        font: Roost.theme.rowFont
+    }
 
     FontMetrics {
         id: codeTextMetrics
@@ -2096,10 +2117,6 @@ FocusScope {
                         objectName: "chatImageRemove"
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        // At least 24 px, the smallest target of WCAG 2.5.8.
-                        width: Roost.theme.rowHeight / 2
-                        height: Roost.theme.rowHeight / 2
-                        minHeight: Roost.theme.rowHeight / 2
                         // Over the picture: with the fill and the border.
                         variant: "normal"
                         tip: "Remove image"
@@ -2334,6 +2351,20 @@ FocusScope {
                 maxWidth: root.width - 2 * Roost.theme.panelGap
                 Layout.fillWidth: true
                 onCallRequested: id => root.showCall(id)
+            }
+        }
+
+        // The status line of Claude Code under the footer; none without a
+        // setting.
+        ChatStatusLine {
+            chat: root.feedShown ? root.chat : null
+            active: root.feedShown
+            Layout.fillWidth: true
+            onColumnsRequested: columns => root.sendColumns(columns)
+            onFocusReturned: input.forceActiveFocus()
+            onTextTyped: text => {
+                input.forceActiveFocus();
+                input.insert(input.cursorPosition, text);
             }
         }
     }

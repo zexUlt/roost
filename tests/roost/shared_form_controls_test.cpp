@@ -5,6 +5,7 @@
 // owner can bind. The real types in a plain window, offscreen, without roostd.
 
 #include <QAccessible>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -12,10 +13,12 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
+#include <QStringListModel>
 #include <QTest>
 
 #include <memory>
 
+#include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
 
 Q_IMPORT_QML_PLUGIN(Roost_ApiPlugin)
@@ -98,6 +101,7 @@ private slots:
                 readonly property bool longTipShown: longBox.ToolTip.visible
                 readonly property string longTipText: longBox.ToolTip.text
                 readonly property int ringToken: Roost.theme.cursorRingWidth
+                readonly property var themeObject: Roost.theme
                 readonly property real controlRadius: Roost.theme.radiusControl
                 width: 600
                 height: 400
@@ -134,6 +138,19 @@ private slots:
                     editable: true
                     model: ["info"]
                 }
+                ListModel {
+                    id: rowsModel
+                    objectName: "rowsModel"
+                    ListElement { text: "info" }
+                    ListElement { text: "warn" }
+                    ListElement { text: "error" }
+                }
+                RoostComboBox {
+                    objectName: "comboRows"; x: 400; y: 350; width: 150
+                    textRole: "text"
+                    model: rowsModel
+                }
+                MenuRow { objectName: "rowFree"; x: 0; y: 300; text: "Free" }
                 RoostMenu {
                     objectName: "menu"
                     MenuRow { objectName: "rowCopy"; text: "Copy"; key: "Cmd+C" }
@@ -304,9 +321,15 @@ private slots:
         QCOMPARE(content->property("elide").toInt(),
                  static_cast<int>(Qt::ElideRight));
         QCOMPARE(content->property("leftPadding").toReal(), 0.0);
-        QCOMPARE(content->property("rightPadding").toReal(),
-                 Part(combo, "indicator")->width() +
-                     combo->property("spacing").toReal());
+        // The slot of the arrow is in the padding of the box once: the text
+        // has the width of the box less the left padding and one slot (20 at
+        // the default font, as in Fusion).
+        const double slot = Part(combo, "indicator")->width();
+        QCOMPARE(slot, 20.0);
+        QCOMPARE(content->property("rightPadding").toReal(), 0.0);
+        QCOMPARE(content->width(),
+                 combo->width() - combo->property("leftPadding").toReal() -
+                     slot - combo->property("spacing").toReal());
         QVERIFY(content->property("truncated").toBool());
     }
 
@@ -413,6 +436,92 @@ private slots:
             item->setProperty("font", font);
             QVERIFY2(item->implicitHeight() > 60.0, name);
         }
+    }
+
+    // `widestWidth` is the width that shows the longest choice whole: at it
+    // the box that cut the choice at 90 does not cut it.
+    void TheWidestWidthShowsTheLongestChoiceWhole() {
+        QQuickItem* const combo = Find("comboLong");
+        auto* const choice =
+            combo->property("contentItem").value<QQuickItem*>();
+        QTRY_VERIFY_WITH_TIMEOUT(choice->property("truncated").toBool(),
+                                 TIMEOUT_MS);
+        const double widest = combo->property("widestWidth").toDouble();
+        QVERIFY(widest > 90);
+        combo->setWidth(widest);
+        QTRY_VERIFY_WITH_TIMEOUT(!choice->property("truncated").toBool(),
+                                 TIMEOUT_MS);
+    }
+
+    // A row of the list that changes in place (the count stays) is measured
+    // again: `widestWidth` follows the rows, not only their count.
+    void TheWidestWidthFollowsARowChangedInPlace() {
+        QQuickItem* const combo = Find("comboRows");
+        const double before = combo->property("widestWidth").toDouble();
+        QVERIFY(QMetaObject::invokeMethod(
+            Created_->findChild<QObject*>("rowsModel"), "setProperty",
+            Q_ARG(int, 2), Q_ARG(QString, "text"),
+            Q_ARG(QVariant, "a very long name of a level")));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            combo->property("widestWidth").toDouble() > before + 40,
+            TIMEOUT_MS);
+    }
+
+    // A model that is reset with the same count and other rows is measured
+    // again.
+    void TheWidestWidthFollowsAModelThatIsReset() {
+        QQuickItem* const combo = Find("comboRows");
+        QStringListModel model({"info", "warn", "error"});
+        combo->setProperty("textRole", "display");
+        combo->setProperty("model", QVariant::fromValue(&model));
+        QTRY_COMPARE_WITH_TIMEOUT(combo->property("count").toInt(), 3,
+                                  TIMEOUT_MS);
+        const double before = combo->property("widestWidth").toDouble();
+        model.setStringList({"info", "warn", "a very long name of a level"});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            combo->property("widestWidth").toDouble() > before + 40,
+            TIMEOUT_MS);
+        combo->setProperty("model", QVariant());
+    }
+
+    // At twice the font the arrow of a box, the track and the knob of a
+    // switch and the box and the tick of a check box are twice as large: the
+    // marks grow with the text, not only the line.
+    void TheMarksOfTheControlsGrowWithTheFont() {
+        auto* const theme = qobject_cast<roost::Theme*>(
+            Created_->property("themeObject").value<QObject*>());
+        QVERIFY(theme != nullptr);
+        QQuickItem* const combo = Find("combo");
+        QQuickItem* const track =
+            Find("switch")->findChild<QQuickItem*>("switchTrack");
+        QQuickItem* const box = Part(Find("box"), "indicator");
+        const double arrow = Part(combo, "indicator")->height();
+        const double trackHeight = track->height();
+        const double boxSize = box->height();
+        QVERIFY(arrow > 0 && trackHeight > 0 && boxSize > 0);
+        theme->followFonts(
+            {{"uiFontSize", theme->defaultUiFont().pointSizeF() * 2}});
+        QTRY_COMPARE_WITH_TIMEOUT(Part(combo, "indicator")->height(), arrow * 2,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(track->height(), trackHeight * 2, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(box->height(), boxSize * 2, TIMEOUT_MS);
+    }
+
+    // A row of the menu is `controlHeight` high at least and as high as its
+    // text asks at a large font (21-ui.md, "Плотность"): the line of the font
+    // is derived from the font itself, not from a pixel ratio.
+    void AMenuRowGrowsWithItsFont() {
+        QQuickItem* const row = Find("rowFree");
+        QCOMPARE(row->implicitHeight(), 34.0);
+        QFont font = row->property("font").value<QFont>();
+        font.setPixelSize(80);
+        row->setProperty("font", font);
+        const double line = QFontMetricsF(font).height();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            row->implicitHeight() >=
+                line + row->property("topPadding").toDouble() +
+                    row->property("bottomPadding").toDouble(),
+            TIMEOUT_MS);
     }
 
     // The controls have the width of their content, not of their parent: a

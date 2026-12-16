@@ -4,6 +4,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "claude/backend/background_work.hpp"
@@ -18,6 +19,16 @@
 // (subagents, shells, monitors), which the status of the chat shows in its
 // footer.
 namespace roost::claude {
+
+// The `usage` of the last assistant message, as the status line of Claude Code
+// takes its context window from it.
+struct TokenUsage {
+    qint64 Input = 0;
+    qint64 Output = 0;
+    qint64 CacheCreation = 0;
+    qint64 CacheRead = 0;
+    bool operator==(const TokenUsage&) const = default;
+};
 
 class QueuedPrompts {
 public:
@@ -37,6 +48,13 @@ public:
     const QString& Model() const { return Model_; }
     const QString& Mode() const { return Mode_; }
 
+    // The usage of the last assistant message that has one; none yet: nullopt.
+    const std::optional<TokenUsage>& Usage() const { return Usage_; }
+    // How many assistant records and `compact_boundary` records the file has:
+    // the status line runs again when either grows.
+    qint64 Turns() const { return Turns_; }
+    qint64 Compactions() const { return Compactions_; }
+
     // The subagents, background shells and monitors that the file shows
     // running (BackgroundWork), from the same scan.
     BackgroundWork& Work() { return Work_; }
@@ -48,6 +66,9 @@ private:
     std::vector<QueuedPrompt> Prompts_;
     QString Model_;
     QString Mode_;
+    std::optional<TokenUsage> Usage_;
+    qint64 Turns_ = 0;
+    qint64 Compactions_ = 0;
     BackgroundWork Work_;
     // The last prompt still takes the keys of the records after it.
     bool Collecting_ = false;

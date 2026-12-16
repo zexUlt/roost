@@ -2,6 +2,7 @@
 // Run under ctest twice: with the variables set, and with them removed.
 
 #include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QTest>
 
@@ -24,6 +25,15 @@ private slots:
         QVERIFY(!dir.isEmpty());
         QVERIFY(!QDir(QString::fromUtf8(dir)).exists());
         QVERIFY(!QString::fromUtf8(dir).startsWith(QDir::homePath()));
+    }
+    // The claude adapter of a roostd a test starts must not read the real
+    // managed settings of the system.
+    void ManagedSettingsAreNotTheRealOnes() {
+        const QString path =
+            QString::fromUtf8(qgetenv("ROOST_CLAUDE_MANAGED_SETTINGS"));
+        QVERIFY(!path.isEmpty());
+        QVERIFY(path.startsWith(QDir::tempPath()));
+        QVERIFY(!QFileInfo::exists(path));
     }
     // A backend of a test must not keep its files (the pictures of the chat)
     // in the real data directory of the person.

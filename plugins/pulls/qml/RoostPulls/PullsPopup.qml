@@ -74,7 +74,13 @@ Popup {
         "changes": "!",
         "pending": "…"
     }[worst.word]
-    readonly property int rowHeight: 34
+    // A row of the list: a button high, or its text and the paddings.
+    readonly property real rowHeight: Math.max(Roost.theme.controlHeight, Math.ceil(rowMetrics.height) + 12)
+    FontMetrics {
+        id: rowMetrics
+
+        font: Roost.theme.rowFont
+    }
     readonly property int maxRows: 10
 
     // The state word and the rank of a pull request.
