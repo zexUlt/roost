@@ -1007,7 +1007,11 @@ FocusScope {
                         scrollBy(pageStep());
                         break;
                     case Qt.Key_Home:
-                        scrollBy(-contentHeight);
+                        // Not a scroll by the height: before the rows are
+                        // measured it is an estimate, and originY moves.
+                        positionViewAtBeginning();
+                        root.following = isAtEnd();
+                        maybeLoadOlder();
                         break;
                     case Qt.Key_End:
                         scrollBy(contentHeight);
@@ -2004,23 +2008,31 @@ FocusScope {
             }
 
             // The way to the end of the feed for the mouse (End is the
-            // keyboard's): shown while the view is away from the end. A click
-            // scrolls there and the feed follows new items again. It does not
-            // take the keyboard, so the input keeps it. It lies over the last
-            // visible line, as in chat apps, and leaves the scroll bar free.
-            ToEndButton {
+            // keyboard's): a round button in the middle of the column, shown
+            // while the view is away from the end. A click scrolls there and
+            // the feed follows new items again. It does not take the
+            // keyboard, so the input keeps it. It lies over the last visible
+            // line, as in chat apps.
+            RoostIconButton {
                 id: toEndButton
 
                 objectName: "chatToEnd"
-                text: "Latest"
-                anchors.right: parent.right
+                iconSize: Math.round(16 * Roost.theme.fontScale)
+                tip: "Latest"
+                round: true
+                variant: "normal"
+                // It lies over code blocks: `line` is lost on them in the dark theme.
+                frameColor: Roost.theme.controlBorder
+                focusPolicy: Qt.NoFocus
+                z: 2
+                x: Math.round((feed.column - width) / 2)
                 anchors.bottom: parent.bottom
-                anchors.rightMargin: (feed.ScrollBar.vertical ? feed.ScrollBar.vertical.width : 0) + 8
                 anchors.bottomMargin: 8
+                // Tabler Icons, icons/outline/arrow-down.svg (THIRD_PARTY_LICENSES).
+                paths: '<path d="M12 5l0 14"/><path d="M18 13l-6 6"/><path d="M6 13l6 6"/>'
                 // Not while following: the content grows before the pin is
                 // queued, and the button would flip on and off on every delta.
                 visible: feed.visible && !root.following && !feed.isAtEnd()
-                Accessible.name: "Latest"
                 onClicked: {
                     root.following = true;
                     feed.positionViewAtEnd();
@@ -2053,8 +2065,22 @@ FocusScope {
         RowLayout {
             objectName: "chatStateLine"
             Layout.fillWidth: true
+            Layout.maximumWidth: root.columnWidth - 16
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.alignment: Qt.AlignLeft
             visible: root.feedShown && root.stateText !== ""
-            spacing: Roost.theme.panelGap
+            spacing: Roost.theme.rowGap * 2
+
+            // The turn runs: the mark of it before the word.
+            Icon {
+                objectName: "chatStateIcon"
+                visible: root.state === "working"
+                size: Math.round(16 * Roost.theme.fontScale)
+                color: Roost.theme.stateWorking
+                // Tabler Icons, icons/outline/loader-2.svg (THIRD_PARTY_LICENSES).
+                paths: '<path d="M12 3a9 9 0 1 0 9 9"/>'
+            }
 
             Text {
                 objectName: "chatStateText"
@@ -2128,122 +2154,125 @@ FocusScope {
             }
         }
 
+        // The input: one rounded field in the column of the feed, with Stop
+        // and Send inside its right edge. It ends where the text above it
+        // ends (8 inside the column), not at the column's edge.
         FocusScope {
             id: inputScope
 
             Layout.fillWidth: true
-            Layout.preferredHeight: inputRow.implicitHeight
+            Layout.maximumWidth: root.columnWidth - 16
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.alignment: Qt.AlignLeft
+            Layout.preferredHeight: field.implicitHeight
             visible: root.feedShown
             focus: root.feedShown
 
-            RowLayout {
-                id: inputRow
+            Rectangle {
+                id: field
 
-                anchors.left: parent.left
-                anchors.right: parent.right
-                spacing: Roost.theme.panelGap
+                objectName: "chatInputField"
+                // The buttons sit as far from the frame on every side, at any
+                // font: the ring of a focused button (2 + cursorRingWidth out),
+                // the 1 px frame and a pixel of air.
+                readonly property real inset: 2 + Roost.theme.cursorRingWidth + 2
 
-                ScrollView {
-                    focus: true
-                    ScrollBar.vertical: ScrollBar {}
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(input.implicitHeight, 120)
+                anchors.fill: parent
+                implicitHeight: Math.max(Roost.theme.fieldHeight, inputRow.implicitHeight + 2 * inset)
+                radius: Roost.theme.bubbleRadius
+                color: Roost.theme.inputBackground
+                border.width: input.activeFocus ? Roost.theme.cursorRingWidth : 1
+                border.color: input.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
 
-                    TextArea {
-                        id: input
+                RowLayout {
+                    id: inputRow
 
-                        objectName: "chatInput"
+                    anchors.fill: parent
+                    anchors.topMargin: field.inset
+                    anchors.bottomMargin: field.inset
+                    anchors.rightMargin: field.inset
+                    spacing: Roost.theme.rowGap * 2
+
+                    ScrollView {
                         focus: true
+                        ScrollBar.vertical: ScrollBar {}
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(input.implicitHeight, 120)
+                        Layout.alignment: Qt.AlignVCenter
 
-                        // Edit > Paste of the window menu (Main.qml, editText):
-                        // a picture on the clipboard as with the key, else text.
-                        function pasteFromMenu() {
-                            if (ChatClipboard.hasImage()) {
-                                root.pasteImage();
-                            } else {
-                                paste();
+                        TextArea {
+                            id: input
+
+                            objectName: "chatInput"
+                            focus: true
+
+                            // Edit > Paste of the window menu (Main.qml, editText):
+                            // a picture on the clipboard as with the key, else text.
+                            function pasteFromMenu() {
+                                if (ChatClipboard.hasImage()) {
+                                    root.pasteImage();
+                                } else {
+                                    paste();
+                                }
                             }
-                        }
-                        wrapMode: TextEdit.Wrap
-                        placeholderText: root.dialogOpen ? root.dialogText : "Message"
-                        leftPadding: 12
-                        rightPadding: 12
-                        topPadding: Roost.theme.space
-                        bottomPadding: Roost.theme.space
-                        font: Roost.theme.uiFont
-                        color: Roost.theme.text
-                        placeholderTextColor: Roost.theme.textMuted
-                        selectionColor: Roost.theme.selection
-                        selectedTextColor: Roost.theme.textStrong
-                        Accessible.name: "Message"
+                            wrapMode: TextEdit.Wrap
+                            placeholderText: root.dialogOpen ? root.dialogText : "Message"
+                            leftPadding: 12
+                            rightPadding: 4
+                            topPadding: Roost.theme.space
+                            bottomPadding: Roost.theme.space
+                            font: Roost.theme.uiFont
+                            color: Roost.theme.text
+                            placeholderTextColor: Roost.theme.textMuted
+                            selectionColor: Roost.theme.selection
+                            selectedTextColor: Roost.theme.textStrong
+                            Accessible.name: "Message"
 
-                        background: Rectangle {
-                            radius: Roost.theme.radiusControl
-                            color: Roost.theme.inputBackground
-                            border.width: input.activeFocus ? Roost.theme.cursorRingWidth : 1
-                            border.color: input.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
-                        }
+                            // The frame is the field's.
+                            background: null
 
-                        // Tab leaves the field (a TextArea would type a tab).
-                        Keys.onTabPressed: event => {
-                            nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
-                            event.accepted = true;
-                        }
-                        Keys.onBacktabPressed: event => {
-                            nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason);
-                            event.accepted = true;
-                        }
-
-                        Keys.onPressed: event => {
-                            if (input.inputMethodComposing) {
-                                return;
+                            // Tab leaves the field (a TextArea would type a tab).
+                            Keys.onTabPressed: event => {
+                                nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+                                event.accepted = true;
                             }
-                            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
-                                root.send();
+                            Keys.onBacktabPressed: event => {
+                                nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason);
                                 event.accepted = true;
-                            } else if ((event.matches(StandardKey.Paste) || (Qt.platform.os === "linux" && event.key === Qt.Key_V && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier))) && ChatClipboard.hasImage()) {
-                                root.pasteImage();
-                                event.accepted = true;
-                            } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
-                                feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.pageStep() : feed.pageStep());
-                                event.accepted = true;
+                            }
+
+                            Keys.onPressed: event => {
+                                if (input.inputMethodComposing) {
+                                    return;
+                                }
+                                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                                    root.send();
+                                    event.accepted = true;
+                                } else if ((event.matches(StandardKey.Paste) || (Qt.platform.os === "linux" && event.key === Qt.Key_V && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier))) && ChatClipboard.hasImage()) {
+                                    root.pasteImage();
+                                    event.accepted = true;
+                                } else if ((event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
+                                    feed.scrollBy(event.key === Qt.Key_PageUp ? -feed.pageStep() : feed.pageStep());
+                                    event.accepted = true;
+                                }
                             }
                         }
                     }
-                }
 
-                // The width of the column is that of the widest label the two
-                // buttons ever have, so it does not change with the text
-                // ("Send", "Sending…") or with what the field holds.
-                TextMetrics {
-                    id: sendLabel
+                    // Only while a turn runs: nothing to stop otherwise.
+                    RoostIconButton {
+                        id: interruptButton
 
-                    font: Roost.theme.rowFont
-                    text: "Sending…"
-                }
-
-                TextMetrics {
-                    id: interruptLabel
-
-                    font: Roost.theme.rowFont
-                    text: "Interrupt"
-                }
-
-                ColumnLayout {
-                    Layout.preferredWidth: Math.max(64, Math.ceil(Math.max(sendLabel.advanceWidth, interruptLabel.advanceWidth)) + 24)
-                    Layout.minimumWidth: Layout.preferredWidth
-                    Layout.maximumWidth: Layout.preferredWidth
-                    spacing: Roost.theme.rowGap
-
-                    RoostButton {
-                        id: sendButton
-
-                        objectName: "chatSend"
-                        Layout.fillWidth: true
-                        variant: "primary"
-                        text: root.sending ? "Sending…" : "Send"
-                        enabled: root.canSend
-                        onClicked: root.send()
+                        objectName: "chatInterrupt"
+                        iconSize: Math.round(16 * Roost.theme.fontScale)
+                        Layout.alignment: Qt.AlignVCenter
+                        visible: root.canInterrupt
+                        tip: "Interrupt"
+                        // Tabler Icons, icons/outline/square.svg (THIRD_PARTY_LICENSES).
+                        paths: '<path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z"/>'
+                        enabled: root.canInterrupt
+                        onClicked: root.interrupt()
                         // Qt takes the keyboard from a button that turns off
                         // under it (the text was sent, the state changed): it
                         // goes back to the input, not to nowhere.
@@ -2254,17 +2283,20 @@ FocusScope {
                         }
                     }
 
-                    RoostButton {
-                        id: interruptButton
+                    RoostIconButton {
+                        id: sendButton
 
-                        objectName: "chatInterrupt"
-                        Layout.fillWidth: true
-                        text: "Interrupt"
-                        enabled: root.canInterrupt
-                        onClicked: root.interrupt()
-                        // Qt takes the keyboard from a button that turns off
-                        // under it (the text was sent, the state changed): it
-                        // goes back to the input, not to nowhere.
+                        objectName: "chatSend"
+                        iconSize: Math.round(16 * Roost.theme.fontScale)
+                        Layout.alignment: Qt.AlignVCenter
+                        variant: "primary"
+                        round: true
+                        tip: root.sending ? "Sending…" : "Send"
+                        // Tabler Icons, icons/outline/arrow-up.svg (THIRD_PARTY_LICENSES).
+                        paths: '<path d="M12 5l0 14"/><path d="M18 11l-6 -6"/><path d="M6 11l6 -6"/>'
+                        enabled: root.canSend
+                        onClicked: root.send()
+                        // As the Interrupt button above.
                         onActiveFocusChanged: {
                             if (!activeFocus && !enabled) {
                                 Qt.callLater(() => input.forceActiveFocus());
@@ -2284,6 +2316,11 @@ FocusScope {
 
             objectName: "chatFooter"
             Layout.fillWidth: true
+            // In the column of the field, from its left edge.
+            Layout.maximumWidth: root.columnWidth - 16
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.alignment: Qt.AlignLeft
             visible: root.chat !== null && root.feedShown && (root.chat.modelId !== "" || root.chat.modeName !== "" || chatWork.shown.length > 0)
             spacing: Roost.theme.panelGap
 
@@ -2293,9 +2330,12 @@ FocusScope {
                 text: root.chat !== null ? root.chat.modelName : ""
                 elide: Text.ElideRight
                 // Shrinks in a narrow panel; the cap is the label's own width,
-                // not the row's, so there is no layout loop.
+                // not the row's, so there is no layout loop. It asks for the
+                // whole text, rounded up: the layout makes a label of a
+                // fraction of a pixel less than its text, and elides it.
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.preferredWidth: Math.ceil(implicitWidth)
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
                 Accessible.role: Accessible.StaticText
@@ -2315,7 +2355,8 @@ FocusScope {
                 text: root.chat !== null ? root.chat.modeName : ""
                 elide: Text.ElideRight
                 Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
+                Layout.preferredWidth: Math.ceil(implicitWidth)
+                Layout.maximumWidth: Math.ceil(implicitWidth)
                 font: Roost.theme.metaFont
                 color: {
                     switch (root.chat !== null ? root.chat.mode : "") {
@@ -2360,6 +2401,10 @@ FocusScope {
             chat: root.feedShown ? root.chat : null
             active: root.feedShown
             Layout.fillWidth: true
+            Layout.maximumWidth: root.columnWidth - 16
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.alignment: Qt.AlignLeft
             onColumnsRequested: columns => root.sendColumns(columns)
             onFocusReturned: input.forceActiveFocus()
             onTextTyped: text => {

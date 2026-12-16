@@ -9711,7 +9711,10 @@ Item {
         QCOMPARE(window->Find("searchEmpty")->property("text").toString(),
                  none);
         QTRY_VERIFY_WITH_TIMEOUT(announced.Texts().contains(none), TIMEOUT_MS);
-        QVERIFY(!OnForm(*window, "appearancePage"));
+        // The page collapses at the next polish of the layout, after the
+        // empty state is shown.
+        QTRY_VERIFY_WITH_TIMEOUT(!OnForm(*window, "appearancePage"),
+                                 TIMEOUT_MS);
         for (const QString& title :
              {"Appearance", "Keys", "Updates", "Plugins", "Gadget"}) {
             QVERIFY2(IsMuted(*window, title), qPrintable(title));
