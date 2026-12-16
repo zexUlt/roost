@@ -135,6 +135,16 @@ void UnknownKinds::Note(const QString& what, QByteArrayView name) {
     if (Seen_.contains(what + QLatin1Char('/') + shown)) {
         return;
     }
+    // A bound for a file that makes up names: the last line says it, once.
+    if (Seen_.size() > MAX_KINDS) {
+        return;
+    }
+    if (Seen_.size() == MAX_KINDS) {
+        Seen_.insert(QString());
+        Warnings_.append(
+            QStringLiteral("transcript: further unknown kinds are not logged"));
+        return;
+    }
     Seen_.insert(what + QLatin1Char('/') + shown);
     Warnings_.append(
         QStringLiteral("transcript %1 \"%2\" is not known; ignored")

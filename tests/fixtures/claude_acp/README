@@ -8,13 +8,12 @@ step 4.4), capture.py takes the pinned version and sha256 from it instead of
 its own constants, and this note moves there.
 
 queued_prompt.jsonl and queued_prompt.updates.ndjson are written by hand, not
-captured: the adapter gives no update for a `queued_command` attachment, so
-the stream has none, and the three groups are the first read, the read by its
-cursor and the read from the start of the same transcript.
-The attachments have source_uuid and delivery_id as real ones do, but the
-adapter 0.117.1 gives an update (messageId = source_uuid) for the attachment of
-a person when it has a source_uuid, which this stream does not have; see
-queued_real for the captured form.
+captured: its `queued_command` attachments have no
+source_uuid, and the adapter 0.117.1 gives no update for such an attachment, so
+the stream has none; the three groups are the first read, the read by its
+cursor and the read from the start of the same transcript. For an attachment of
+a person that has a source_uuid, as real ones do, the adapter gives an update
+(messageId = source_uuid); see queued_real for the captured form.
 
 queued_real, notice_real, pasted_text, big_usage and record_zoo are captured
 like the others, but their transcripts have the shapes of real records of

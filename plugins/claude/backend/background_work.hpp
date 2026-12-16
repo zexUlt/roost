@@ -61,6 +61,9 @@ public:
     void Note(const QString& what, QByteArrayView name);
     QStringList Take();
 
+    // Distinct kinds told per chat; after them one line says the rest is not.
+    static constexpr qsizetype MAX_KINDS = 20;
+
 private:
     QSet<QString> Seen_;
     QStringList Warnings_;

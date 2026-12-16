@@ -1184,6 +1184,21 @@ private slots:
         QVERIFY(scanner.TakeWarnings().isEmpty());
     }
 
+    // A file that makes up names does not grow the set or the log: past the
+    // bound one line says the rest is not logged.
+    void TheKindsToldAreBoundedPerChat() {
+        QueuedPrompts scanner;
+        for (int i = 0; i < 3 * UnknownKinds::MAX_KINDS; ++i) {
+            FeedAll(scanner,
+                    {"{\"type\":\"new-" + QByteArray::number(i) + "\"}"});
+        }
+        const QStringList warnings = scanner.TakeWarnings();
+        QCOMPARE(warnings.size(), UnknownKinds::MAX_KINDS + 1);
+        QVERIFY(warnings.last().contains("not logged"));
+        FeedAll(scanner, {"{\"type\":\"another-one\"}"});
+        QVERIFY(scanner.TakeWarnings().isEmpty());
+    }
+
     void AScanReadsOnFromWhereItStoppedAndOnlyWholeLines() {
         const QList<QByteArray> lines =
             ReadFile(Fixture("claude_acp/queued_prompt.jsonl")).split('\n');

@@ -78,7 +78,7 @@ class Transcript:
             "userType": "external",
             "cwd": CWD,
             "sessionId": SESSION,
-            "version": "2.1.325",
+            "version": "2.1.346",
             "gitBranch": "main",
             "type": kind,
             "message": message,
