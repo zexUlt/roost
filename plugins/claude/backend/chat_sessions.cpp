@@ -523,6 +523,7 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.ModelId = chat.Queued.Model();
     session.Mode = chat.Queued.Mode();
     session.Usage = chat.Queued.Usage();
+    session.WideWindow = chat.Queued.WideWindow();
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;

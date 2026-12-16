@@ -50,6 +50,9 @@ public:
 
     // The usage of the last assistant message that has one; none yet: nullopt.
     const std::optional<TokenUsage>& Usage() const { return Usage_; }
+    // Some assistant message had more than 200k tokens in its context, so the
+    // window of the session is wider than 200k.
+    bool WideWindow() const { return WideWindow_; }
     // How many assistant records and `compact_boundary` records the file has:
     // the status line runs again when either grows.
     qint64 Turns() const { return Turns_; }
@@ -67,6 +70,7 @@ private:
     QString Model_;
     QString Mode_;
     std::optional<TokenUsage> Usage_;
+    bool WideWindow_ = false;
     qint64 Turns_ = 0;
     qint64 Compactions_ = 0;
     BackgroundWork Work_;
