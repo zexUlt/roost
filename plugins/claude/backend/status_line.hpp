@@ -84,6 +84,34 @@ inline constexpr qint64 MAX_STATUS_BYTES = 32 * 1024;
 // character are dropped. At most MAX_STATUS_ROWS rows, trailing empty ones cut.
 QJsonArray ParseStatusLineOutput(QByteArrayView output);
 
+// One window of `rate_limits` as the statusline doc defines it: the percentage
+// used (0 to 100) and the Unix epoch seconds when the window resets.
+struct RateLimitWindow {
+    double UsedPercentage = 0;
+    qint64 ResetsAt = 0;
+    bool operator==(const RateLimitWindow&) const = default;
+};
+
+// `rate_limits` of the status line input: the 5-hour and the 7-day window,
+// each absent on its own. `spend_limit` is of a Claude apps gateway, which the
+// ACP adapter does not report.
+struct RateLimits {
+    std::optional<RateLimitWindow> FiveHour;
+    std::optional<RateLimitWindow> SevenDay;
+    bool operator==(const RateLimits&) const = default;
+    bool Empty() const { return !FiveHour && !SevenDay; }
+    // Without the windows that reset at or before `nowSeconds`: Claude Code
+    // drops a window once its `resets_at` has passed.
+    RateLimits Live(qint64 nowSeconds) const;
+};
+
+// The `quota/status` answer (or the `quota/status_update` params) of the ACP
+// adapter, an untrusted input: only the pool `plan`, only its meters
+// `five_hour` and `seven_day`, each with a number `usedPercent` and an RFC
+// 3339 string `resetsAt`; the rest is ignored. Windows already reset at
+// `nowSeconds` are dropped.
+RateLimits ParseQuotaStatus(const QJsonObject& status, qint64 nowSeconds);
+
 // What roost knows of the session for the JSON on stdin.
 struct StatusLineSession {
     QString SessionId;
@@ -100,10 +128,11 @@ struct StatusLineSession {
     qint64 Compactions = 0;
     // The width of the chat column in characters, from the window.
     int Columns = 80;
+    // From the adapter; empty when it has none, and the field is left out.
+    RateLimits Limits;
 };
 
-// The JSON that the command reads: only what roost knows, so no cost and no
-// rate limits.
+// The JSON that the command reads: only what roost knows, so no cost.
 QByteArray StatusLineJson(const StatusLineSession& session);
 
 // The context window of a model id: 1M for `[1m]`, for a model that has it by

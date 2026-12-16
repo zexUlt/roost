@@ -88,11 +88,20 @@ int main(int argc, char** argv) {
     const QCommandLineOption marketplace(
         "marketplace", "The marketplace of the roost plugin of Claude Code.",
         "dir");
-    parser.addOptions({dialogHook, appImage, marketplace, imagesDir, pollMs,
-                       timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
-                       jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs,
-                       acpTar, acpTimeoutMs, interruptGapMs, pasteSettleMs,
-                       statusLineTimeoutMs});
+    const QCommandLineOption quotaPollMs(
+        "quota-poll-ms",
+        "Milliseconds between reads of the rate limits of the account (the "
+        "first one is at once).",
+        "ms");
+    const QCommandLineOption quotaBackoffMaxMs(
+        "quota-backoff-max-ms",
+        "Milliseconds the wait after failed reads of the limits grows up to.",
+        "ms");
+    parser.addOptions(
+        {quotaPollMs, quotaBackoffMaxMs, dialogHook, appImage, marketplace,
+         imagesDir, pollMs, timeoutMs, commandTimeoutMs, newSessionTimeoutMs,
+         jobsDir, acpStallMs, acpLockPollMs, acpLockWaitMs, acpTar,
+         acpTimeoutMs, interruptGapMs, pasteSettleMs, statusLineTimeoutMs});
     parser.addHelpOption();
     parser.process(app);
     // The flag, then the variable (tests that start roostd have no flag to
@@ -164,6 +173,11 @@ int main(int argc, char** argv) {
         qEnvironmentVariableIsSet("ROOST_CLAUDE_MANAGED_SETTINGS")
             ? qEnvironmentVariable("ROOST_CLAUDE_MANAGED_SETTINGS")
             : roost::claude::DefaultManagedSettingsPath();
+    options.Reading.ClaudeProgram = options.Program;
+    options.Reading.QuotaPoll = roost::plugin::Milliseconds(
+        parser.value(quotaPollMs), options.Reading.QuotaPoll);
+    options.Reading.QuotaBackoffMax = roost::plugin::Milliseconds(
+        parser.value(quotaBackoffMaxMs), options.Reading.QuotaBackoffMax);
     options.Reading.InterruptGap = roost::plugin::Milliseconds(
         parser.value(interruptGapMs), options.Reading.InterruptGap);
     // The helper is a binary of the application, beside roostd and the

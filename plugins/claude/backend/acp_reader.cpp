@@ -39,7 +39,27 @@ AcpReader::AcpReader(StartSource source, Options options, QObject* parent)
     connect(&Timer_, &QTimer::timeout, this, &AcpReader::OnTimeout);
 }
 
-AcpReader::~AcpReader() { Kill(); }
+AcpReader::~AcpReader() {
+    // The owner is going: nothing is told.
+    disconnect();
+    Kill();
+}
+
+qint64 AcpReader::Request(const QString& method, const QJsonObject& params,
+                          Answer answer) {
+    if (!Initialized()) {
+        return 0;
+    }
+    const qint64 id = NextId_++;
+    if (answer) {
+        Pending_.emplace(id, std::move(answer));
+    }
+    Write(QJsonObject{{Key("jsonrpc"), Key("2.0")},
+                      {Key("id"), id},
+                      {Key("method"), method},
+                      {Key("params"), params}});
+    return id;
+}
 
 void AcpReader::Read(const QString& sessionId, Queued queued, Done done) {
     Queue_.push_back({.SessionId = sessionId,
@@ -65,6 +85,9 @@ void AcpReader::Forget(const QString& sessionId) {
 }
 
 void AcpReader::Stop() {
+    if (Process_) {
+        emit Stopping();
+    }
     Kill();
     Queue_.clear();
     Cursors_.clear();
@@ -72,6 +95,8 @@ void AcpReader::Stop() {
 }
 
 void AcpReader::Kill() {
+    const bool had = Process_ != nullptr;
+    Pending_.clear();
     Timer_.stop();
     Buffer_.clear();
     State_ = EState::Stopped;
@@ -84,6 +109,9 @@ void AcpReader::Kill() {
     Updates_.clear();
     List_.reset();
     Lifeline_.reset();
+    if (had) {
+        emit Exited();
+    }
 }
 
 void AcpReader::GiveUp(const QString& problem, bool beforeAnswer) {
@@ -253,7 +281,13 @@ void AcpReader::OnLine(const QByteArray& line) {
         case Line::EKind::Response: {
             const QJsonObject response = QJsonDocument::fromJson(line).object();
             const auto id = plugin::jsonrpc::ToInteger(response.value("id"));
-            if (id && State_ == EState::Starting && *id == InitializeId_) {
+            if (id && Pending_.contains(*id)) {
+                // Taken out first: the answer may Stop the reader.
+                Answer answer = std::move(Pending_.at(*id));
+                Pending_.erase(*id);
+                answer(response);
+            } else if (id && State_ == EState::Starting &&
+                       *id == InitializeId_) {
                 OnInitialized(response);
             } else if (id && State_ == EState::Reading && *id == ReadId_) {
                 OnReadResponse(response);
@@ -269,7 +303,11 @@ void AcpReader::OnLine(const QByteArray& line) {
             // A request of the adapter to the client: none is served.
             const QJsonObject message = QJsonDocument::fromJson(line).object();
             if (message.contains(Key("method")) &&
-                message.contains(Key("id"))) {
+                !message.contains(Key("id"))) {
+                emit Notification(message.value(Key("method")).toString(),
+                                  message.value(Key("params")).toObject());
+            } else if (message.contains(Key("method")) &&
+                       message.contains(Key("id"))) {
                 Write(
                     {{Key("jsonrpc"), Key("2.0")},
                      {Key("id"), message.value(Key("id"))},

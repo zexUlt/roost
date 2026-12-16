@@ -12,6 +12,7 @@
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -104,6 +105,20 @@ public:
     void Stop();
 
     bool Running() const { return State_ != EState::Stopped; }
+    // The adapter has answered `initialize` and runs.
+    bool Initialized() const {
+        return State_ == EState::Idle || State_ == EState::Reading;
+    }
+
+    // A request of the client outside the queue of reads (the service session
+    // of quota_status.hpp): sent at once, whatever a read is doing. `answer`
+    // gets the whole response, and is never called if the adapter stops
+    // first or the request is abandoned; null: no answer is wanted. Returns
+    // the id for Abandon, 0 when the adapter is not initialized.
+    using Answer = std::function<void(const QJsonObject& response)>;
+    qint64 Request(const QString& method, const QJsonObject& params,
+                   Answer answer);
+    void Abandon(qint64 id) { Pending_.erase(id); }
 
 signals:
     // The adapter answered `initialize`: it is installed right.
@@ -112,6 +127,14 @@ signals:
     // answered (`beforeAnswer`), or failed `MaxFailures` times in a row. It
     // has stopped and dropped everything.
     void Failed(const QString& problem, bool beforeAnswer);
+    // A notification of the adapter that is no session update.
+    void Notification(const QString& method, const QJsonObject& params);
+    // Stop was called and the adapter still runs: the last moment for a
+    // Request, which is written before the adapter is killed.
+    void Stopping();
+    // The adapter process is gone (killed, crashed or stopped): the requests
+    // that were open are dropped.
+    void Exited();
 
 private:
     enum class EState { Stopped, Starting, Idle, Reading };
@@ -155,6 +178,7 @@ private:
     qint64 InitializeId_ = 0;
     qint64 ReadId_ = 0;
     std::deque<Entry> Queue_;
+    std::map<qint64, Answer> Pending_;
     // Of the entry that is sent (the front of the queue while Reading): the
     // updates of a read by a cursor, or the list of a read from the start.
     std::vector<QJsonObject> Updates_;

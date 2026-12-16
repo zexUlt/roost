@@ -1,5 +1,6 @@
 #include "claude/backend/status_line.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,6 +9,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -562,6 +564,74 @@ QJsonArray ParseStatusLineOutput(QByteArrayView output) {
     return Parser().Run(output);
 }
 
+RateLimits RateLimits::Live(qint64 nowSeconds) const {
+    RateLimits live = *this;
+    for (auto* window : {&live.FiveHour, &live.SevenDay}) {
+        if (*window && (*window)->ResetsAt <= nowSeconds) {
+            window->reset();
+        }
+    }
+    return live;
+}
+
+namespace {
+
+// The cuts of an answer of the adapter, which this process does not trust.
+constexpr qsizetype MAX_POOLS = 16;
+constexpr qsizetype MAX_METERS = 32;
+constexpr qsizetype MAX_TIME_CHARS = 64;
+
+std::optional<RateLimitWindow> WindowOf(const QJsonObject& meter,
+                                        qint64 nowSeconds) {
+    const QJsonValue percent = meter.value(Key("usedPercent"));
+    const QJsonValue resets = meter.value(Key("resetsAt"));
+    if (!percent.isDouble() || !resets.isString() ||
+        resets.toString().size() > MAX_TIME_CHARS) {
+        return std::nullopt;
+    }
+    QDateTime at = QDateTime::fromString(resets.toString(), Qt::ISODateWithMs);
+    if (!at.isValid()) {
+        at = QDateTime::fromString(resets.toString(), Qt::ISODate);
+    }
+    const double used = percent.toDouble();
+    if (!at.isValid() || !std::isfinite(used) ||
+        at.toSecsSinceEpoch() <= nowSeconds) {
+        return std::nullopt;
+    }
+    return RateLimitWindow{.UsedPercentage = std::clamp(used, 0.0, 100.0),
+                           .ResetsAt = at.toSecsSinceEpoch()};
+}
+
+QJsonObject WindowJson(const RateLimitWindow& window) {
+    return {{Key("used_percentage"), window.UsedPercentage},
+            {Key("resets_at"), window.ResetsAt}};
+}
+
+}  // namespace
+
+RateLimits ParseQuotaStatus(const QJsonObject& status, qint64 nowSeconds) {
+    RateLimits limits;
+    const QJsonArray pools = status.value(Key("pools")).toArray();
+    for (qsizetype i = 0; i < std::min(pools.size(), MAX_POOLS); ++i) {
+        const QJsonObject pool = pools.at(i).toObject();
+        // Other pools hold a `seven_day` meter too: the weekly of one model.
+        if (pool.value(Key("poolId")).toString() != QStringLiteral("plan")) {
+            continue;
+        }
+        const QJsonArray meters = pool.value(Key("meters")).toArray();
+        for (qsizetype j = 0; j < std::min(meters.size(), MAX_METERS); ++j) {
+            const QJsonObject meter = meters.at(j).toObject();
+            const QString id = meter.value(Key("meterId")).toString();
+            if (id == QStringLiteral("five_hour")) {
+                limits.FiveHour = WindowOf(meter, nowSeconds);
+            } else if (id == QStringLiteral("seven_day")) {
+                limits.SevenDay = WindowOf(meter, nowSeconds);
+            }
+        }
+    }
+    return limits;
+}
+
 QByteArray StatusLineJson(const StatusLineSession& session) {
     QJsonObject root{
         {Key("session_id"), session.SessionId},
@@ -609,6 +679,21 @@ QByteArray StatusLineJson(const StatusLineSession& session) {
         root.insert(Key("exceeds_200k_tokens"),
                     input + usage.Output > EXCEEDS_TOKENS);
     }
+    // https://code.claude.com/docs/en/statusline, "rate_limits": each window
+    // has `used_percentage` (0 to 100) and `resets_at` (Unix epoch seconds);
+    // the whole field and each window are left out when there is no data.
+    if (!session.Limits.Empty()) {
+        QJsonObject limits;
+        if (session.Limits.FiveHour) {
+            limits.insert(Key("five_hour"),
+                          WindowJson(*session.Limits.FiveHour));
+        }
+        if (session.Limits.SevenDay) {
+            limits.insert(Key("seven_day"),
+                          WindowJson(*session.Limits.SevenDay));
+        }
+        root.insert(Key("rate_limits"), limits);
+    }
     return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }
 
@@ -652,12 +737,12 @@ StatusLine::~StatusLine() { Cancel(); }
 void StatusLine::SetSession(const StatusLineSession& session) {
     const bool first = !HaveSession_;
     const bool moved = !first && session.Cwd != Session_.Cwd;
-    const bool trigger = first || session.SessionId != Session_.SessionId ||
-                         session.Turns != Session_.Turns ||
-                         session.Compactions != Session_.Compactions ||
-                         session.Mode != Session_.Mode ||
-                         session.Columns != Session_.Columns ||
-                         session.Cwd != Session_.Cwd;
+    const bool trigger =
+        first || session.SessionId != Session_.SessionId ||
+        session.Turns != Session_.Turns ||
+        session.Compactions != Session_.Compactions ||
+        session.Mode != Session_.Mode || session.Columns != Session_.Columns ||
+        session.Limits != Session_.Limits || session.Cwd != Session_.Cwd;
     Session_ = session;
     HaveSession_ = true;
     if (first || moved) {

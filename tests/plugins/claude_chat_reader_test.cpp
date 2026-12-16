@@ -5,6 +5,7 @@
 // which plays the streams of tests/fixtures/claude_acp/. Nothing is
 // downloaded, no real adapter and no `claude` run.
 
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -16,6 +17,7 @@
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
 #include <signal.h>
 #include <stdio.h>
@@ -420,6 +422,64 @@ private:
         }
         return count;
     }
+    // The answer of the fake adapter to `quota/status`: the n-th request does
+    // steps[min(n, last)].
+    void Quota(const QJsonArray& steps, const QString& newSession = {}) {
+        WriteFile(Control("quota.json"),
+                  QJsonDocument(
+                      QJsonObject{{"steps", steps}, {"newSession", newSession}})
+                      .toJson(QJsonDocument::Compact));
+    }
+    // The pools of an answer: the plan pool with the two windows, then a pool
+    // of a model that has a `seven_day` meter too.
+    static QJsonObject Pools(double fiveHour, double sevenDay,
+                             qint64 resetsIn = 7200) {
+        const auto at = [&](qint64 seconds) {
+            return QDateTime::fromSecsSinceEpoch(
+                       QDateTime::currentSecsSinceEpoch() + seconds,
+                       QTimeZone::utc())
+                .toString(Qt::ISODate);
+        };
+        return {
+            {"pools",
+             QJsonArray{
+                 QJsonObject{
+                     {"poolId", "plan"},
+                     {"meters",
+                      QJsonArray{
+                          QJsonObject{{"meterId", "five_hour"},
+                                      {"usedPercent", fiveHour},
+                                      {"resetsAt", at(resetsIn)}},
+                          QJsonObject{{"meterId", "seven_day"},
+                                      {"usedPercent", sevenDay},
+                                      {"resetsAt", at(resetsIn * 10)}}}}},
+                 // After the plan: it must not take its place.
+                 QJsonObject{{"poolId", "seven_day_opus"},
+                             {"meters", QJsonArray{QJsonObject{
+                                            {"meterId", "seven_day"},
+                                            {"usedPercent", 99},
+                                            {"resetsAt", at(resetsIn)}}}}}}}};
+    }
+    static QJsonObject Step(const QJsonObject& pools,
+                            const QJsonObject& push = {}) {
+        QJsonObject step = pools;
+        if (!push.isEmpty()) {
+            step.insert("push", push);
+        }
+        return step;
+    }
+    // What the status line command last read as `rate_limits`.
+    QJsonObject LimitsOnStdin() const {
+        return StatusStdin().value("rate_limits").toObject();
+    }
+    double FiveHourOnStdin() const {
+        return LimitsOnStdin()
+            .value("five_hour")
+            .toObject()
+            .value("used_percentage")
+            .toDouble(-1);
+    }
+
     QList<QJsonObject> Starts() const {
         return ReadLines(Control("starts.ndjson"));
     }
@@ -2181,6 +2241,107 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(StatusRuns().size() >= 3, TIMEOUT_MS);
     }
 
+    // The limits of the adapter's `quota/status` are `rate_limits` of the
+    // status line input, in the units of the doc, from the plan pool only.
+    void TheLimitsOfTheAdapterAreRateLimitsOfTheStatusLine() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        const QJsonObject limits = LimitsOnStdin();
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const qint64 resets =
+            limits.value("five_hour").toObject().value("resets_at").toInteger();
+        QVERIFY(resets > now + 7000 && resets < now + 7400);
+        QCOMPARE(limits.value("seven_day")
+                     .toObject()
+                     .value("used_percentage")
+                     .toDouble(),
+                 41.2);
+        QCOMPARE(limits.keys().size(), 2);
+        // The service session: no transcript, no settings, no MCP, in the
+        // home directory, no prompt.
+        const QList<QJsonObject> made = AcpRequests("session/new");
+        QCOMPARE(made.size(), 1);
+        const QJsonObject params = made.first().value("params").toObject();
+        QCOMPARE(params.value("cwd").toString(), Path("home"));
+        QVERIFY(params.value("mcpServers").toArray().isEmpty());
+        const QJsonObject options = params.value("_meta")
+                                        .toObject()
+                                        .value("claudeCode")
+                                        .toObject()
+                                        .value("options")
+                                        .toObject();
+        QCOMPARE(options.value("persistSession"), false);
+        QVERIFY(options.value("settingSources").toArray().isEmpty());
+        QCOMPARE(options.value("strictMcpConfig"), true);
+        QCOMPARE(AcpRequests("session/prompt").size(), 0);
+        QCOMPARE(AcpRequests("quota/status").size(), 1);
+    }
+
+    // No data, or an answer that fails, is no `rate_limits`.
+    void NoQuotaDataIsNoRateLimits() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        // The barrier: the answer has come, and the command has run with
+        // it.
+        QTRY_VERIFY_WITH_TIMEOUT(AcpRequests("quota/status").size() == 1,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!StatusRuns().isEmpty(), TIMEOUT_MS);
+        AnAssistantMessage();
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRuns().size() >= 2, TIMEOUT_MS);
+        QVERIFY(!StatusStdin().contains("rate_limits"));
+    }
+
+    void AQuotaErrorIsNoRateLimitsAndTheNextTryWaitsLonger() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}}, "error");
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend(
+            {"--quota-poll-ms", "200", "--quota-backoff-max-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QElapsedTimer clock;
+        QTRY_VERIFY_WITH_TIMEOUT(AcpRequests("session/new").size() >= 1,
+                                 TIMEOUT_MS);
+        clock.start();
+        QTRY_VERIFY_WITH_TIMEOUT(AcpRequests("session/new").size() >= 4,
+                                 TIMEOUT_MS);
+        // 200, 400 and 800 ms after the failures; a fixed 200 ms would be
+        // 600 ms in all, and what is seen is late by a poll of this test.
+        QVERIFY2(clock.elapsed() >= 1100,
+                 qPrintable(QString::number(clock.elapsed())));
+        QCOMPARE(AcpRequests("quota/status").size(), 0);
+        QVERIFY(!StatusStdin().contains("rate_limits"));
+    }
+
+    // The poll reads again, and a window that moved is seen.
+    void ThePollReadsTheLimitsAgain() {
+        Quota(QJsonArray{Step(Pools(10, 20)), Step(Pools(30, 40))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "100"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 30, TIMEOUT_MS);
+        // One service session, however many reads.
+        QCOMPARE(AcpRequests("session/new").size(), 1);
+    }
+
+    // The adapter's own push is taken at once (the poll is an hour away).
+    void AQuotaStatusUpdateChangesTheLimits() {
+        Quota(QJsonArray{Step(Pools(10, 20), Pools(55, 66))});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "3600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 55, TIMEOUT_MS);
+        QCOMPARE(AcpRequests("quota/status").size(), 1);
+    }
+
     // The width of the chat column in characters is COLUMNS of the command.
     void TheColumnsOfTheChatAreCOLUMNSOfTheStatusLine() {
         WriteStatusScript("cols.sh", "echo $COLUMNS");
@@ -2331,7 +2492,10 @@ private slots:
         QCOMPARE(keys, (QStringList{"CLAUDE_AGENT_ACP_PROTOCOL",
                                     "CLAUDE_CODE_EXECUTABLE",
                                     "CLAUDE_CONFIG_DIR", "HOME", "PATH"}));
-        QCOMPARE(environment.value("PATH").toString(), "/usr/bin:/bin");
+        // The `claude` of the person, which only the service session of the
+        // limits runs, and the directory it is in for its `node`.
+        QCOMPARE(environment.value("PATH").toString(),
+                 "/usr/bin:/bin:" + Path("home/bin"));
         QCOMPARE(environment.value("CLAUDE_AGENT_ACP_PROTOCOL").toString(),
                  "v1");
         QCOMPARE(environment.value("HOME").toString(), Path("home"));
@@ -2339,9 +2503,7 @@ private slots:
                  Path("config"));
         const QString executable =
             environment.value("CLAUDE_CODE_EXECUTABLE").toString();
-        QCOMPARE(executable,
-                 Path("data/claude-acp/" + VERSION + "/claude-not-installed"));
-        QVERIFY(!QFileInfo::exists(executable));
+        QCOMPARE(executable, Path("home/bin/claude"));
         QVERIFY(starts.first().value("args").toArray().isEmpty());
         const QJsonObject initialize = AcpRequests("initialize").first();
         QCOMPARE(

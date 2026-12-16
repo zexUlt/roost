@@ -22,6 +22,17 @@
 //       {gate: name}     (any step) waits until the file `name` is in this
 //                        directory; a gate the test opens, not a time
 //
+// The service session of the limits (design.md §7), steered by quota.json:
+//   {newSession: "error"?,      `session/new` answers an error, else a session
+//    steps: [step...]}          the n-th `quota/status` (over all runs) does
+//                               steps[min(n, last)]:
+//       {pools: [...]}   the answer `{pools}`; with `push: {pools}` it sends
+//                        `quota/status_update` right after the answer
+//       {empty: true}    `{pools: []}`
+//       {error: {code, message}}
+//       {hang: true}     no answer, ever
+// `session/close` is answered with `{}`.
+//
 // It writes starts.ndjson ({pid, env, args} per start) and requests.ndjson
 // (each request, as it came) into the same directory.
 
@@ -234,6 +245,53 @@ void Read(const QJsonValue& id, const QJsonObject& params) {
     mark("end");
 }
 
+void NewSession(const QJsonValue& id) {
+    if (ReadJson("quota.json").value("newSession").toString() == "error") {
+        Reply(id, {{"error", QJsonObject{{"code", -32603},
+                                         {"message", "cannot start claude"}}}});
+        return;
+    }
+    Reply(id, {{"result", QJsonObject{{"sessionId", "quota-session"}}}});
+}
+
+void QuotaStatus(const QJsonValue& id) {
+    int n = 0;
+    {
+        QFile counter(ControlDirectory() + QStringLiteral("/quota.count"));
+        if (counter.open(QIODevice::ReadOnly)) {
+            n = counter.readAll().trimmed().toInt();
+        }
+    }
+    {
+        QFile counter(ControlDirectory() + QStringLiteral("/quota.count"));
+        if (counter.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            counter.write(QByteArray::number(n + 1));
+        }
+    }
+    const QJsonArray steps = ReadJson("quota.json").value("steps").toArray();
+    const QJsonObject step =
+        steps.isEmpty() ? QJsonObject{{"empty", true}}
+                        : steps.at(qMin(n, steps.size() - 1)).toObject();
+    if (step.value("hang").toBool()) {
+        Hang();
+    }
+    if (step.contains("error")) {
+        Reply(id, {{"error", step.value("error")}});
+        return;
+    }
+    Reply(id, {{"result",
+                QJsonObject{{"pools", step.value("empty").toBool()
+                                          ? QJsonArray{}
+                                          : step.value("pools").toArray()}}}});
+    if (step.contains("push")) {
+        Out(QJsonDocument(
+                QJsonObject{{"jsonrpc", "2.0"},
+                            {"method", "quota/status_update"},
+                            {"params", step.value("push").toObject()}})
+                .toJson(QJsonDocument::Compact));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -274,6 +332,12 @@ int main(int argc, char** argv) {
             Initialize(message.value("id"));
         } else if (method == "_session/read") {
             Read(message.value("id"), message.value("params").toObject());
+        } else if (method == "session/new") {
+            NewSession(message.value("id"));
+        } else if (method == "quota/status") {
+            QuotaStatus(message.value("id"));
+        } else if (method == "session/close") {
+            Reply(message.value("id"), {{"result", QJsonObject{}}});
         } else if (message.contains("id") && !message.contains("method")) {
             // The answer of the client to a request of ours: none is made.
         } else if (message.contains("id")) {

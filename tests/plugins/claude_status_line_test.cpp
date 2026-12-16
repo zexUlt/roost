@@ -498,6 +498,107 @@ private slots:
         QVERIFY(shown());
     }
 
+    // The shape of the doc: percentage 0-100 and epoch seconds, per window.
+    void TheLimitsAreRateLimitsOfTheDoc() {
+        StatusLineSession session;
+        session.SessionId = "sid";
+        QVERIFY(!QJsonDocument::fromJson(StatusLineJson(session))
+                     .object()
+                     .contains("rate_limits"));
+        session.Limits.FiveHour = RateLimitWindow{23.5, 1738425600};
+        QJsonObject limits = QJsonDocument::fromJson(StatusLineJson(session))
+                                 .object()
+                                 .value("rate_limits")
+                                 .toObject();
+        QCOMPARE(limits.value("five_hour").toObject().value("used_percentage"),
+                 23.5);
+        QCOMPARE(limits.value("five_hour").toObject().value("resets_at"),
+                 1738425600);
+        // A window is absent on its own.
+        QVERIFY(!limits.contains("seven_day"));
+        session.Limits.SevenDay = RateLimitWindow{41.2, 1738857600};
+        limits = QJsonDocument::fromJson(StatusLineJson(session))
+                     .object()
+                     .value("rate_limits")
+                     .toObject();
+        QCOMPARE(limits.value("seven_day").toObject().value("resets_at"),
+                 1738857600);
+    }
+
+    void TheQuotaAnswerGivesTheWindowsOfThePlanPoolOnly() {
+        const auto meter = [](const char* id, double percent,
+                              const QString& resets) {
+            return QJsonObject{{"meterId", id},
+                               {"usedPercent", percent},
+                               {"resetsAt", resets}};
+        };
+        const QJsonObject status{
+            {"pools",
+             QJsonArray{
+                 QJsonObject{
+                     {"poolId", "plan"},
+                     {"meters",
+                      QJsonArray{
+                          meter("five_hour", 23.5, "2030-01-01T05:00:00.000Z"),
+                          meter("seven_day", 41.2, "2030-01-07T00:00:00Z"),
+                          meter("seven_day_sonnet", 5,
+                                "2030-01-07T00:00:00Z")}}},
+                 QJsonObject{{"poolId", "seven_day_opus"},
+                             {"meters", QJsonArray{meter("seven_day", 99,
+                                                         "2030-01-01T00:00:00."
+                                                         "000Z")}}},
+                 QJsonObject{{"poolId", "extra_usage"}}}}};
+        const RateLimits limits = ParseQuotaStatus(status, 1'800'000'000);
+        QVERIFY(limits.FiveHour);
+        QCOMPARE(limits.FiveHour->UsedPercentage, 23.5);
+        // 2030-01-01T05:00:00Z
+        QCOMPARE(limits.FiveHour->ResetsAt, 1'893'474'000);
+        QVERIFY(limits.SevenDay);
+        QCOMPARE(limits.SevenDay->UsedPercentage, 41.2);
+        QCOMPARE(limits.SevenDay->ResetsAt, 1'893'974'400);
+    }
+
+    void AnAnswerWithNoDataOrWrongTypesGivesNoLimits() {
+        QVERIFY(ParseQuotaStatus({}, 0).Empty());
+        QVERIFY(ParseQuotaStatus({{"pools", QJsonArray{}}}, 0).Empty());
+        // A number as the time, a string as the percentage, no time at all,
+        // a time that has passed.
+        const auto plan = [](const QJsonObject& meter) {
+            return QJsonObject{{"pools", QJsonArray{QJsonObject{
+                                             {"poolId", "plan"},
+                                             {"meters", QJsonArray{meter}}}}}};
+        };
+        QVERIFY(ParseQuotaStatus(plan({{"meterId", "five_hour"},
+                                       {"usedPercent", 1},
+                                       {"resetsAt", 5}}),
+                                 0)
+                    .Empty());
+        QVERIFY(ParseQuotaStatus(plan({{"meterId", "five_hour"},
+                                       {"usedPercent", "1"},
+                                       {"resetsAt", "2030-01-01T00:00:00Z"}}),
+                                 0)
+                    .Empty());
+        QVERIFY(ParseQuotaStatus(
+                    plan({{"meterId", "five_hour"}, {"usedPercent", 1}}), 0)
+                    .Empty());
+        QVERIFY(ParseQuotaStatus(plan({{"meterId", "five_hour"},
+                                       {"usedPercent", 1},
+                                       {"resetsAt", "2030-01-01T00:00:00Z"}}),
+                                 1'893'456'001)
+                    .Empty());
+        // Over 100 is cut to the doc's range.
+        const RateLimits over =
+            ParseQuotaStatus(plan({{"meterId", "five_hour"},
+                                   {"usedPercent", 140},
+                                   {"resetsAt", "2030-01-01T00:00:00Z"}}),
+                             0);
+        QCOMPARE(over.FiveHour->UsedPercentage, 100.0);
+        // A window drops out once its time passes.
+        RateLimits live = over;
+        QVERIFY(!live.Live(1'893'456'000 - 1).Empty());
+        QVERIFY(live.Live(1'893'456'000).Empty());
+    }
+
     void TheJsonHasWhatRoostKnowsAndNothingMore() {
         StatusLineSession session;
         session.SessionId = "sid";

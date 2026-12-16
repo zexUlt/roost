@@ -19,6 +19,7 @@
 #include "claude/backend/agents.hpp"
 #include "claude/backend/chat_items.hpp"
 #include "claude/backend/chat_runtime.hpp"
+#include "claude/backend/quota_status.hpp"
 #include "common/json_rpc.hpp"
 
 namespace roost::claude {
@@ -53,6 +54,14 @@ struct ChatHost {
 
 struct ChatOptions {
     AcpReader::Options Reader;
+    // The `claude` of the person (a name looked up in PATH, or a path). The
+    // adapter runs it only for the service session of the limits (design.md
+    // §7); the reading of transcripts does not.
+    QString ClaudeProgram = QStringLiteral("claude");
+    // The poll of the limits of the account for the status line.
+    std::chrono::milliseconds QuotaPoll{90'000};
+    std::chrono::milliseconds QuotaBackoffMax{30 * 60'000};
+    std::chrono::milliseconds QuotaRequestTimeout{60'000};
     // Esc is sent at most once in this time.
     std::chrono::milliseconds InterruptGap{1'000};
     // Where the pictures of a send are kept, <ImagesDir>/<session>/<name>.png.
@@ -139,6 +148,8 @@ private:
 
     bool Ready() const;
     std::optional<AcpStart> Start() const;
+    // The `claude` that the adapter runs; empty when there is none.
+    QString ClaudePath() const;
     void OnRuntime(const QJsonObject& runtime);
     void ApplyListing(Chat& chat, const Session* found);
     void ScheduleRead(Chat& chat, bool immediately);
@@ -177,6 +188,7 @@ private:
     ChatHost Host_;
     ChatOptions Options_;
     AcpReader Reader_;
+    QuotaWatcher Quota_;
     QFileSystemWatcher Watcher_;
     std::vector<Session> Listing_;
     bool Listed_ = false;

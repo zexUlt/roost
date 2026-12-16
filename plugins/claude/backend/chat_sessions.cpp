@@ -8,6 +8,7 @@
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
 
@@ -334,7 +335,22 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
       Runtime_(runtime),
       Host_(std::move(host)),
       Options_(options),
-      Reader_([this] { return Start(); }, options.Reader) {
+      Reader_([this] { return Start(); }, options.Reader),
+      Quota_(Reader_,
+             {.Poll = options.QuotaPoll,
+              .BackoffMax = options.QuotaBackoffMax,
+              .RequestTimeout = options.QuotaRequestTimeout,
+              .Cwd = QDir::homePath(),
+              .Enabled = !ClaudePath().isEmpty(),
+              .Now = [] { return QDateTime::currentSecsSinceEpoch(); }}) {
+    // The limits changed: every status line runs again, as for a new turn.
+    connect(&Quota_, &QuotaWatcher::Changed, this, [this] {
+        for (auto& [id, chat] : Chats_) {
+            if (chat->Loaded) {
+                FeedStatusLine(*chat);
+            }
+        }
+    });
     connect(&Runtime_, &ChatRuntime::Changed, this, &ChatSessions::OnRuntime);
     connect(&Reader_, &AcpReader::Answered, this,
             [this] { Runtime_.AdapterAnswered(); });
@@ -370,24 +386,38 @@ QString ChatSessions::ConfigDirectory() const {
                                 : configured;
 }
 
+QString ChatSessions::ClaudePath() const {
+    return QStandardPaths::findExecutable(Options_.ClaudeProgram);
+}
+
 std::optional<AcpStart> ChatSessions::Start() const {
     const QString program = Runtime_.AdapterProgram();
     if (program.isEmpty()) {
         return std::nullopt;
     }
-    // Nothing is inherited: the adapter gets what design.md §7 lists. The
-    // path of `claude` leads nowhere, so that the adapter does not run one.
+    // Nothing is inherited: the adapter gets what design.md §7 lists. Its
+    // `claude` is the person's, which only the service session of the limits
+    // runs (the adapter starts a Claude Code process for a session, never for
+    // a read); without one the path leads nowhere. A `claude` that is a
+    // script (npm) needs its `node`: the directory of `claude` goes into PATH
+    // after the system's, nothing else.
+    const QString claude = ClaudePath();
     QProcessEnvironment environment;
     environment.insert(Key("HOME"), QDir::homePath());
-    environment.insert(Key("PATH"), Key("/usr/bin:/bin"));
+    environment.insert(Key("PATH"), claude.isEmpty()
+                                        ? Key("/usr/bin:/bin")
+                                        : Key("/usr/bin:/bin:") +
+                                              QFileInfo(claude).absolutePath());
     if (const QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
         !config.isEmpty()) {
         environment.insert(Key("CLAUDE_CONFIG_DIR"), config);
     }
     environment.insert(Key("CLAUDE_AGENT_ACP_PROTOCOL"), Key("v1"));
-    environment.insert(
-        Key("CLAUDE_CODE_EXECUTABLE"),
-        Runtime_.AdapterDirectory() + QStringLiteral("/claude-not-installed"));
+    environment.insert(Key("CLAUDE_CODE_EXECUTABLE"),
+                       claude.isEmpty()
+                           ? Runtime_.AdapterDirectory() +
+                                 QStringLiteral("/claude-not-installed")
+                           : claude);
     return AcpStart{.Program = program,
                     .Version = Runtime_.AdapterVersion(),
                     .Environment = environment};
@@ -510,6 +540,7 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;
+    session.Limits = Quota_.Limits().Live(QDateTime::currentSecsSinceEpoch());
     chat.Line->SetSession(session);
 }
 
