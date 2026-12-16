@@ -359,18 +359,17 @@ void ChatList::ShowQueued(const QueuedPrompt& prompt) {
 }
 
 void ChatList::ResolvePictures(const QString& directory) {
-    // Nothing new to look for: same directory state, no new image.
-    const QDateTime stamp = QFileInfo(directory).lastModified();
-    // A directory changed within the last seconds is listed anyway: its mtime
-    // may not tell two changes of one tick apart.
-    if (!PicturesDirty_ && directory == PicturesDirectory_ &&
-        stamp == PicturesStamp_ &&
-        stamp.secsTo(QDateTime::currentDateTime()) > 2) {
+    // No image waits for its file: nothing to list.
+    const bool waiting =
+        std::ranges::any_of(ImageDigests_, [this](const auto& entry) {
+            const std::int64_t seq = entry.first;
+            return seq >= FirstSeq_ && seq < NextSeq_ &&
+                   !Items_[static_cast<std::size_t>(seq - FirstSeq_)].contains(
+                       Key("imagePath"));
+        });
+    if (!waiting) {
         return;
     }
-    PicturesDirty_ = false;
-    PicturesDirectory_ = directory;
-    PicturesStamp_ = stamp;
     const QFileInfoList files =
         QDir(directory).entryInfoList({QStringLiteral("*.png")}, QDir::Files);
     for (const auto& [seq, digest] : ImageDigests_) {
@@ -530,7 +529,6 @@ void ChatList::Apply(const QJsonObject& update) {
                 ImageDigests_[NextSeq_] = {
                     bytes.size(),
                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha1)};
-                PicturesDirty_ = true;
             }
         }
     }

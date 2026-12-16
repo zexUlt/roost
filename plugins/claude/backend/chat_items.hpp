@@ -108,8 +108,8 @@ public:
     // send of roost wrote. Only a `.png` of up to MAX_PICTURE_BYTES with the
     // size of the image is read. A picture that Claude Code re-encoded finds
     // no file and stays `[image]`.
-    // A file is hashed once while its size and mtime stay; the directory is not
-    // listed again while its mtime stays and no new image came.
+    // A file is hashed once while its size and mtime stay; the directory is
+    // listed only while an image waits for its file.
     void ResolvePictures(const QString& directory);
     // How many files ResolvePictures has hashed so far.
     int PictureHashCount() const { return PictureHashCount_; }
@@ -162,11 +162,6 @@ private:
     // path -> SHA-1 of the file, for ResolvePictures.
     QHash<QString, PictureHash> PictureHashes_;
     int PictureHashCount_ = 0;
-    // The directory and its mtime at the last ResolvePictures that listed it;
-    // set when an image without a path came since.
-    QString PicturesDirectory_;
-    QDateTime PicturesStamp_;
-    bool PicturesDirty_ = true;
     std::vector<QueuedPrompt> Queued_;
     // Key of an update -> index in Queued_ of the first prompt that has it.
     QHash<QString, std::size_t> QueuedKeys_;
