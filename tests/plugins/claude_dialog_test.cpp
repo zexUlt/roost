@@ -326,6 +326,70 @@ private:
         return helper;
     }
 
+    // The helper for a request of a chat that is not open: the backend has
+    // taken it (it is held there), and the helper waits.
+    std::unique_ptr<QProcess> HeldHelper(const QJsonObject& request) {
+        const int before = Roostd_->Commands();
+        auto helper = StartHelper(Path("roostd.sock"), request);
+        if (!QTest::qWaitFor([&] { return Roostd_->Commands() > before; },
+                             TIMEOUT_MS)) {
+            return nullptr;
+        }
+        return helper;
+    }
+    // Opens the chat of s1 once the listing has it; the card of its status.
+    QJsonObject OpenedDialog() {
+        QJsonObject opened;
+        (void)QTest::qWaitFor(
+            [&] {
+                opened = Backend_.Run("claude.chat.open",
+                                      QJsonObject{{"session", "s1"}});
+                return opened.contains("result");
+            },
+            TIMEOUT_MS);
+        return opened.value("result")
+            .toObject()
+            .value("status")
+            .toObject()
+            .value("dialog")
+            .toObject();
+    }
+    // `claude agents` ran `count` more times: at least one run began after
+    // now and was applied.
+    bool WaitForListings(int count) {
+        const auto runs = [this] { return Calls().count("agents --json"); };
+        const qsizetype before = runs();
+        return QTest::qWaitFor([&] { return runs() >= before + count; },
+                               TIMEOUT_MS);
+    }
+
+    // A listing run that has read the file waits for the gate to go: its
+    // answer is older than whatever the test does meanwhile. Polls do not
+    // overlap, so what is applied after the release is that run, then the
+    // ones that start later. `blocked` tells that a run is waiting.
+    bool HoldAListing() {
+        WriteFile(Path("gate"), "");
+        return QTest::qWaitFor([&] { return QFile::exists(Path("blocked")); },
+                               TIMEOUT_MS);
+    }
+    void ReleaseListings() { QVERIFY(QFile::remove(Path("gate"))); }
+    // The adapter has handled what the test sent before: its commands come in
+    // order on one pipe.
+    bool AdapterCaughtUp() {
+        return Backend_
+            .Run("claude.chat.dialogPlugin", QJsonObject{{"action", "status"}})
+            .contains("result");
+    }
+    bool ChatIsRemoved() const {
+        for (const BusEvent& event : Backend_.Events) {
+            if (event.Name == "claude.chat.s1.status" &&
+                event.Payload.value("state").toString() == "removed") {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // The person answers on the card; what the helper printed.
     QJsonObject Answer(QProcess& helper, const QJsonObject& answer) {
         const QJsonObject reply =
@@ -420,7 +484,10 @@ private slots:
                 "#!/bin/sh\n"
                 "echo \"$@\" >> \"%1/calls.log\"\n"
                 "case \"$1 $2\" in\n"
-                "\"agents --json\") cat \"%1/agents.json\" ;;\n"
+                "\"agents --json\") out=$(cat \"%1/agents.json\"); "
+                "while [ -f \"%1/gate\" ]; do touch \"%1/blocked\"; sleep "
+                "0.05; done; "
+                "printf '%s\\n' \"$out\" ;;\n"
                 "\"plugin list\") if [ -f \"%1/plugin.installed\" ]; then "
                 "echo '[{\"id\":\"roost@roost\",\"enabled\":true}]'; "
                 "else echo '[]'; fi ;;\n"
@@ -629,8 +696,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Backend_.Dialog().isEmpty(), TIMEOUT_MS);
     }
 
-    // A chat that closes ends the waiting helper too.
-    void ClosingTheChatEndsTheHelperWithNoDecision() {
+    // A chat that closes keeps the dialog: the card goes with the chat and
+    // comes back when the chat opens again (the same for a switch to another
+    // session and back).
+    void ClosingTheChatKeepsTheDialogAndReopeningShowsIt() {
         QVERIFY(OpenChat());
         const auto helper =
             OpenDialog(Request("Bash", {{"command", "npm test"}}));
@@ -638,13 +707,31 @@ private slots:
         QVERIFY(
             Backend_.Run("claude.chat.close", QJsonObject{{"session", "s1"}})
                 .contains("result"));
+        QVERIFY(Backend_.Dialog().isEmpty());
+        QVERIFY(WaitForListings(2));
+        QVERIFY(helper->state() == QProcess::Running);
+        const QJsonObject card = OpenedDialog();
+        QCOMPARE(card.value("summary").toString(), QString("npm test"));
+        QVERIFY(
+            Backend_
+                .Run("claude.chat.answer",
+                     QJsonObject{{"session", "s1"},
+                                 {"dialog", card.value("id")},
+                                 {"answer", QJsonObject{{"choice", "allow"}}}})
+                .contains("result"));
         QVERIFY(Finished(*helper));
-        QVERIFY(helper->readAllStandardOutput().isEmpty());
+        QCOMPARE(
+            Decision(QJsonDocument::fromJson(helper->readAllStandardOutput())
+                         .object())
+                .value("behavior")
+                .toString(),
+            QString("allow"));
     }
 
-    // The closed chat stays loaded (warm), but a dialog is of an open chat: the
-    // one that waited ended with the close, and a new request is no one's.
-    void AWarmChatHasNoDialog() {
+    // The chat that closed stays loaded (warm): its dialog is held, a newer
+    // request replaces it (the older helper gets no decision), and the chat
+    // opens with the newer card.
+    void AWarmChatHoldsANewDialogUntilItOpens() {
         QVERIFY(OpenChat());
         const auto first =
             OpenDialog(Request("Bash", {{"command", "npm test"}}));
@@ -652,26 +739,140 @@ private slots:
         QVERIFY(
             Backend_.Run("claude.chat.close", QJsonObject{{"session", "s1"}})
                 .contains("result"));
+        QVERIFY(WaitForListings(2));
+        QVERIFY(first->state() == QProcess::Running);
+        const auto second = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(second);
         QVERIFY(Finished(*first));
         QVERIFY(first->readAllStandardOutput().isEmpty());
-        const auto second = StartHelper(Path("roostd.sock"),
-                                        Request("Bash", {{"command", "ls"}}));
-        QVERIFY(Finished(*second));
-        QCOMPARE(second->exitCode(), 0);
-        QVERIFY(second->readAllStandardOutput().isEmpty());
         QVERIFY(Backend_.Dialog().isEmpty());
-        // Opened again, the chat has no card of the old dialog.
-        const QJsonObject reopened =
-            Backend_.Run("claude.chat.open", QJsonObject{{"session", "s1"}});
-        QVERIFY(reopened.contains("result"));
-        QVERIFY(!reopened.value("result")
-                     .toObject()
-                     .value("status")
-                     .toObject()
-                     .contains("dialog"));
+        QVERIFY(WaitForListings(2));
+        QVERIFY(second->state() == QProcess::Running);
+        const QJsonObject card = OpenedDialog();
+        QCOMPARE(card.value("summary").toString(), QString("ls"));
+        QVERIFY(
+            Backend_
+                .Run("claude.chat.answer",
+                     QJsonObject{{"session", "s1"},
+                                 {"dialog", card.value("id")},
+                                 {"answer", QJsonObject{{"choice", "allow"}}}})
+                .contains("result"));
+        QVERIFY(Finished(*second));
+        QCOMPARE(
+            Decision(QJsonDocument::fromJson(second->readAllStandardOutput())
+                         .object())
+                .value("behavior")
+                .toString(),
+            QString("allow"));
     }
 
-    // A request of a session with no open chat is no one's: no output, at once.
+    // A chat that was never opened holds the request the same way, and a
+    // newer request of the session replaces it.
+    void ARequestOfANeverOpenedChatAppearsWhenItOpens() {
+        QVERIFY(StartBackend());
+        const auto older = HeldHelper(Request("Bash", {{"command", "pwd"}}));
+        QVERIFY(older);
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(Finished(*older));
+        QVERIFY(older->readAllStandardOutput().isEmpty());
+        QVERIFY(WaitForListings(2));
+        QVERIFY(helper->state() == QProcess::Running);
+        QCOMPARE(OpenedDialog().value("summary").toString(), QString("ls"));
+    }
+
+    // The listing does not show a dialog for the request even after it: the
+    // session is not waiting in one (it was answered before the request, or
+    // the hook came first). `--all` keeps stopped sessions in the listing, so
+    // the session never disappears: the request ends by the listing alone.
+    void AHeldRequestOfASessionWithNoDialogEnds() {
+        Agents(Entry("working"));
+        QVERIFY(StartBackend());
+        QVERIFY(WaitForListings(2));
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+        QVERIFY(OpenedDialog().isEmpty());
+    }
+
+    // A run that began before the request is older news: it does not end a
+    // request of a session it does not have. The session shows in the next
+    // listing, and the chat opens with the card.
+    void AListingOlderThanTheRequestDoesNotEndIt() {
+        Agents(Entry("working"));
+        QVERIFY(StartBackend());
+        QVERIFY(WaitForListings(2));
+        QVERIFY(HoldAListing());
+        QJsonObject request = Request("Bash", {{"command", "ls"}});
+        request.insert("session_id", "22222222-2222-4222-8222-222222222222");
+        const auto helper = HeldHelper(request);
+        QVERIFY(helper);
+        QVERIFY(AdapterCaughtUp());
+        QJsonObject entry = Entry("blocked", "permission prompt");
+        entry.insert("sessionId", "22222222-2222-4222-8222-222222222222");
+        Agents(entry);
+        ReleaseListings();
+        QVERIFY(WaitForListings(2));
+        QVERIFY(helper->state() == QProcess::Running);
+        QCOMPARE(OpenedDialog().value("summary").toString(), QString("ls"));
+    }
+
+    // The request comes while the open chat has no session in the listing: the
+    // chat takes it when the session is back.
+    void AnOpenChatTakesARequestThatCameWhileTheSessionWasAway() {
+        QVERIFY(OpenChat());
+        QJsonObject other = Entry("working");
+        other.insert("id", "s2");
+        other.insert("sessionId", "22222222-2222-4222-8222-222222222222");
+        Agents(other);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIsRemoved(), TIMEOUT_MS);
+        QVERIFY(HoldAListing());
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(AdapterCaughtUp());
+        Agents(Entry("blocked", "permission prompt"));
+        ReleaseListings();
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("ls"), TIMEOUT_MS);
+        const QJsonObject decision =
+            Decision(Answer(*helper, {{"choice", "allow"}}));
+        QCOMPARE(decision.value("behavior").toString(), QString("allow"));
+    }
+
+    // The terminal answered while no chat was open: the listing no longer
+    // shows the dialog, and the helper gets no decision.
+    void AHeldRequestEndsWhenTheListingNoLongerShowsTheDialog() {
+        QVERIFY(StartBackend());
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(WaitForListings(2));
+        QVERIFY(helper->state() == QProcess::Running);
+        Agents(Entry("working"));
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+    }
+
+    // The session leaves the listing: nothing is left to answer.
+    void AHeldRequestEndsWhenTheSessionDisappears() {
+        QVERIFY(StartBackend());
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(WaitForListings(2));
+        QVERIFY(helper->state() == QProcess::Running);
+        QJsonObject other = Entry("working");
+        other.insert("id", "s2");
+        other.insert("sessionId", "22222222-2222-4222-8222-222222222222");
+        Agents(other);
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+    }
+
+    // A request of a session that the listing does not have is no one's: no
+    // output once a listing shows that.
     void ARequestOfAnotherSessionGetsNoOutput() {
         QVERIFY(OpenChat());
         QJsonObject request = Request("Bash", {{"command", "ls"}});
