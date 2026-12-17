@@ -111,6 +111,7 @@ public:
     }
     // What the backend wrote to its stderr since Start.
     bool LogHas(const QByteArray& text) const { return Log_.contains(text); }
+    qsizetype Count(const QByteArray& text) const { return Log_.count(text); }
     ~Backend() override { Stop(); }
 
     bool Start(const QString& root, const QStringList& flags = {}) {
@@ -509,6 +510,19 @@ private:
                                             {"meterId", "seven_day"},
                                             {"usedPercent", 99},
                                             {"resetsAt", at(resetsIn)}}}}}}}};
+    }
+    // The shape of dist/quota-status.js (claude-agent-acp 0.117.1) for a plan
+    // meter that has neither `usedPercent` nor `resetsAt`: the pool is there
+    // and gives no window.
+    static QJsonObject PlanWithoutWindows() {
+        return {{"pools", QJsonArray{QJsonObject{
+                              {"poolId", "plan"},
+                              {"label", "Plan usage"},
+                              {"state", "available"},
+                              {"meters",
+                               QJsonArray{QJsonObject{{"meterId", "five_hour"},
+                                                      {"label", "5-hour limit"},
+                                                      {"window", "PT5H"}}}}}}}};
     }
     static QJsonObject Step(const QJsonObject& pools,
                             const QJsonObject& push = {}) {
@@ -2792,11 +2806,12 @@ private slots:
         QVERIFY(!StatusStdin().contains("rate_limits"));
     }
 
-    // A well-formed answer with no plan limits (no plan: API key, Bedrock) is
-    // no failure: the session stays, nothing is made again, and the question
-    // is asked at the slow interval (here the maximum of the backoff).
+    // A well-formed answer with a pool list but no plan windows (no plan: API
+    // key, Bedrock) is no failure: the session stays, nothing is made again,
+    // and the question is asked at the slow interval (here the maximum of the
+    // backoff; the normal one is too long for the test to pass with it).
     void AnAnswerWithNoPlanLimitsKeepsTheSession() {
-        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        Quota(QJsonArray{PlanWithoutWindows()});
         WriteStatusScript("limits.sh", "echo ok");
         WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend(
@@ -2809,6 +2824,53 @@ private slots:
         QCOMPARE(QuotaRequests("session/close").size(), 0);
         QTRY_VERIFY_WITH_TIMEOUT(!StatusStdin().isEmpty(), TIMEOUT_MS);
         QVERIFY(!StatusStdin().contains("rate_limits"));
+        // Said once, with the reason, not at each question.
+        QCOMPARE(Backend_.Count("the `plan` pool has no usable meters"), 1);
+    }
+
+    // `pools: []` is what the adapter answers while its read of the usage
+    // fails: asked again at the normal interval (here 50 ms; the slow one is
+    // 10 min), in the same session, and said once.
+    void AnEmptyPoolListIsAskedAgainAtTheNormalInterval() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend(
+            {"--quota-poll-ms", "50", "--quota-backoff-max-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("quota/status").size() >= 3,
+                                 TIMEOUT_MS);
+        QCOMPARE(QuotaRequests("session/new").size(), 1);
+        QCOMPARE(Backend_.Count("`pools` is empty"), 1);
+    }
+
+    // The adapter that advertises no `quota`: one line says so.
+    void AnAdapterWithNoQuotaCapabilityIsSaidOnce() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}}, {},
+              QJsonObject{{"noCapability", true}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "50"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Count("does not advertise `quota`"),
+                                  1, TIMEOUT_MS);
+        QCOMPARE(QuotaRequests("quota/status").size(), 0);
+    }
+
+    // The first failure is in the log with its error, and only the first.
+    void TheFirstQuotaFailureIsInTheLogWithItsError() {
+        Quota(QJsonArray{QJsonObject{
+            {"error", QJsonObject{{"code", -32603},
+                                  {"message", "no answer in 5000 ms"}}}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend(
+            {"--quota-poll-ms", "50", "--quota-backoff-max-ms", "100"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("quota/status").size() >= 3,
+                                 TIMEOUT_MS);
+        QCOMPARE(Backend_.Count("the first failure: no answer in 5000 ms"), 1);
+        QCOMPARE(Backend_.Count("the first failure"), 1);
     }
 
     // `claude` is looked up at each start of the adapter, not once when the
@@ -3019,6 +3081,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Backend_.LogHas("claude-acp quota: marker line"), TIMEOUT_MS);
         QVERIFY(!Backend_.LogHas("claude-acp: marker line"));
+        // At Info (`<6>`): roostd passes Debug lines only on QT_LOGGING_RULES,
+        // and this one holds the adapter's reason for an empty answer.
+        QVERIFY(Backend_.LogHas("<6>claude-acp quota: marker line"));
     }
 
     // The poll reads again, and a window that moved is seen.

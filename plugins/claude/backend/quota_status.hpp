@@ -39,8 +39,9 @@ std::chrono::milliseconds QuotaBackoff(std::chrono::milliseconds poll,
 // An adapter with no `quota` capability is stopped and left stopped. A
 // well-formed answer with no plan limits (an account with no plan: an API key,
 // Bedrock) also leaves no limits, but keeps the session and asks again every
-// BackoffMax. If the adapter ends by itself, it is started again after the same
-// wait. The status line runs again when a window expires.
+// BackoffMax; `pools: []` (the adapter's read of the usage failed or is not
+// done) is asked again after Poll. If the adapter ends by itself, it is started
+// again after the same wait. The status line runs again when a window expires.
 class QuotaWatcher : public QObject {
     Q_OBJECT
 
@@ -89,7 +90,7 @@ private:
     void Poll();
     void AskStatus();
     void OnStatus(const QJsonObject& response);
-    void Failed();
+    void Failed(const QString& reason);
     // The adapter is gone; `unexpected`: by itself, so it is started again.
     void Reset(bool unexpected);
     void ScheduleRestart();
@@ -115,6 +116,9 @@ private:
     // The adapter advertised no `quota`: it is not started until Stop.
     bool Disabled_ = false;
     bool StatusWanted_ = true;
+    // The Info lines are once for a process of the adapter (Reset).
+    bool LoggedNoWindows_ = false;
+    bool LoggedFailed_ = false;
     int Failures_ = 0;
 };
 

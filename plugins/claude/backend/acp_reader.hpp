@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 
@@ -84,6 +85,9 @@ public:
         int MaxFailures = 3;
         // The prefix of the lines of the adapter in the log.
         const char* LogName = "claude-acp";
+        // The lines of the adapter's stderr go to the log at Info (each
+        // distinct line once per process), not Debug.
+        bool StderrAsInfo = false;
     };
 
     AcpReader(StartSource source, Options options, QObject* parent = nullptr);
@@ -188,6 +192,8 @@ private:
     QByteArray Buffer_;
     QString Version_;
     QString LastStderr_;
+    // The lines already logged (StderrAsInfo), bounded.
+    QSet<QString> SeenStderr_;
     qint64 NextId_ = 1;
     qint64 InitializeId_ = 0;
     qint64 ReadId_ = 0;

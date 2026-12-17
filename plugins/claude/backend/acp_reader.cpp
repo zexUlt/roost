@@ -15,6 +15,7 @@ namespace roost::claude {
 namespace {
 
 constexpr int METHOD_NOT_FOUND = -32601;
+constexpr qsizetype MAX_SEEN_STDERR = 64;
 
 QString Key(const char* text) { return QString::fromLatin1(text); }
 
@@ -142,6 +143,7 @@ void AcpReader::StartProcess() {
     }
     Version_ = start->Version;
     LastStderr_.clear();
+    SeenStderr_.clear();
     Process_ = std::make_unique<QProcess>();
     Lifeline_ = std::make_unique<plugin::ChildLifeline>();
     Process_->setProgram(start->Program);
@@ -160,6 +162,16 @@ void AcpReader::StartProcess() {
             const QString line = QString::fromUtf8(raw).trimmed();
             if (!line.isEmpty()) {
                 LastStderr_ = line;
+                if (Options_.StderrAsInfo) {
+                    if (SeenStderr_.size() >= MAX_SEEN_STDERR) {
+                        SeenStderr_.clear();
+                    }
+                    if (!SeenStderr_.contains(line)) {
+                        SeenStderr_.insert(line);
+                        qInfo("%s: %s", Options_.LogName, qUtf8Printable(line));
+                    }
+                    continue;
+                }
                 qDebug("%s: %s", Options_.LogName, qUtf8Printable(line));
             }
         }

@@ -440,6 +440,8 @@ AcpReader::Options ChatSessions::QuotaReaderOptions(
     const ChatOptions& options) {
     AcpReader::Options reader = options.Reader;
     reader.LogName = "claude-acp quota";
+    // Low volume, and it holds the adapter's reason for an empty answer.
+    reader.StderrAsInfo = true;
     return reader;
 }
 

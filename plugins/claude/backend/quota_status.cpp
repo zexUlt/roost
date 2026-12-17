@@ -34,6 +34,14 @@ QJsonObject NewSessionParams(const QString& cwd) {
                                    {Key("mcpServers"), QJsonObject()}}}}}}}};
 }
 
+QString ErrorText(const QJsonObject& response, const QString& fallback) {
+    const QJsonValue error = response.value(Key("error"));
+    if (error.isObject()) {
+        return error.toObject().value(Key("message")).toString(fallback);
+    }
+    return fallback;
+}
+
 }  // namespace
 
 std::chrono::milliseconds QuotaBackoff(std::chrono::milliseconds poll,
@@ -64,6 +72,8 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
     });
     connect(&RequestTimer_, &QTimer::timeout, this, [this] {
         const qint64 id = std::exchange(Request_, 0);
+        const QString reason = QStringLiteral("no answer in %1 ms")
+                                   .arg(Options_.RequestTimeout.count());
         if (NewPending_) {
             // The adapter may be making the session still, with a Claude Code
             // process, and a second `session/new` would make another. The
@@ -73,7 +83,7 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
             return;
         }
         Reader_.Abandon(id);
-        Failed();
+        Failed(reason);
     });
     connect(&Reader_, &AcpReader::Answered, this, &QuotaWatcher::Poll);
     connect(&Reader_, &AcpReader::Exited, this,
@@ -120,7 +130,7 @@ qint64 QuotaWatcher::Send(const QString& method, const QJsonObject& params,
             answer(response);
         });
     if (Request_ == 0) {
-        Failed();
+        Failed(QStringLiteral("cannot send %1").arg(method));
     } else {
         RequestTimer_.start();
     }
@@ -138,6 +148,9 @@ void QuotaWatcher::Poll() {
     // An adapter with no `quota` capability answers no `quota/status`: it is
     // not left idle, nor started again until the reader of chats ends.
     if (!Reader_.QuotaAdvertised()) {
+        qInfo(
+            "claude-quota: the adapter does not advertise `quota` in "
+            "`initialize`: no rate limits");
         Disabled_ = true;
         Reader_.Stop();
         return;
@@ -153,7 +166,8 @@ void QuotaWatcher::Poll() {
                                     .value(Key("sessionId"))
                                     .toString();
              if (id.isEmpty() || id.size() > MAX_SESSION_ID) {
-                 Failed();
+                 Failed(ErrorText(response, QStringLiteral("session/new gave "
+                                                           "no session id")));
                  return;
              }
              Session_ = id;
@@ -172,18 +186,43 @@ void QuotaWatcher::OnStatus(const QJsonObject& response) {
     const QJsonObject result = response.value(Key("result")).toObject();
     if (!result.value(Key("pools")).isArray()) {
         // An error or no answer at all.
-        Failed();
+        Failed(ErrorText(response,
+                         QStringLiteral("quota/status has no `pools` array")));
         return;
     }
     Failures_ = 0;
     const RateLimits limits = ParseQuotaStatus(result, Options_.Now());
     SetLimits(limits);
-    // No plan limits (an account with no plan): the session stays, and the
-    // question is asked rarely.
-    PollTimer_.start(limits.Empty() ? Options_.BackoffMax : Options_.Poll);
+    if (!limits.Empty()) {
+        PollTimer_.start(Options_.Poll);
+        return;
+    }
+    const QJsonArray pools = result.value(Key("pools")).toArray();
+    const bool hasPlan =
+        std::any_of(pools.begin(), pools.end(), [](const QJsonValue& pool) {
+            return pool.toObject().value(Key("poolId")).toString() ==
+                   QStringLiteral("plan");
+        });
+    if (!std::exchange(LoggedNoWindows_, true)) {
+        qInfo(
+            "claude-quota: quota/status has no plan windows: %s; the "
+            "adapter's own reason, if any, is in the `claude-acp quota` "
+            "lines",
+            pools.isEmpty() ? "`pools` is empty"
+            : hasPlan       ? "the `plan` pool has no usable meters"
+                            : "there is no `plan` pool");
+    }
+    // `pools: []` is what the adapter says while its read of the usage fails
+    // or is not done yet: soon again. A pool list without usable plan windows
+    // (an account with no plan): the session stays, and the question is asked
+    // rarely.
+    PollTimer_.start(pools.isEmpty() ? Options_.Poll : Options_.BackoffMax);
 }
 
-void QuotaWatcher::Failed() {
+void QuotaWatcher::Failed(const QString& reason) {
+    if (!std::exchange(LoggedFailed_, true)) {
+        qInfo("claude-quota: the first failure: %s", qUtf8Printable(reason));
+    }
     SetLimits({});
     if (!Session_.isEmpty()) {
         Reader_.Request(Key("session/close"), {{Key("sessionId"), Session_}},
@@ -195,6 +234,8 @@ void QuotaWatcher::Failed() {
 }
 
 void QuotaWatcher::Reset(bool unexpected) {
+    LoggedNoWindows_ = false;
+    LoggedFailed_ = false;
     PollTimer_.stop();
     RequestTimer_.stop();
     RestartTimer_.stop();
