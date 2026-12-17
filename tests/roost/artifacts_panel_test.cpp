@@ -498,9 +498,10 @@ private slots:
         QVERIFY(!In("artifactsFit")->isVisible());
     }
 
-    // The close button of the layout (LayoutNode.qml) is in the corner of the
-    // panel: the buttons of the viewer's head end before it.
-    void TheCloseButtonOfTheLayoutIsNotOverTheViewerHead() {
+    // The header of the layout (PanelHeader.qml) is over the panel and has the
+    // close: the buttons of the viewer's head lie under it, and the corner
+    // close of the card is not shown.
+    void TheViewerHeadIsUnderTheHeaderOfTheLayout() {
         Boot(Files(Fixture({"page.html"})));
         if (QTest::currentTestFailed()) {
             return;
@@ -508,14 +509,9 @@ private slots:
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(
             Shown("artifactsOpen") && Shown("artifactsReveal"), TIMEOUT_MS);
-        QQuickItem* close = nullptr;
-        for (QQuickItem* item :
-             SlotByInstance("artifacts")->parentItem()->childItems()) {
-            if (item->objectName() == QLatin1String("panelClose")) {
-                close = item;
-            }
-        }
-        QVERIFY(close != nullptr);
+        QQuickItem* const slot = SlotByInstance("artifacts");
+        QQuickItem* const header = slot->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr && header->isVisible());
         const auto rect = [](QQuickItem* item) {
             return item->mapRectToScene(
                 QRectF(0, 0, item->width(), item->height()));
@@ -523,7 +519,12 @@ private slots:
         for (const char* name : {"artifactsOpen", "artifactsReveal"}) {
             QQuickItem* const control = In(name);
             QVERIFY2(control != nullptr, name);
-            QVERIFY2(!rect(close).intersects(rect(control)), name);
+            QVERIFY2(!rect(header).intersects(rect(control)), name);
+        }
+        for (QQuickItem* item : slot->parentItem()->childItems()) {
+            if (item->objectName() == QLatin1String("panelClose")) {
+                QVERIFY(!item->isVisible());
+            }
         }
     }
 

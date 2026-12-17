@@ -15,6 +15,9 @@ RoostMenu {
     property var panelTypes: []
     // Those of them that belong to an experimental plugin.
     property var experimentalPanelTypes: []
+    // Opened from the header of the panel, and the `keepKeyboard` of its close.
+    property bool fromHeader: false
+    property string keep: ""
     // The panel the menu is open on, and what can be done with it.
     property string instance
     property var info: ({
@@ -36,11 +39,24 @@ RoostMenu {
     function openOn(slot, x, y) {
         root.instance = slot.instanceId;
         root.info = root.view.describe(root.instance);
+        root.fromHeader = false;
         root.popup(slot, x, y);
     }
 
+    // Opens the menu under `button` of the header of `slot`, its right edge at
+    // the button's. A close from it leaves the keyboard where it is.
+    function openUnder(slot, button) {
+        root.instance = slot.instanceId;
+        root.info = root.view.describe(root.instance);
+        root.keep = root.view.keepKeyboardFor(slot);
+        root.fromHeader = true;
+        root.popup(button, button.width - root.implicitWidth, button.height);
+    }
+
     function run(action, args) {
-        root.view.edit(action, args, root.instance);
+        root.view.edit(action, root.fromHeader && action === "close" ? Object.assign({
+            "keepKeyboard": root.keep
+        }, args) : args, root.instance);
     }
 
     objectName: "panelMenu"

@@ -48,8 +48,21 @@ FocusScope {
     // that is not a finite number, or one under 40: no panel goes below 40.
     // The split of the layout keeps the slot at least this big; the size in
     // the document changes only when a drag of a divider writes the shown sizes.
-    readonly property real minimumWidth: root.declared("minimumWidth")
-    readonly property real minimumHeight: root.declared("minimumHeight")
+    // The header (PanelHeader) is over the panel: its width and height count.
+    readonly property real minimumWidth: Math.max(root.declared("minimumWidth"), root.headerShown ? header.minimumWidth : 0)
+    readonly property real minimumHeight: root.declared("minimumHeight") + (root.headerShown ? header.height : 0)
+
+    // The header is shown for a panel that has a `panelTitle` (a string).
+    readonly property bool headerShown: root.shownPanel !== null && typeof root.shownPanel["panelTitle"] === "string"
+    // The pointer is on the slot (passive: a terminal keeps its mouse).
+    readonly property bool hovered: hover.hovered
+    // Written by the layout node: the panel may be closed, and the menu of this
+    // slot's header is open (the buttons stay under it).
+    property bool canClose: false
+    property bool headerMenuOpen: false
+    // The buttons of the header ask the layout node.
+    signal closeRequested
+    signal menuButtonClicked(Item button)
 
     // The session that the links bring: the output of the source of the first
     // link that has a panel, or null.
@@ -120,8 +133,8 @@ FocusScope {
         const shown = root.shownPanel;
         const hidePanel = root.chatShown;
         if (root.panel !== null) {
-            root.panel.parent = root;
-            root.panel.anchors.fill = root;
+            root.panel.parent = body;
+            root.panel.anchors.fill = body;
             if (hidePanel || root.panelHidden) {
                 root.panel.visible = !hidePanel;
             }
@@ -130,8 +143,8 @@ FocusScope {
         }
         root.panelHidden = hidePanel;
         if (root.chatPanel !== null) {
-            root.chatPanel.parent = root;
-            root.chatPanel.anchors.fill = root;
+            root.chatPanel.parent = body;
+            root.chatPanel.anchors.fill = body;
             root.chatPanel.visible = hidePanel;
             root.chatPanel.focus = hidePanel;
         }
@@ -171,7 +184,7 @@ FocusScope {
 
     // A slot that a new one has displaced (the layout is published again)
     // no longer owns its panels: they are in the new slot, and the old one
-    // must not write to them (`parent === root` in `when`).
+    // must not write to them (`parent === body` in `when`).
     // `delayed`: the value is written when the event loop is idle, after the
     // `when` of the slot that a new one displaced has gone false. Written at
     // once, a source that is gone gives a null to the panel of the new slot.
@@ -191,13 +204,13 @@ FocusScope {
             delayed: true
             restoreMode: Binding.RestoreNone
             value: !source || !source.panel ? null : root.forTerminal(source.panel[modelData.output] ?? null)
-            readonly property bool active: root.panel !== null && root.panel.parent === root && source !== null && source.panel !== null
+            readonly property bool active: root.panel !== null && root.panel.parent === body && source !== null && source.panel !== null
             when: active
             // `RestoreNone` leaves the last value when `when` goes false; a source
             // that is gone while the terminal is still ours must give it a null,
             // or it keeps the session to the end of the window.
             onActiveChanged: {
-                if (!active && root.panel !== null && root.panel.parent === root) {
+                if (!active && root.panel !== null && root.panel.parent === body) {
                     root.panel[modelData.input] = null;
                 }
             }
@@ -216,7 +229,7 @@ FocusScope {
             delayed: true
             restoreMode: Binding.RestoreNone
             value: !source || !source.panel ? null : root.forChat(source.panel[modelData.output] ?? null)
-            when: root.chatPanel !== null && root.chatPanel.parent === root && source !== null && source.panel !== null
+            when: root.chatPanel !== null && root.chatPanel.parent === body && source !== null && source.panel !== null
         }
     }
 
@@ -227,6 +240,32 @@ FocusScope {
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
         onPressed: mouse => root.menuRequested(mouse.x, mouse.y)
+    }
+
+    HoverHandler {
+        id: hover
+    }
+
+    PanelHeader {
+        id: header
+
+        objectName: "panelHeader"
+        slot: root
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        visible: root.headerShown
+        height: visible ? implicitHeight : 0
+    }
+
+    // The place of the panels: the slot under the header.
+    Item {
+        id: body
+
+        anchors.top: header.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
     }
 
     Label {
