@@ -44,7 +44,7 @@ jobs:
   tsan-qt:
     runs-on: macos-15
     # Qt itself takes hours to build on a cache miss.
-    timeout-minutes: 300
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
 
@@ -101,7 +101,8 @@ jobs:
       # the zig build command already ran. The key leaves the workflow file
       # out: an edit to it must not throw the entry away.
       - name: Restore libghostty-vt
-        uses: actions/cache@v4
+        id: ghostty
+        uses: actions/cache/restore@v4
         with:
           path: |
             build/tsan-qt/_deps
@@ -148,6 +149,18 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      # After the build and the tests, whatever their result: actions/cache saves
+      # only when the whole job passes, and a night cut short would never keep it.
+      - name: Save libghostty-vt
+        if: ${{ always() && steps.ghostty.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/tsan-qt/_deps
+            build/tsan-qt/.ninja_log
+            build/tsan-qt/.ninja_deps
+          key: ${{ steps.ghostty.outputs.cache-primary-key }}
 
   asan-ubsan-macos:
     runs-on: macos-15
@@ -212,7 +225,8 @@ jobs:
       # The frame budget is a timing on real hardware: a shared runner is
       # about twice as slow and noisy, so here it only prints its numbers.
       - name: Test
-        run: ctest --preset asan-ubsan
+        # use_sigaltstack=0: the ASan runtime CHECK on sigaltstack, #968.
+        run: ctest --preset asan-ubsan-macos
         env:
           ROOST_FRAME_BUDGET: report
 
