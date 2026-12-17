@@ -627,13 +627,17 @@ void SessionsWindow::Settle() {
     QTRY_VERIFY_WITH_TIMEOUT(ScreenNow().contains(ANSWERED_ONCE), TIMEOUT_MS);
 }
 
-// A tap at the centre of the row's delegate, through the window.
+// A tap on the row's delegate, through the window: a quarter of the way in
+// and in the middle of its height, over the title, where the row's own tap
+// is. The centre is no safe point: the mark of the pull requests and the
+// buttons lie on the right half, and at a large font the mark reaches the
+// centre.
 void SessionsWindow::TapRow(int row) {
     QQuickItem* item = RowItem(row);
     QVERIFY(item != nullptr);
     QTest::mouseClick(
         Window(), Qt::LeftButton, Qt::NoModifier,
-        item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
+        item->mapToScene(QPointF(item->width() / 4, item->height() / 2))
             .toPoint());
 }
 

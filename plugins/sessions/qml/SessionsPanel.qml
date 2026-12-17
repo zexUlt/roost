@@ -95,7 +95,7 @@ FocusScope {
         if (helpOpen) {
             loadHelpKeys();
             helpKeyboardBefore = root.Window.window ? root.Window.window.activeFocusItem : null;
-            list.forceActiveFocus();
+            root.focusList();
             return;
         }
         const before = helpKeyboardBefore;
@@ -120,15 +120,12 @@ FocusScope {
     property string noticeError: ""
     property int noticeMs: 8000
 
-    // The prompt of the footer: "category" or "rename", or "" when there is
-    // none. The session it is for is taken when the prompt opens
-    // (`promptRef`), whatever the cursor and the polls do while the user types.
+    // The prompt: "category" (the field of the footer) or "rename" (the field
+    // in the title of the row of the session), or "" when there is none. The
+    // session it is for is taken when the prompt opens (`promptRef`), whatever
+    // the cursor and the polls do while the user types.
     property string promptKind: ""
     property var promptRef: null
-    readonly property var promptLabels: ({
-            "category": "Category:",
-            "rename": "Name:"
-        })
     // The field takes a known category by its digit.
     readonly property bool promptPicksCategory: promptKind === "category"
 
@@ -508,7 +505,7 @@ FocusScope {
             sessionsList.setCursorRow(row);
         }
         syncCursor();
-        list.forceActiveFocus();
+        root.focusList();
     }
 
     // Dragging a session card to another category. The state is the panel's,
@@ -598,7 +595,7 @@ FocusScope {
         dragCategory = item.model.category;
         dragSize = Qt.size(item.width, item.height);
         dragPoint = point;
-        list.forceActiveFocus();
+        root.focusList();
         updateDrop();
     }
 
@@ -657,18 +654,6 @@ FocusScope {
         const bottom = Math.max(top, list.originY + list.contentHeight - list.height);
         list.contentY = Math.max(top, Math.min(bottom, list.contentY + step));
         updateDrop();
-    }
-
-    // The title of the row under the cursor, as the list shows it. Read from
-    // the model: the delegate of the row may not exist yet. The title is the
-    // fifth role of sessionsList from Qt.UserRole (kind, key, agent, id,
-    // title); a header has none.
-    function cursorTitle() {
-        const row = sessionsList.cursorRow;
-        if (row < 0) {
-            return "";
-        }
-        return sessionsList.data(sessionsList.index(row, 0), Qt.UserRole + 4) ?? "";
     }
 
     // The form of a new session ("+ New"), shown in place of the list. Its
@@ -915,7 +900,7 @@ FocusScope {
         newAgentsAsked++;
         draftTarget = null;
         if (takeKeyboard) {
-            list.forceActiveFocus();
+            root.focusList();
         } else {
             list.focus = true;
         }
@@ -1089,6 +1074,32 @@ FocusScope {
         promptInput.forceActiveFocus();
     }
 
+    // The title of the session is edited in its row: the field of the row
+    // takes the keyboard when the row has it (`row.isRenaming`).
+    function openRename(ref) {
+        if (sessionsList.rowOf(ref) < 0 && !sessionsList.reveal(ref)) {
+            return;
+        }
+        dismissError();
+        // The ring and the buttons are on the row that has the field. First:
+        // a move of the cursor under an open field takes its focus.
+        sessionsList.setCursorRow(sessionsList.rowOf(ref));
+        syncCursor();
+        promptKind = "rename";
+        promptRef = ref;
+        list.positionViewAtIndex(sessionsList.rowOf(ref), ListView.Contain);
+    }
+
+    // The keyboard goes to the list. The field of a row is in the focus scope
+    // of the list, which would hand the keyboard back to it: the edit ends first.
+    function focusList() {
+        if (promptKind === "rename") {
+            cancelPrompt();
+        } else {
+            list.forceActiveFocus();
+        }
+    }
+
     // The prompt ends; the keyboard stays where it is.
     function resetPrompt() {
         promptKind = "";
@@ -1102,9 +1113,8 @@ FocusScope {
     }
 
     // Enter: the category or the name goes to the model.
-    function submitPrompt() {
+    function submitPrompt(text) {
         const ref = promptRef;
-        const text = promptInput.text;
         const kind = promptKind;
         closePrompt();
         if (kind === "category") {
@@ -1119,7 +1129,7 @@ FocusScope {
         closePrompt();
     }
 
-    // c and e: the prompt for the session under the cursor, or for `target`
+    // c: the prompt, e: the field of the row, for the session under the cursor, or for `target`
     // (the session of the terminal that asked); on a header there is no
     // session and nothing happens.
     function openSessionPrompt(kind, target) {
@@ -1127,12 +1137,12 @@ FocusScope {
         if (ref === null) {
             return;
         }
-        dismissError();
-        if (kind === "category") {
-            openPrompt(kind, ref, (target ? categoryOf(ref) : sessionsList.cursorCategory) ?? "");
-        } else {
-            openPrompt(kind, ref, target ? titleOf(ref) : cursorTitle());
+        if (kind === "rename") {
+            openRename(ref);
+            return;
         }
+        dismissError();
+        openPrompt(kind, ref, (target ? categoryOf(ref) : sessionsList.cursorCategory) ?? "");
     }
 
     // The commands of the list, which the plugin `sessions` declares with the
@@ -2283,7 +2293,7 @@ FocusScope {
             if (before !== null && before.visible && before.enabled) {
                 before.forceActiveFocus();
             } else {
-                list.forceActiveFocus();
+                root.focusList();
             }
         }
 
@@ -2440,7 +2450,7 @@ FocusScope {
 
                         function select() {
                             sessionsList.tab = modelData.name;
-                            list.forceActiveFocus();
+                            root.focusList();
                         }
 
                         objectName: "sessionsTab"
@@ -2685,6 +2695,20 @@ FocusScope {
             readonly property string pullsKey: isHeader ? "" : model.agent + "/" + model.id
             readonly property var pull: isHeader ? null : pullsFeed.summary(pullsKey)
             readonly property bool isUnread: !isHeader && model.unread
+            // The title is being edited in this row (`e`, the pencil).
+            readonly property bool isRenaming: !isHeader && root.promptKind === "rename" && root.isSame(root.promptRef, {
+                "agent": model.agent,
+                "id": model.id
+            })
+            // A row made while the edit is open (it was scrolled to).
+            Component.onCompleted: Qt.callLater(renameInput.begin)
+            // The row is gone while its field is open: the edit is dropped,
+            // or the keys of the list would stay taken.
+            Component.onDestruction: {
+                if (isRenaming) {
+                    Qt.callLater(root.cancelPrompt);
+                }
+            }
             readonly property bool isWaiting: !isHeader && (model.state === "blocked" || model.state === "needs_input")
             // The second line of a session; in the compact view only under the
             // cursor.
@@ -2698,6 +2722,14 @@ FocusScope {
             // The room of a row above and below its text.
             readonly property real textPadding: 6 // grid-exception: 18-style.md, row of the list
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
+
+            // The room the mark of the pull requests keeps for the buttons of
+            // the row, whether or not they are shown: the mark does not move
+            // on hover. A title with no mark runs under the buttons instead, and
+            // so does the mark when the title would be left less than
+            // 60 px (a list at its minimum width): the buttons then
+            // cover its right end on the cursor row and the row under the mouse.
+            readonly property real actionsRoom: row.pull !== null && lines.width - pullMark.implicitWidth - 8 - (rowActions.width + 4) >= 60 ? rowActions.width + 4 : 0
 
             width: ListView.view.width
             // What a screen reader says of the row: the words of its lines
@@ -2730,6 +2762,8 @@ FocusScope {
             // whether the cursor is on it or not; the cursor is the focused or
             // unfocused tone of the list; a row under the mouse is lighter.
             Rectangle {
+                id: rowBackground
+
                 objectName: "rowBackground"
                 anchors.fill: parent
                 radius: Roost.theme.radiusControl
@@ -2965,11 +2999,13 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 : 0)
+                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 + row.actionsRoom : 0)
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
                     text: row.isHeader ? "" : root.oneLine(row.model.title)
+                    // Keeps its place (the row keeps its height) under the field.
+                    opacity: row.isRenaming ? 0 : 1
                 }
 
                 Label {
@@ -2986,6 +3022,83 @@ FocusScope {
                 }
             }
 
+            // The field of the title: where the title is, in a frame (the
+            // buttons and the mark of the pull requests are hidden). Enter saves (an empty name restores the title of the
+            // agent), Esc and the loss of the focus cancel.
+            Rectangle {
+                objectName: "sessionRenameFrame"
+                visible: row.isRenaming
+                x: renameInput.x - 4
+                y: renameInput.y - 2
+                width: renameInput.width + 8
+                height: renameInput.height + 4
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.inputBackground
+                border.width: renameInput.activeFocus ? Roost.theme.cursorRingWidth : 1
+                border.color: renameInput.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
+            }
+
+            TextInput {
+                id: renameInput
+
+                objectName: "sessionRenameInput"
+                visible: row.isRenaming
+                Accessible.name: "Name"
+                x: lines.x + titleText.x
+                y: lines.y + titleText.y
+                // The frame is 4 px wider each side; the right edge keeps the room of the title.
+                width: lines.width - 8
+                height: titleText.height
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                font: titleText.font
+                color: root.textColor
+                selectionColor: Roost.theme.selection
+                selectedTextColor: Roost.theme.textStrong
+                selectByMouse: true
+                // Focus is asked once the field is visible. A hidden field must
+                // not stay the focus item of the list: it has an input method,
+                // and the keys of the list would be taken for typing.
+                onVisibleChanged: {
+                    if (visible) {
+                        begin();
+                    } else {
+                        focus = false;
+                    }
+                }
+                onActiveFocusChanged: {
+                    if (!activeFocus && row.isRenaming && Window.active) {
+                        root.cancelPrompt();
+                    }
+                }
+
+                function begin() {
+                    if (row.isRenaming) {
+                        text = root.titleOf(root.promptRef);
+                        forceActiveFocus();
+                        // All of it selected, the caret at the start: a long
+                        // title shows its beginning.
+                        select(text.length, 0);
+                    }
+                }
+
+                // Not `onAccepted`: a TextInput lets Enter go on to its
+                // parents, and the Enter of the list would open the session.
+                Keys.onReturnPressed: event => {
+                    event.accepted = true;
+                    root.submitPrompt(text);
+                }
+                Keys.onEnterPressed: event => {
+                    event.accepted = true;
+                    root.submitPrompt(text);
+                }
+                Keys.onEscapePressed: root.cancelPrompt()
+                // Tab does not leave the field: it would take the keyboard to
+                // the list and drop what was typed.
+                Keys.onTabPressed: event => event.accepted = true
+                Keys.onBacktabPressed: event => event.accepted = true
+            }
+
             // The pull requests of the session: `7 PR · 1 failing`; a click
             // opens their list under the mark. It takes no focus: the list
             // keeps the keyboard, and the command pulls.show opens the list.
@@ -3000,9 +3113,10 @@ FocusScope {
                 objectName: "sessionPull"
                 variant: "quiet"
                 focusPolicy: Qt.NoFocus
-                visible: !row.isHeader && row.pull !== null
+                visible: !row.isHeader && !row.isRenaming && row.pull !== null
                 anchors.right: parent.right
-                anchors.rightMargin: row.isUnread ? 26 : 12
+                // 4 px from the buttons, read or unread.
+                anchors.rightMargin: (row.isUnread ? 30 : 12) + row.actionsRoom
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
                 minHeight: 0
                 // RoostButton binds the left and the right padding by name,
@@ -3039,6 +3153,90 @@ FocusScope {
                 background: Item {}
             }
 
+            // Rename and delete of the row, under the mouse and on the cursor
+            // row: what the commands of the list do for this session (the
+            // same field in the row, the same dialog), not for the row
+            // under the cursor. They take no focus: the list keeps the
+            // keyboard until the field or the dialog takes it.
+            // The buttons are no taller than the title line: they and their
+            // cover never reach the second line.
+            // The buttons lie over the right end of the title line, on the
+            // colour of the row: a title under them is covered, not
+            // re-elided, so the row does not jump on hover.
+            Rectangle {
+                objectName: "sessionActionsCover"
+                visible: rowActions.visible
+                anchors.right: rowActions.right
+                anchors.rightMargin: -Roost.theme.spaceSmall
+                y: rowActions.y
+                width: rowActions.width + 8
+                height: rowActions.height
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.surface
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: rowBackground.color
+                }
+            }
+
+            Row {
+                id: rowActions
+
+                objectName: "sessionActions"
+                visible: !row.isHeader && !row.isRenaming && (rowHover.hovered || row.isCursor)
+                anchors.right: parent.right
+                anchors.rightMargin: row.isUnread ? 26 : 8
+                y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
+
+                RoostIconButton {
+                    objectName: "sessionRename"
+                    implicitWidth: 22
+                    minHeight: 0
+                    height: titleText.implicitHeight
+                    iconSize: 12
+                    focusPolicy: Qt.NoFocus
+                    tip: "Rename"
+                    key: {
+                        Roost.keymapRevision;
+                        return Roost.keyOf("sessions.rename");
+                    }
+                    // Tabler Icons, icons/outline/pencil.svg (THIRD_PARTY_LICENSES).
+                    paths: '<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>'
+                    onClicked: root.openRename({
+                        "agent": row.model.agent,
+                        "id": row.model.id
+                    })
+                }
+
+                RoostIconButton {
+                    objectName: "sessionDelete"
+                    implicitWidth: 22
+                    minHeight: 0
+                    height: titleText.implicitHeight
+                    iconSize: 12
+                    focusPolicy: Qt.NoFocus
+                    tip: "Delete"
+                    key: {
+                        Roost.keymapRevision;
+                        return row.isHeader ? "" : Roost.keyOf(row.model.agent + ".remove");
+                    }
+                    // Tabler Icons, icons/outline/trash.svg (THIRD_PARTY_LICENSES).
+                    paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v3"/>'
+                    // An open edit or prompt ends first: the question is refused while one is open.
+                    onClicked: {
+                        if (root.promptKind !== "") {
+                            root.cancelPrompt();
+                        }
+                        root.askRemove({
+                            "agent": row.model.agent,
+                            "id": row.model.id
+                        });
+                    }
+                }
+            }
+
             TapHandler {
                 onTapped: {
                     if (row.isHeader) {
@@ -3047,7 +3245,7 @@ FocusScope {
                     }
                     sessionsList.setCursorRow(row.index);
                     root.syncCursor();
-                    list.forceActiveFocus();
+                    root.focusList();
                     root.openCurrent();
                 }
             }
@@ -3710,7 +3908,7 @@ FocusScope {
         Column {
             objectName: "sessionsPrompt"
             width: parent.width
-            visible: root.promptKind !== ""
+            visible: root.promptKind === "category"
             bottomPadding: Roost.theme.spaceSmall
 
             Item {
@@ -3743,7 +3941,7 @@ FocusScope {
                     anchors.verticalCenterOffset: -2
                     color: Roost.theme.textSecondary
                     font: Roost.theme.rowFont
-                    text: root.promptLabels[root.promptKind] ?? ""
+                    text: "Category:"
                 }
 
                 TextInput {
@@ -3764,11 +3962,11 @@ FocusScope {
                     color: root.textColor
                     selectionColor: Roost.theme.selection
                     selectByMouse: true
-                    onAccepted: root.submitPrompt()
+                    onAccepted: root.submitPrompt(text)
                     // A tap on the list takes the keyboard away: the prompt is
                     // dropped. Not when the whole window lost the focus.
                     onActiveFocusChanged: {
-                        if (!activeFocus && root.promptKind !== "" && Window.active) {
+                        if (!activeFocus && root.promptKind === "category" && Window.active) {
                             root.cancelPrompt();
                         }
                     }
@@ -3784,8 +3982,7 @@ FocusScope {
                         const index = event.key - Qt.Key_1;
                         const plain = (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier;
                         if (root.promptPicksCategory && text === "" && plain && index >= 0 && index < 9 && index < sessionsList.knownCategories.length) {
-                            text = sessionsList.knownCategories[index];
-                            root.submitPrompt();
+                            root.submitPrompt(sessionsList.knownCategories[index]);
                             event.accepted = true;
                         }
                     }
