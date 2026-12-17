@@ -974,9 +974,7 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
             chat.List->Apply(update);
         }
         chat.List->FlushQueued();
-        if (!pictures.isEmpty()) {
-            chat.List->ResolvePictures(pictures);
-        }
+        chat.List->ResolvePictures(pictures);
         chat.List->Reapply();
         log(*chat.List);
         PublishItems(chat, chat.List->TakeChanged());
@@ -987,9 +985,7 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
         read.List ? std::move(read.List) : std::make_unique<ChatList>();
     next->SetQueued(queued);
     next->FlushQueued();
-    if (!pictures.isEmpty()) {
-        next->ResolvePictures(pictures);
-    }
+    next->ResolvePictures(pictures);
     next->SetWaiting(Waits(chat.State, chat.WaitingFor, chat.Status));
     next->TakeChanged();
     log(*next);
@@ -1155,12 +1151,12 @@ void ChatSessions::RemoveGoneImages() {
         return;
     }
     // At the first listing too: the sessions that went while the backend was
-    // not running. Only what a send makes goes, `<uuid>.png` in the directory
+    // not running. Only what a send makes goes, `<uuid>.<ext>` in the directory
     // of a session, and the directory if it is then empty: the directory may
     // be one of the person's (`--images-dir`, or a data directory that is not
     // ours), and nothing else in it is touched.
     static const QRegularExpression PICTURE(QStringLiteral(
-        R"(\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png\z)"));
+        R"(\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|gif|webp)\z)"));
     const QDir root(Options_.ImagesDir);
     for (const QString& name :
          root.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {

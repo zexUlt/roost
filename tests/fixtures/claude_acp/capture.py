@@ -527,8 +527,16 @@ def record_zoo():
     return t, None, {}
 
 
+def typed_image_real():
+    # The record is a real one, kept as it is in typed_image_real.jsonl.
+    t = Transcript()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "typed_image_real.jsonl")) as f:
+        t.entries = [json.loads(line) for line in f if line.strip()]
+    return t, None, {}
+
+
 CASES = [plain_turn, thinking_turn, user_blocks, interrupt, tool_call, edit_call, write_call, tool_pending, tool_error, plan, compact,
-         agent_call, tail, question_rejected, agent_async, queued_real, queued_waiting, notice_real, pasted_text, big_usage, record_zoo]
+         agent_call, tail, question_rejected, agent_async, queued_real, queued_waiting, notice_real, pasted_text, big_usage, record_zoo, typed_image_real]
 
 
 class Adapter:

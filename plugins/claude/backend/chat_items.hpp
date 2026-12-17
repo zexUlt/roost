@@ -105,9 +105,17 @@ public:
     // Gives the image items of user messages that have no `imagePath` (no
     // "[Image: source: ...]" followed them, as with a prompt that Claude Code
     // queued) the file of `directory` that has the same bytes: the files that a
-    // send of roost wrote. Only a `.png` of up to MAX_PICTURE_BYTES with the
-    // size of the image is read. A picture that Claude Code re-encoded finds
-    // no file and stays `[image]`.
+    // send of roost wrote. Only a picture file (png, jpg, gif, webp) of up to
+    // MAX_PICTURE_BYTES with the size of the image is read. A picture that
+    // finds no file (Claude Code re-encoded it, or it was pasted in the
+    // terminal) is written there as `<uuid>.<ext>` from its own data (the uuid
+    // is v5 of the SHA-1 of the bytes, the extension is of its media type), so
+    // every picture that came with data gets a path. That file is looked for
+    // first, by its name and size, with no listing and no hashing: a reread of
+    // the transcript finds the files it wrote. The `[Image #N]` marks of the
+    // message text that belong to pictures with a path go, one mark for each
+    // picture, in order; any other text stays. With an empty `directory` the
+    // data is dropped and nothing else happens.
     // A file is hashed once while its size and mtime stay; the directory is
     // listed only while an image waits for its file.
     void ResolvePictures(const QString& directory);
@@ -151,9 +159,32 @@ private:
     // of them.
     std::deque<std::int64_t> ImagesWithoutPath_;
     QString ImageMessage_;
-    // `seq` of an image item -> size and SHA-1 of its decoded data, for
-    // ResolvePictures; the data itself is not kept.
-    std::map<std::int64_t, std::pair<qint64, QByteArray>> ImageDigests_;
+    // `seq` of an image item -> size, SHA-1 and file extension of its decoded
+    // data, for ResolvePictures; the data itself is in ImageBytes_.
+    struct ImageDigest {
+        qint64 Size = 0;
+        QByteArray Sha1;
+        QString Extension;
+    };
+    std::map<std::int64_t, ImageDigest> ImageDigests_;
+    // The decoded data of the images that have no path yet: ResolvePictures
+    // writes them and drops them, with or without a directory.
+    std::map<std::int64_t, QByteArray> ImageBytes_;
+    // For each image item: the `seq` of the text item of its message (-1:
+    // none) and the place of the picture among the pictures of the message,
+    // which is the place of its `[Image #N]` mark among the marks of the text.
+    struct ImageMark {
+        std::int64_t Text = -1;
+        int Index = 0;
+    };
+    std::map<std::int64_t, ImageMark> ImageMarks_;
+    // (`seq` of a text item, place of a picture) whose mark is cut from it.
+    std::set<std::pair<std::int64_t, int>> MarksRemoved_;
+    QString ImageCountMessage_;
+    int ImageCount_ = 0;
+    QString TextMessage_;
+    std::int64_t TextSeq_ = -1;
+    void SetPicture(std::int64_t seq, const QString& path);
     struct PictureHash {
         qint64 Size = -1;
         QDateTime Mtime;
