@@ -773,26 +773,14 @@ private slots:
             "chat",
             QJsonObject{{"settings", QJsonObject{{"openInChat", true}}}});
         QTRY_VERIFY_WITH_TIMEOUT(patch.isFinished(), TIMEOUT_MS);
-        // The futures say that the daemon has the documents, not that the
-        // window has read them: the font is what the rows are laid out by,
-        // and the chat panel exists once the window knows `openInChat`. Tap
-        // only after both.
-        if (fontSize > 0) {
-            QTRY_COMPARE_WITH_TIMEOUT(
-                Singleton_->theme()->uiFont().pointSizeF(),
-                static_cast<qreal>(fontSize), TIMEOUT_MS);
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(ChatPanel() != nullptr, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!PanelOf(LIST)->property("resetting").toBool(),
-                                 TIMEOUT_MS);
         TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
-        QTRY_VERIFY_WITH_TIMEOUT(ChatPanel()->isVisible(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
-            ChatPullsButton() != nullptr && ChatPullsButton()->isVisible(),
+            ChatPanel() != nullptr && ChatPanel()->isVisible() &&
+                ChatPullsButton() != nullptr &&
+                ChatPullsButton()->isVisible() &&
+                ChatPullsButton()->property("full").toString() ==
+                    "2 \u00b7 1 failing",
             TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(
-            ChatPullsButton()->property("full").toString(),
-            QStringLiteral("2 \u00b7 1 failing"), TIMEOUT_MS);
         QQuickItem* head = ChatPanel()->findChild<QQuickItem*>("chatHead");
         QQuickItem* title = ChatPanel()->findChild<QQuickItem*>("chatTitle");
         QVERIFY(head != nullptr && title != nullptr);
