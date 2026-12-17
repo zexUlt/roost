@@ -229,8 +229,12 @@ void QuotaWatcher::OnStatus(const QJsonObject& response) {
     // sends no prompt) or its read of the usage, so an account with no plan
     // answers `pools: []` for good, and a failed read the same for a while:
     // soon again at first, then rarely.
-    PollTimer_.start(
-        QuotaBackoff(Options_.Poll, Options_.BackoffMax, Empties_++));
+    const auto wait =
+        QuotaBackoff(Options_.Poll, Options_.BackoffMax, Empties_++);
+    // Debug: roostd passes it only on QT_LOGGING_RULES; the test reads it.
+    qDebug("claude-quota: next question after an empty answer in %lld ms",
+           static_cast<long long>(wait.count()));
+    PollTimer_.start(wait);
 }
 
 void QuotaWatcher::LogFirstFailure(const QString& reason) {

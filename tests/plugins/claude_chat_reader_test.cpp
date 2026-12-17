@@ -112,6 +112,16 @@ public:
     // What the backend wrote to its stderr since Start.
     bool LogHas(const QByteArray& text) const { return Log_.contains(text); }
     qsizetype Count(const QByteArray& text) const { return Log_.count(text); }
+    // The lines of the log that hold the text, in order.
+    QList<QByteArray> LinesWith(const QByteArray& text) const {
+        QList<QByteArray> found;
+        for (const QByteArray& line : Log_.split('\n')) {
+            if (line.contains(text)) {
+                found.append(line);
+            }
+        }
+        return found;
+    }
     // The count in the whole log: the backend ends first, so that nothing is
     // still on its way (the log has its own pipe, no other queue is a barrier
     // for it).
@@ -2887,12 +2897,16 @@ private slots:
         QVERIFY(StartBackend(
             {"--quota-poll-ms", "100", "--quota-backoff-max-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
-        QTRY_VERIFY_WITH_TIMEOUT(StatusTimes().size() >= 7, TIMEOUT_MS);
-        const QList<qint64> times = StatusTimes();
-        // The fifth is the answer with windows; after it, an empty one (the
-        // sixth) waits the normal interval, not the sixteen-fold one that the
-        // four empty answers before it would have grown to (1.6 s).
-        QVERIFY(times.at(6) - times.at(5) < 1400);
+        // The wait chosen after each empty answer is in the log: no clock.
+        const QByteArray waits = "next question after an empty answer in ";
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.LinesWith(waits).size() >= 5,
+                                 TIMEOUT_MS);
+        const QList<QByteArray> lines = Backend_.LinesWith(waits);
+        // Four empty answers: 100, 200, 400, 800 ms. The fifth answer has
+        // windows; the empty one after it waits 100 ms again, not the 1600 ms
+        // that the four before it would have grown to.
+        QVERIFY(lines.at(3).endsWith("in 800 ms"));
+        QVERIFY(lines.at(4).endsWith("in 100 ms"));
     }
 
     // The adapter that advertises no `quota`: one line says so.
