@@ -158,6 +158,7 @@ QString InputType(const LayoutKnownPanels& known, const QString& panel,
 
 constexpr const char* SESSION_REF = "SessionRef";
 constexpr const char* CHAT_PANEL = "chat.view";
+constexpr const char* SHELL_PANEL = "terminal.shell";
 
 // The names of the ports of `declared` that have the type.
 QStringList PortsOfType(const QVariantMap& declared, const char* type) {
@@ -418,7 +419,8 @@ QString NewInstanceId(const Layout& layout, const QString& base) {
 
 LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
                       bool horizontal, const QString& panel,
-                      const LayoutKnownPanels& known) {
+                      const LayoutKnownPanels& known,
+                      const QJsonObject& state) {
     Path path;
     if (!PathTo(layout.Root, instance, path)) {
         return Refuse(
@@ -447,6 +449,10 @@ LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
     QString base = type == source.Panel ? source.Instance : type;
     base.remove(COUNTER_SUFFIX);
     added.Instance = NewInstanceId(layout, base);
+    // Only the shell panel keeps a directory; any other type ignores a state.
+    if (type == QLatin1String(SHELL_PANEL)) {
+        added.State = state;
+    }
     // Fed as the source is: a split keeps the panel on the session in view.
     // Not a panel of the source's own type: two terminals on one session
     // supersede each other, the new one would blank the source.
