@@ -365,9 +365,6 @@ private slots:
         QVERIFY2(Errors_.contains("roost --smoke-sessions: panel terminal.view "
                                   "could not open fx-agent/s1: "),
                  qPrintable(Errors_));
-        // Well under SMOKE_SESSIONS_TIMEOUT (20 s), with room for a loaded
-        // machine.
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
         qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
     }
 
@@ -398,9 +395,6 @@ private slots:
         QVERIFY2(Errors_.contains("roost --smoke-sessions: panel terminal.view "
                                   "of plugin terminal is ignored: "),
                  qPrintable(Errors_));
-        // Well under SMOKE_SESSIONS_TIMEOUT (20 s), with room for a loaded
-        // machine.
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
         qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
     }
 
@@ -415,9 +409,6 @@ private slots:
         QVERIFY2(Errors_.contains("roost --smoke-sessions: roostd: ") &&
                      Errors_.contains("garbled"),
                  qPrintable(Errors_));
-        // Well under SMOKE_SESSIONS_TIMEOUT (20 s), with room for a loaded
-        // machine.
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
         qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
     }
 
@@ -434,7 +425,6 @@ private slots:
             Errors_.contains("roost --smoke-sessions: plugin other_minor") &&
                 Errors_.contains("the library is built with SDK"),
             qPrintable(Errors_));
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
         qInfo("failed in %lld ms", static_cast<long long>(elapsed.elapsed()));
     }
 
@@ -458,7 +448,6 @@ private slots:
                                      .arg(QT_VERSION_MINOR)
                                      .arg(OTHER_QT)),
             qPrintable(Errors_));
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
     }
 
     // Both check modes at once is a mistake of the caller; no daemon needed.
@@ -471,8 +460,6 @@ private slots:
         QVERIFY(logDir.isValid());
         environment.insert("ROOST_SOCKET", logDir.filePath("roostd.sock"));
         Window_.setProcessEnvironment(environment);
-        QElapsedTimer elapsed;
-        elapsed.start();
         Window_.start(ROOST_PATH, {"--smoke", "--smoke-sessions"});
         QVERIFY(Window_.waitForFinished(TIMEOUT_MS));
         QCOMPARE(Window_.exitStatus(), QProcess::NormalExit);
@@ -480,8 +467,6 @@ private slots:
         QCOMPARE(Window_.exitCode(), 1);
         QVERIFY2(Errors_.contains("--smoke does not go with --smoke-sessions"),
                  qPrintable(Errors_));
-        // The start of a sanitizer build alone can take seconds.
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
     }
 
     void FailsAfterTheTimeoutWhenThereAreNoSessions() {

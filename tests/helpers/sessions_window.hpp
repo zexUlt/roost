@@ -247,6 +247,10 @@ public:
 
     QQuickItem* PanelOf(const QString& type);
 
+    // The slot that holds the panel: the nearest PanelSlot above it. The panel
+    // sits in the body under the slot's header, not directly in the slot.
+    static QQuickItem* SlotHolding(QQuickItem* panel);
+
     QQuickItem* ListView();
 
     // The command palette of the window (the search of the sessions is its

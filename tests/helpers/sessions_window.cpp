@@ -485,6 +485,13 @@ QQuickItem* SessionsWindow::PanelOf(const QString& type) {
                            : slot->property("panel").value<QQuickItem*>();
 }
 
+QQuickItem* SessionsWindow::SlotHolding(QQuickItem* panel) {
+    while (panel != nullptr && panel->objectName() != "panelSlot") {
+        panel = panel->parentItem();
+    }
+    return panel;
+}
+
 QQuickItem* SessionsWindow::ListView() {
     return PanelOf(LIST)->findChild<QQuickItem*>("sessionList");
 }
