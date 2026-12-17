@@ -119,6 +119,26 @@ private:
         return QJsonDocument(record).toJson(QJsonDocument::Compact);
     }
 
+    // Record `index` with the timestamp of record `like`: a record of the
+    // same shape at a later time.
+    QByteArray Restamped(const QByteArray& line, int like) const {
+        QJsonObject record = QJsonDocument::fromJson(line).object();
+        record.insert("timestamp", QJsonDocument::fromJson(Lines().at(like))
+                                       .object()
+                                       .value("timestamp"));
+        return QJsonDocument(record).toJson(QJsonDocument::Compact);
+    }
+
+    // `count` names that no file has, in a Bash command of record 2 put at
+    // the time of record `like`.
+    QByteArray ManyNames(int count, int like, const QString& prefix) const {
+        QString command;
+        for (int i = 0; i < count; ++i) {
+            command += QStringLiteral(" %1%2.png").arg(prefix).arg(i);
+        }
+        return Restamped(WithCommand(2, command), like);
+    }
+
     // plan_mode_real.jsonl with the plans folder of the session put at `plans`.
     void FeedPlan(SessionFiles& files, const QString& plans) {
         QFile file(
@@ -283,7 +303,12 @@ private slots:
         Make(Config() + "/projects/p/transcript.json");
         Make(Plans() + "/plan-how-to-add-vectorized-cook.md");
         Make(Cwd() + "/notes.md", Between(8, 9));
+        // Without CLAUDE_CONFIG_DIR, Claude Code keeps .claude.json in $HOME,
+        // next to the config dir (the cwd here).
+        Make(home + "/.claude.json");
+        qunsetenv("CLAUDE_CONFIG_DIR");
         SessionFiles files;
+        Feed(files, 8, 9, {{notes, home.toUtf8() + "/.claude.json"}});
         for (const char* name : {"/.credentials.json", "/settings.json",
                                  "/projects/p/transcript.json"}) {
             Feed(files, 8, 9, {{notes, Config().toUtf8() + name}});
@@ -298,6 +323,30 @@ private slots:
         QCOMPARE(paths,
                  (QStringList{"config/plans/plan-how-to-add-vectorized-cook.md",
                               "project/notes.md"}));
+    }
+
+    // The Write of notes.md (8-9), then a later Bash result that lists more
+    // names than List checks: a new Write of notes.md brings it back.
+    void AFileWrittenAgainIsCheckedAmongManyNames() {
+        Make(Cwd() + "/notes.md", Between(8, 9));
+        SessionFiles files;
+        Feed(files, 8, 9);
+        files.Feed(ManyNames(SessionFiles::MAX_CHECKED + 1, 16, "o"));
+        QVERIFY(files.List(Cwd()).empty());
+        files.Feed(Restamped(Lines().at(8), 17));
+        QCOMPARE(Names(files.List(Cwd())), (QStringList{"notes.md"}));
+    }
+
+    // The same when the names are evicted, not left unchecked: a file that
+    // is written again is not among the oldest quarter.
+    void AFileWrittenAgainSurvivesTheEviction() {
+        Make(Cwd() + "/notes.md", Between(8, 9));
+        SessionFiles files;
+        Feed(files, 8, 9);
+        files.Feed(ManyNames(SessionFiles::MAX_NAMES - 10, 16, "o"));
+        files.Feed(Restamped(Lines().at(8), 17));
+        files.Feed(ManyNames(50, 17, "p"));
+        QCOMPARE(Names(files.List(Cwd())), (QStringList{"notes.md"}));
     }
 
     // The Bash call of record 0 with a command of 205 names.

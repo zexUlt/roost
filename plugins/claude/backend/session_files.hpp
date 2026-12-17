@@ -43,10 +43,10 @@ public:
     // files still come in (a path of a session is mentioned many times, not
     // many thousand).
     static constexpr qsizetype MAX_NAMES = 20'000;
-    // List stats only the newest of the names.
-    // shortcut: a file named long ago, and more than MAX_CHECKED names ago,
-    // that is changed later is not listed; the list starts over with a new
-    // transcript.
+    // List stats only the MAX_CHECKED names that were mentioned last.
+    // shortcut: a file whose last mention is more than MAX_CHECKED different
+    // names ago (a `find` that lists thousands) is not listed until a record
+    // names it again; the list starts over with a new transcript.
     static constexpr qsizetype MAX_CHECKED = 2'000;
 
     void Clear();
@@ -70,12 +70,19 @@ public:
                                   const QString& configDir = {}) const;
 
 private:
-    // The path as written, to the time of the first record that names it, ms.
-    QHash<QString, qint64> Names_;
+    // The time of the first record that names a path (the file is not older
+    // than it) and of the last (what List and Evict order by), ms.
+    struct NameTimes {
+        qint64 First = 0;
+        qint64 Last = 0;
+    };
+    // The path as written.
+    QHash<QString, NameTimes> Names_;
     // Calls of tools whose results only list paths (Read, Grep, Glob).
     QSet<QString> Ignored_;
     // The time of a call whose result has not come: a file that the result
-    // names was written between the two.
+    // names was written between the two. A result drops its call; past
+    // MAX_NAMES calls (results that were not parsed) the set starts over.
     QHash<QString, qint64> Calls_;
     void Evict();
 };

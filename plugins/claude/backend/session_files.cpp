@@ -114,7 +114,7 @@ void SessionFiles::Evict() {
     std::vector<std::pair<qint64, QString>> byTime;
     byTime.reserve(Names_.size());
     for (auto it = Names_.cbegin(); it != Names_.cend(); ++it) {
-        byTime.emplace_back(it.value(), it.key());
+        byTime.emplace_back(it.value().Last, it.key());
     }
     const auto drop = byTime.begin() + byTime.size() / 4;
     std::ranges::nth_element(byTime, drop);
@@ -143,13 +143,16 @@ void SessionFiles::Feed(QByteArrayView line) {
             auto matches = PathPattern().globalMatch(text);
             while (matches.hasNext()) {
                 const QString name = matches.next().captured();
-                const auto it = Names_.constFind(name);
-                if (it == Names_.cend() || time < it.value()) {
-                    if (it == Names_.cend() && Names_.size() >= MAX_NAMES) {
-                        Evict();
-                    }
-                    Names_.insert(name, time);
+                const auto it = Names_.find(name);
+                if (it != Names_.end()) {
+                    it->First = std::min(it->First, time);
+                    it->Last = std::max(it->Last, time);
+                    continue;
                 }
+                if (Names_.size() >= MAX_NAMES) {
+                    Evict();
+                }
+                Names_.insert(name, {time, time});
             }
         }
     };
@@ -172,14 +175,22 @@ void SessionFiles::Feed(QByteArrayView line) {
         if (type == QStringLiteral("tool_use")) {
             const QString id = block.value(Key("id")).toString();
             if (IgnoredTool(block.value(Key("name")).toString())) {
+                // A result with no extension is not parsed and drops nothing:
+                // the sets are capped, not exact.
+                if (Ignored_.size() >= MAX_NAMES) {
+                    Ignored_.clear();
+                }
                 Ignored_.insert(id);
                 continue;
+            }
+            if (Calls_.size() >= MAX_NAMES) {
+                Calls_.clear();
             }
             Calls_.insert(id, at);
             CollectStrings(block.value(Key("input")), strings);
         } else if (type == QStringLiteral("tool_result")) {
             const QString id = block.value(Key("tool_use_id")).toString();
-            if (Ignored_.contains(id)) {
+            if (Ignored_.remove(id)) {
                 continue;
             }
             // The result is written after the tool ran: the call's time.
@@ -206,22 +217,31 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
         return found;
     }
     // The newest names; the rest are not touched.
-    std::vector<std::pair<QString, qint64>> names;
+    std::vector<std::pair<QString, NameTimes>> names;
     names.reserve(Names_.size());
     for (auto it = Names_.cbegin(); it != Names_.cend(); ++it) {
         names.emplace_back(it.key(), it.value());
     }
     if (names.size() > static_cast<std::size_t>(MAX_CHECKED)) {
-        std::ranges::nth_element(
-            names, names.begin() + MAX_CHECKED,
-            [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::ranges::nth_element(names, names.begin() + MAX_CHECKED,
+                                 [](const auto& a, const auto& b) {
+                                     return a.second.Last > b.second.Last;
+                                 });
         names.resize(MAX_CHECKED);
     }
+    // Without CLAUDE_CONFIG_DIR Claude Code keeps .claude.json (the account
+    // and the env of the MCP servers) in $HOME, next to the config dir.
+    const QString globalState =
+        config.isEmpty() || !qEnvironmentVariable("CLAUDE_CONFIG_DIR").isEmpty()
+            ? QString()
+            : QFileInfo(config).absolutePath() + u"/.claude.json";
     QSet<QString> seen;
-    for (const auto& [name, time] : names) {
+    for (const auto& [name, times] : names) {
+        const qint64 time = times.First;
         const QString canonical =
             QFileInfo(QDir(cwd).absoluteFilePath(name)).canonicalFilePath();
-        if (canonical.isEmpty() || seen.contains(canonical)) {
+        if (canonical.isEmpty() || canonical == globalState ||
+            seen.contains(canonical)) {
             continue;
         }
         const bool plan = !plans.isEmpty() &&
