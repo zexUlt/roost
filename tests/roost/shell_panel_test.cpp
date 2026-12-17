@@ -115,9 +115,7 @@ private:
 
     // What "Split with… Shell" of the menu runs, on the panel that has the
     // keyboard.
-    void SplitWithShell(const char* command = "layout.splitRight") {
-        Api_->Commands().Run(command, QJsonObject{{"panel", SHELL_PANEL}});
-    }
+    void SplitWithShell(bool right = true) { SplitFocused(right, SHELL_PANEL); }
 
     void FocusSlot(const QString& instance) {
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(instance) != nullptr,
@@ -292,7 +290,7 @@ private slots:
             return;
         }
         FocusSlot("terminal");
-        SplitWithShell("layout.splitDown");
+        SplitWithShell(false);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
         WaitForShell(FIRST);
         if (QTest::currentTestFailed()) {
@@ -321,7 +319,7 @@ private slots:
         WaitForShell(FIRST);
         // A shell split off a shell panel starts where that shell started.
         FocusSlot(FIRST);
-        SplitWithShell("layout.splitDown");
+        SplitWithShell(false);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(SECOND) != nullptr,
                                  TIMEOUT_MS);
         WaitForShell(SECOND);
@@ -354,7 +352,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
         WaitForShell(FIRST);
         FocusSlot(FIRST);
-        SplitWithShell("layout.splitDown");
+        SplitWithShell(false);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(SECOND) != nullptr,
                                  TIMEOUT_MS);
         WaitForShell(SECOND);
