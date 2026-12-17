@@ -728,6 +728,20 @@ ApplicationWindow {
         }
     }
 
+    // The document is read: a click that the old connection did not store
+    // (`pendingDisabled` differs from it) is written again; the list is the
+    // whole state wanted, so a write twice is the same write.
+    function resendDisabled() {
+        if (pendingDisabled === null || disabledWriteOpen) {
+            return;
+        }
+        if (sameArgs(pendingDisabled, storedDisabled)) {
+            pendingDisabled = null;
+        } else {
+            writeDisabled();
+        }
+    }
+
     // Sends `pendingDisabled`: the one write of it in flight.
     function writeDisabled() {
         const ids = pendingDisabled;
@@ -827,7 +841,7 @@ ApplicationWindow {
             }
             return;
         }
-        Roost.store.patch("settings", patch, err => {
+        const answered = err => {
             if (done) {
                 done(err);
             }
@@ -841,7 +855,14 @@ ApplicationWindow {
                 pendingUiFamily = undefined;
                 showDocument(true);
             }
-        });
+        };
+        // A patch that cannot be sent (false) never calls back: it is
+        // answered here, or a chain of writes would wait for it for good.
+        if (!Roost.store.patch("settings", patch, answered)) {
+            answered({
+                "message": "The write was not sent"
+            });
+        }
     }
 
     // Writes one key of the terminal font. The last key of it that goes takes
@@ -1090,6 +1111,7 @@ ApplicationWindow {
     function applyDocument(document) {
         settingsDocument = document;
         documentKnown = true;
+        resendDisabled();
         const force = resetShowsNext;
         resetShowsNext = false;
         showDocument(force);
@@ -1873,7 +1895,8 @@ ApplicationWindow {
         // The document held is of the connection that went (or of none yet)
         // until the answer of this read; applyDocument knows it again.
         documentKnown = false;
-        pendingDisabled = null;
+        // A click of the plugin switches that was not stored is kept: the
+        // answer of this read sends it again (`resendDisabled`).
         disabledWriteOpen = false;
         if (!Roost.connected) {
             failRead("Not connected to roostd; the settings are read when it is.");
