@@ -3486,6 +3486,230 @@ private slots:
                  "c0,c1");
     }
 
+    // The files of a session (design.md §7, "Файлы сессии"): a session s2 of
+    // its own folder, with a transcript that the tests add lines to.
+    QString FilesCwd() const { return Path("work/files"); }
+    void FilesSession(const QString& id, const QString& sid) {
+        Agents({Entry("s1", "working", SID1),
+                Entry(id, "working", sid, FilesCwd())});
+    }
+    // The records first..last of file_tools_real.jsonl, a real session of
+    // Claude Code 2.1.346 (see the README there), with its cwd put at ours.
+    // 0-1 make out/chart.csv, 2-3 copy to out/shot.png, 8-9 write notes.md.
+    QByteArray RealRecords(int first, int last) const {
+        QFile file(QStringLiteral(FIXTURES_DIR) +
+                   "/claude_acp/file_tools_real.jsonl");
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QByteArray text = file.readAll();
+        text.replace("/home/user/project", FilesCwd().toUtf8());
+        const QList<QByteArray> lines = text.split('\n');
+        QByteArray result;
+        for (int i = first; i <= last; ++i) {
+            result += lines.at(i) + '\n';
+        }
+        return result;
+    }
+    // A time after the last record of the fixture: a file written then is
+    // not older than any record.
+    static QDateTime AfterRecords() {
+        return QDateTime::fromString("2026-12-17T07:12:00.000Z",
+                                     Qt::ISODateWithMs);
+    }
+    void WriteFileAt(const QString& path, const QDateTime& mtime) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("x");
+        QVERIFY(file.flush());
+        QVERIFY(file.setFileTime(mtime, QFileDevice::FileModificationTime));
+    }
+    void AppendTo(const QString& path, const QByteArray& content) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+        file.write(content);
+    }
+    // The paths of {files: [...]}.
+    static QStringList FilePaths(const QJsonObject& payload) {
+        QStringList paths;
+        for (const QJsonValue file : payload.value("files").toArray()) {
+            paths.append(file.toObject().value("path").toString());
+        }
+        return paths;
+    }
+    QString Canonical(const QString& path) const {
+        return QFileInfo(path).canonicalFilePath();
+    }
+
+private slots:
+    void FilesOpenListsTheFilesTheSessionNamed() {
+        FilesSession("s2", SID2);
+        // The CSV, the copy (its source icon.png is not there) and the note.
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()),
+                 RealRecords(0, 3) + RealRecords(8, 9));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        WriteFileAt(FilesCwd() + "/out/shot.png", AfterRecords());
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
+        QVERIFY(StartBackend());
+        const QJsonObject result =
+            Backend_.Run("claude.files.open", Backend::Session("s2"))
+                .value("result")
+                .toObject();
+        QStringList paths = FilePaths(result);
+        paths.sort();
+        QStringList expected{Canonical(FilesCwd() + "/out/chart.csv"),
+                             Canonical(FilesCwd() + "/out/shot.png"),
+                             Canonical(FilesCwd() + "/notes.md")};
+        expected.sort();
+        QCOMPARE(paths, expected);
+        const QJsonObject first = result.value("files").toArray()[0].toObject();
+        QCOMPARE(first.value("size").toInt(), 1);
+        QVERIFY(first.value("mtime").toDouble() > 0);
+        QVERIFY(Backend_.Run("claude.files.open", Backend::Session("nope"))
+                    .contains("error"));
+        QVERIFY(
+            Backend_.Run("claude.files.open", QJsonObject{}).contains("error"));
+    }
+
+    void ANewLineAndFileArePublished() {
+        FilesSession("s2", SID2);
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(0, 1));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        QVERIFY(StartBackend());
+        QCOMPARE(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject())
+                .size(),
+            1);
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(8, 9));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.files.s2.changed").isEmpty(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            FilePaths(Backend_.Of("claude.files.s2.changed").last()).size(), 2,
+            TIMEOUT_MS);
+    }
+
+    // The listing poll checks the files again: a file that a background job
+    // writes later is in the list with no new line.
+    void AFileThatComesLaterIsFoundByThePoll() {
+        FilesSession("s2", SID2);
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(8, 9));
+        QVERIFY(QDir().mkpath(FilesCwd()));
+        QVERIFY(StartBackend());
+        QVERIFY(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject())
+                .isEmpty());
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            FilePaths(Backend_.Of("claude.files.s2.changed").value(0)),
+            QStringList{Canonical(FilesCwd() + "/notes.md")}, TIMEOUT_MS);
+        // And a deleted one drops out.
+        QVERIFY(QFile::remove(FilesCwd() + "/notes.md"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.Of("claude.files.s2.changed").size() >= 2 &&
+                FilePaths(Backend_.Of("claude.files.s2.changed").last())
+                    .isEmpty(),
+            TIMEOUT_MS);
+    }
+
+    void ASubagentTranscriptIsRead() {
+        FilesSession("s2", SID2);
+        const QString transcript = Transcript(Dir_->path(), SID2, FilesCwd());
+        AppendTo(transcript, "{}\n");
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
+        AppendTo(transcript.chopped(6) + "/subagents/agent-a1.jsonl",
+                 RealRecords(8, 9));
+        QVERIFY(StartBackend());
+        QCOMPARE(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject()),
+            QStringList{Canonical(FilesCwd() + "/notes.md")});
+    }
+
+    // `/clear`: the listing gives the session another transcript, and the
+    // list is that of the new one (the old one is still there).
+    void AClearedSessionListsTheFilesOfTheNewTranscript() {
+        const QString sid3 = "33333333-3333-4333-8333-333333333333";
+        FilesSession("s2", SID2);
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(0, 1));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        QVERIFY(StartBackend());
+        QCOMPARE(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject()),
+            QStringList{Canonical(FilesCwd() + "/out/chart.csv")});
+        AppendTo(Transcript(Dir_->path(), sid3, FilesCwd()), RealRecords(8, 9));
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
+        Agents({Entry("s1", "working", SID1),
+                Entry("s2", "working", sid3, FilesCwd())});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            FilePaths(Backend_.Of("claude.files.s2.changed").value(0)),
+            QStringList{Canonical(FilesCwd() + "/notes.md")}, TIMEOUT_MS);
+    }
+
+    // A plan in <CLAUDE_CONFIG_DIR>/plans is listed, as a plan, though it is
+    // not under the cwd.
+    void APlanOfThePlansFolderHasTheKindPlan() {
+        FilesSession("s2", SID2);
+        const QString plan =
+            Path("config/plans/plan-how-to-add-vectorized-cook.md");
+        // A captured plan mode session (Claude Code 2.1.346), its paths
+        // swapped for those of the test.
+        QFile fixture(QStringLiteral(FIXTURES_DIR) +
+                      "/claude_acp/plan_mode_real.jsonl");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        QByteArray records = fixture.readAll();
+        records.replace("/home/user/.claude", Path("config").toUtf8());
+        records.replace("/home/user/project", FilesCwd().toUtf8());
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), records);
+        WriteFile(plan, "# Plan");
+        QVERIFY(QDir().mkpath(FilesCwd()));
+        QVERIFY(StartBackend());
+        const QJsonArray files =
+            Backend_.Run("claude.files.open", Backend::Session("s2"))
+                .value("result")
+                .toObject()
+                .value("files")
+                .toArray();
+        QCOMPARE(files.size(), 1);
+        QCOMPARE(files[0].toObject().value("path").toString(), Canonical(plan));
+        QCOMPARE(files[0].toObject().value("kind").toString(), "plan");
+    }
+
+    // s3 is the barrier: its events come after those of s2 at each check.
+    void AClosedSessionPublishesNothing() {
+        Agents({Entry("s1", "working", SID1),
+                Entry("s2", "working", SID2, FilesCwd()),
+                Entry("s3", "working", "33333333-3333-4333-8333-333333333333",
+                      FilesCwd())});
+        const QString s2 = Transcript(Dir_->path(), SID2, FilesCwd());
+        const QString s3 = Transcript(
+            Dir_->path(), "33333333-3333-4333-8333-333333333333", FilesCwd());
+        AppendTo(s2, "{}\n");
+        AppendTo(s3, "{}\n");
+        QVERIFY(StartBackend());
+        for (const char* id : {"s2", "s3"}) {
+            QVERIFY(!Backend_.Run("claude.files.open", Backend::Session(id))
+                         .contains("error"));
+        }
+        QVERIFY(!Backend_.Run("claude.files.close", Backend::Session("s2"))
+                     .contains("error"));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        AppendTo(s2, RealRecords(0, 1));
+        AppendTo(s3, RealRecords(0, 1));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.files.s3.changed").isEmpty(), TIMEOUT_MS);
+        QVERIFY(Backend_.Of("claude.files.s2.changed").isEmpty());
+    }
+
 private:
     std::unique_ptr<QTemporaryDir> Dir_;
     Backend Backend_;
