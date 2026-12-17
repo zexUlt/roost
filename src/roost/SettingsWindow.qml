@@ -52,8 +52,9 @@ ApplicationWindow {
     // it yet: a click is built on it, not on the document (older), or it would
     // replace the one before. Only one write of it is in flight; clicks in the
     // meantime only change this, and the answer sends it if it differs from
-    // what was sent. Null when there is none; dropped at the answer and at each
-    // read.
+    // what was sent. Null when there is none; dropped at an answer (except one
+    // that says the connection went: it stays for `resendDisabled`) and when
+    // the read of the document shows it stored.
     property var pendingDisabled: null
     // Ids of commands that the Keys page does not list.
     property var hiddenCommands: []
@@ -759,6 +760,12 @@ ApplicationWindow {
                 return;
             }
             disabledWriteOpen = false;
+            // The connection went with the write open: this answer may come
+            // before `connectedChanged`, so the click stays for the read at
+            // the new connection (`resendDisabled`).
+            if (err && err.code === -32002) {
+                return;
+            }
             // The user went on while it was out: that is the one write more.
             // Else the document is the truth: its `store.changed` came before
             // this answer, and after a failure it is what is stored.
