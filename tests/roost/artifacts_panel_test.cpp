@@ -524,7 +524,11 @@ private slots:
         click("artifactsReveal");
         QTRY_COMPARE_WITH_TIMEOUT(sink.Urls.size(), 2, TIMEOUT_MS);
         QCOMPARE(QFileInfo(sink.Urls.at(1)).canonicalFilePath(), folder);
-        // The commands of the plugin do the same.
+        // The commands of the plugin do the same, whatever has the keyboard:
+        // a button that has it does not change what a command does.
+        In("artifactsReveal")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsReveal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
         for (const char* command :
              {"artifacts.openExternal", "artifacts.reveal"}) {
             const QFuture<rpc::Result> run =

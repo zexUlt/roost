@@ -393,14 +393,7 @@ FocusScope {
             // The keys of the panel (`when: artifacts.view`) run these; they
             // do nothing, and write nothing, when there is nothing to act on.
             Roost.commands.registerCommand("artifacts.openExternal", () => {
-                // The key is taken from the button that has the keyboard:
-                // it is pressed, as Enter presses a button.
-                const focus = root.Window.window?.activeFocusItem;
-                if (focus && typeof focus.click === "function") {
-                    focus.click();
-                } else {
-                    root.openExternal();
-                }
+                root.openExternal();
                 return null;
             });
             Roost.commands.registerCommand("artifacts.reveal", () => {
