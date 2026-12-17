@@ -537,7 +537,7 @@ private slots:
             QCOMPARE(RunError("layout.toggleLists"), QString());
             QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
-            QTRY_VERIFY_WITH_TIMEOUT(Chat()->parentItem() == TheSlot(),
+            QTRY_VERIFY_WITH_TIMEOUT(SlotHolding(Chat()) == TheSlot(),
                                      TIMEOUT_MS);
         }
         // The barrier: another session opens after everything above, in the

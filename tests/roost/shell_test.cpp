@@ -189,6 +189,15 @@ private:
                                : slot->property("panel").value<QQuickItem*>();
     }
 
+    // The slot that holds the panel: the panel sits in the body under the
+    // slot's header, not directly in the slot.
+    static QQuickItem* SlotHolding(QQuickItem* panel) {
+        while (panel != nullptr && panel->objectName() != "panelSlot") {
+            panel = panel->parentItem();
+        }
+        return panel;
+    }
+
     QString ErrorOf(const QString& type) {
         return Slot(type)->property("error").toString();
     }
@@ -336,8 +345,8 @@ private slots:
 
         QQuickItem* list = PanelOf(LIST);
         QQuickItem* terminal = PanelOf(TERMINAL);
-        QCOMPARE(list->parentItem(), Slot(LIST));
-        QCOMPARE(terminal->parentItem(), Slot(TERMINAL));
+        QCOMPARE(SlotHolding(list), Slot(LIST));
+        QCOMPARE(SlotHolding(terminal), Slot(TERMINAL));
         QVERIFY(!Placeholder(LIST)->isVisible());
         QCOMPARE(Slot(LIST)->property("linkOutput").toString(),
                  QString("selected"));

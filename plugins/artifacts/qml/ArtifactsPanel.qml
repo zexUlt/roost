@@ -86,6 +86,12 @@ FocusScope {
 
     readonly property bool wanted: !unloading && session !== null && session !== undefined && String(session.agent) !== "" && String(session.id) !== "" && Roost.connected && Roost.commands !== null && Roost.bus !== null
 
+    // The header of the layout (PanelHeader): "Files" and the session.
+    readonly property string panelTitle: "Files"
+    readonly property string panelSubtitle: sessionTitle
+    // The title of the shown session in Roost.sessions, "" when not listed.
+    property string sessionTitle: ""
+
     readonly property real minimumWidth: 2 * Roost.theme.panelPadding + Math.ceil(36 * metrics.averageCharacterWidth)
     readonly property real minimumHeight: 2 * Roost.theme.panelPadding + Math.ceil(10 * metrics.lineSpacing)
 
@@ -293,16 +299,19 @@ FocusScope {
     // cwd, state), "" when it is not listed or the window has no API.
     function refreshCwd() {
         let found = "";
+        let foundTitle = "";
         if (session && Roost.sessions !== null) {
             const count = Roost.sessions.rowCount();
             for (let row = 0; row < count; ++row) {
                 const at = Roost.sessions.index(row, 0);
                 if (Roost.sessions.data(at, Qt.UserRole) === session.agent && Roost.sessions.data(at, Qt.UserRole + 1) === session.id) {
+                    foundTitle = String(Roost.sessions.data(at, Qt.UserRole + 2) ?? "");
                     found = ArtifactFiles.canonicalPath(String(Roost.sessions.data(at, Qt.UserRole + 3) ?? ""));
                     break;
                 }
             }
         }
+        sessionTitle = foundTitle;
         if (found !== cwd) {
             cwd = found;
             // The folders are shown relative to the cwd.
@@ -600,8 +609,7 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.margins: Roost.theme.spaceSmall
                 Layout.leftMargin: Roost.theme.panelPadding
-                // Before the close button of the layout, not under it.
-                Layout.rightMargin: Roost.theme.panelCloseReserve
+                Layout.rightMargin: Roost.theme.space
                 spacing: Roost.theme.spaceSmall
 
                 Label {

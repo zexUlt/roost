@@ -219,6 +219,13 @@ Item {
         return false;
     }
 
+    // The `keepKeyboard` of a close from `slot` that is not a key command: "" if
+    // the slot holds the keyboard (it goes to the neighbour), else the panel
+    // of the keyboard, "-" if it is in no panel.
+    function keepKeyboardFor(slot) {
+        return slot.activeFocus ? "" : (view.bottomFocused || !view.keyboardInSlot() ? "-" : view.lastFocused);
+    }
+
     function slotOf(instance) {
         return view.slots[instance] ?? null;
     }
@@ -1181,5 +1188,20 @@ Item {
     // Opens the menu of the panel of `slot` at the point (x, y) of the slot.
     function openMenu(slot, x, y) {
         panelMenu.openOn(slot, x, y);
+    }
+
+    // Opens it under the menu button of the header of `slot`; a second click on
+    // the button closes the menu it opened.
+    function openMenuUnder(slot, button) {
+        if (view.headerMenuOpenFor(slot.instanceId)) {
+            panelMenu.close();
+            return;
+        }
+        panelMenu.openUnder(slot, button);
+    }
+
+    // The menu of the header of the panel `instance` is open.
+    function headerMenuOpenFor(instance) {
+        return panelMenu.visible && panelMenu.fromHeader && panelMenu.instance === instance;
     }
 }

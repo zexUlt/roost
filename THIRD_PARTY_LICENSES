@@ -120,6 +120,10 @@ icons/outline/alert-triangle.svg are in plugins/logs/qml/LogStatus.qml, the
 error and warning counts of the log item in the status bar. Installed with the
 logs plugin as QML.
 
+Version 3.55.0: the paths of icons/outline/dots.svg and icons/outline/x.svg are
+in src/roost/PanelHeader.qml, the menu and close buttons of the header of a
+panel. Compiled into roost as QML.
+
     MIT License
 
     Copyright (c) 2020-2026 Paweł Kuna

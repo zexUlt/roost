@@ -262,6 +262,15 @@ private:
         return nullptr;
     }
 
+    // The slot that holds the panel: the panel sits in the body under the
+    // slot's header, not directly in the slot.
+    static QQuickItem* SlotHolding(QQuickItem* panel) {
+        while (panel != nullptr && panel->objectName() != "panelSlot") {
+            panel = panel->parentItem();
+        }
+        return panel;
+    }
+
     QQuickItem* PanelOf(const QString& type) {
         QQuickItem* slot = Slot(type);
         return slot == nullptr ? nullptr
@@ -381,7 +390,7 @@ private slots:
         }
 
         QQuickItem* panel = PanelOf(TERMINAL);
-        QCOMPARE(panel->parentItem(), Slot(TERMINAL));
+        QCOMPARE(SlotHolding(panel), Slot(TERMINAL));
         QCOMPARE(Slot(TERMINAL)->property("linkInput").toString(),
                  QString("session"));
         QCOMPARE(Slot(LIST)->property("linkOutput").toString(),

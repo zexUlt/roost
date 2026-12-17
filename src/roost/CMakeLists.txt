@@ -65,7 +65,7 @@ qt_add_qml_module(roost_shell
     QML_FILES AboutWindow.qml BottomPanelArea.qml BugReportDialog.qml CommandCenter.qml CommandPalette.qml
         KeyCaptureDialog.qml LayoutNode.qml LayoutView.qml LinkEditor.qml
         Main.qml
-        PanelCard.qml PanelMenu.qml PanelRing.qml PanelSlot.qml RestartDialog.qml
+        PanelCard.qml PanelHeader.qml PanelMenu.qml PanelRing.qml PanelSlot.qml RestartDialog.qml
         SessionMain.qml SettingsWindow.qml ShellArea.qml SplitNode.qml StatusBar.qml TabNode.qml ToolbarButton.qml
         UpdateStatus.qml
     SOURCES about_info.cpp about_info.hpp
