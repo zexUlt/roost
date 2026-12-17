@@ -93,6 +93,9 @@ ApplicationWindow {
     // The panel types that are lists of sessions (an output `selected` of type
     // SessionRef), written by C++.
     property var listPanelTypes: []
+    // The panel types that show data of a session beside its terminal (the key
+    // `companion` in the manifest), written by C++.
+    property var companionPanelTypes: []
     // The ids of the agents that have a chat (the capability `chat`), written
     // by C++: a slot with a chat panel shows it for their sessions.
     property var chatAgents: []
@@ -1220,6 +1223,7 @@ ApplicationWindow {
             Layout.minimumHeight: layoutView.minimumHeight + shellArea.reserve
             tree: root.layoutTree
             listTypes: root.listPanelTypes
+            companionTypes: root.companionPanelTypes
             chatAgents: root.chatAgents
             bottomArea: bottomPanelArea
             shellArea: shellArea

@@ -19,6 +19,7 @@
       {
         "id": "view",
         "qml": "qml/ChatPanel.qml",
+        "companion": true,
         "inputs": { "session": "SessionRef" },
         "outputs": {}
       }

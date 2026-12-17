@@ -55,8 +55,12 @@ LayoutKnownPanels Known() {
 // The panel types with the chat of the plugin chat.
 LayoutKnownPanels KnownWithChat() {
     LayoutKnownPanels known = Known();
-    known.insert("chat.view",
-                 {.Inputs = {{"session", "SessionRef"}}, .Outputs = {}});
+    known.insert("chat.view", {.Inputs = {{"session", "SessionRef"}},
+                               .Outputs = {},
+                               .Companion = true});
+    known.insert("artifacts.view", {.Inputs = {{"session", "SessionRef"}},
+                                    .Outputs = {},
+                                    .Companion = true});
     return known;
 }
 
@@ -480,20 +484,22 @@ private slots:
                  (QStringList{"gauge", "gauge-2"}));
     }
 
-    void SplitWithAnotherTypeHasNoLinksEither() {
+    void SplitWithAnotherTypeIsFedLikeTheSource() {
         const Layout before = Tree(Split(
             true,
             {Leaf("list", "sessions.list"), Leaf("gauge", "probe.gauge"),
              Leaf("terminal", "terminal.view",
                   {{"session", From("list", "selected")}})},
             {LayoutSize::Rest(), LayoutSize::Rest(), LayoutSize::Rest()}));
-        // A mixer takes `session` as the terminal does, and still gets no link.
+        // A mixer takes `session` as the terminal does and is fed like it.
         const LayoutEdit mixer =
             SplitPanel(before, "terminal", true, "probe.mixer", Known());
         QVERIFY2(mixer.Refused.isEmpty(), qPrintable(mixer.Refused));
         QCOMPARE(Leaf(mixer.Tree, "probe.mixer-2").Panel,
                  QString("probe.mixer"));
-        QVERIFY(Leaf(mixer.Tree, "probe.mixer-2").Links.isEmpty());
+        QCOMPARE(
+            Leaf(mixer.Tree, "probe.mixer-2").Links,
+            (QMap<QString, LayoutLink>{{"session", From("list", "selected")}}));
         QCOMPARE(Leaf(mixer.Tree, "terminal"), Leaf(before, "terminal"));
         // An unknown type is refused and the tree is as it was.
         const LayoutEdit unknown =
@@ -538,6 +544,56 @@ private slots:
                  Leaf(edit.Tree, "terminal").Links);
         QCOMPARE(edit.Focus, QString("chat.view-2"));
         QVERIFY(edit.Changed);
+    }
+
+    // A terminal split off a chat (or any panel with the session) follows the
+    // feed of the source; a terminal split off a terminal does not (below).
+    void ASplitWithATerminalFeedsItLikeTheSource() {
+        const Layout withChat =
+            Tree(Split(true,
+                       {Leaf("list", "sessions.list"),
+                        Leaf("chat.view", "chat.view",
+                             {{"session", From("list", "selected")}})},
+                       {LayoutSize::Px(320), LayoutSize::Rest()}));
+        const LayoutEdit ofChat = SplitPanel(withChat, "chat.view", true,
+                                             "terminal.view", KnownWithChat());
+        QVERIFY2(ofChat.Refused.isEmpty(), qPrintable(ofChat.Refused));
+        QCOMPARE(
+            Leaf(ofChat.Tree, "terminal.view-2").Links,
+            (QMap<QString, LayoutLink>{{"session", From("list", "selected")}}));
+        // The source is a list: the terminal takes its `selected`.
+        const LayoutEdit ofList = SplitPanel(ListAndTerminal(), "list", true,
+                                             "terminal.view", Known());
+        QCOMPARE(
+            Leaf(ofList.Tree, "terminal.view-2").Links,
+            (QMap<QString, LayoutLink>{{"session", From("list", "selected")}}));
+    }
+
+    // Any companion panel is fed like the source, not the chat alone.
+    void ASplitWithArtifactsFeedsThemLikeTheSource() {
+        const LayoutEdit edit = SplitPanel(ListAndTerminal(), "terminal", true,
+                                           "artifacts.view", KnownWithChat());
+        QVERIFY2(edit.Refused.isEmpty(), qPrintable(edit.Refused));
+        QCOMPARE(
+            Leaf(edit.Tree, "artifacts.view-2").Links,
+            (QMap<QString, LayoutLink>{{"session", From("list", "selected")}}));
+    }
+
+    // The chat goes beside the terminal, not beside another companion that
+    // the list feeds before it.
+    void OpenChatSkipsACompanionThatTheListFeeds() {
+        const Layout layout = Tree(Split(
+            true,
+            {Leaf("list", "sessions.list"),
+             Leaf("artifacts", "artifacts.view",
+                  {{"session", From("list", "selected")}}),
+             Leaf("terminal", "terminal.view",
+                  {{"session", From("list", "selected")}})},
+            {LayoutSize::Rest(), LayoutSize::Rest(), LayoutSize::Rest()}));
+        const LayoutEdit edit = OpenChat(layout, "list", KnownWithChat());
+        QVERIFY2(edit.Refused.isEmpty(), qPrintable(edit.Refused));
+        QCOMPARE(Instances(edit.Tree.Root),
+                 (QStringList{"list", "artifacts", "terminal", "chat.view-2"}));
     }
 
     void OpenChatIsRefusedWithNoChatPanelOrNoSession() {
