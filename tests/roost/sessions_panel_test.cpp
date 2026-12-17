@@ -79,7 +79,7 @@ private slots:
             return;
         }
 
-        QCOMPARE(PanelOf(LIST)->parentItem(), Slot(LIST));
+        QCOMPARE(SlotHolding(PanelOf(LIST)), Slot(LIST));
         QCOMPARE(Slot(LIST)->property("linkOutput").toString(),
                  QString("selected"));
         QCOMPARE(Slot(TERMINAL)->property("linkInput").toString(),
