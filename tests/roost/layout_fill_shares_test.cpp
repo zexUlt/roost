@@ -129,6 +129,25 @@ private:
         return slot->mapToScene(QPointF(slot->width() + beside, 60)).toPoint();
     }
 
+    // The divider to the right of the slot is laid out there. The slots take
+    // their share before the SplitView moves its new handle from 0, and a press
+    // on the line before that takes nothing.
+    void WaitForDividerRightOf(const QString& instance) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QPoint line = DividerRightOf(instance, 0);
+                for (QQuickItem* handle : ItemsNamed("splitHandle")) {
+                    if (handle->isVisible() &&
+                        qAbs(handle->mapToScene(QPointF(0, 0)).x() -
+                             line.x()) <= 1) {
+                        return true;
+                    }
+                }
+                return false;
+            }(),
+            TIMEOUT_MS);
+    }
+
     QJsonArray RootSizes() {
         return StoredLayout().value("root").toObject().value("sizes").toArray();
     }
@@ -146,6 +165,7 @@ private:
         }
         WaitForSlot("terminal-2");
         VerifyEqual("terminal", "terminal-2", true);
+        WaitForDividerRightOf("terminal");
     }
 
 private slots:
@@ -281,6 +301,7 @@ private slots:
         VerifyEqual("terminal", "terminal-2", true);
         VerifyEqual("terminal-2", "terminal-3", true);
 
+        WaitForDividerRightOf("terminal-2");
         const double first = Wide("terminal");
         const double second = Wide("terminal-2");
         Drag(DividerRightOf("terminal-2", 0), 60);
