@@ -3164,7 +3164,7 @@ FocusScope {
                 objectName: "sessionActionsCover"
                 visible: rowActions.visible
                 anchors.right: rowActions.right
-                anchors.rightMargin: -4
+                anchors.rightMargin: -Roost.theme.spaceSmall
                 y: rowActions.y - 2
                 width: rowActions.width + 8
                 height: rowActions.height + 4
