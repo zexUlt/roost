@@ -487,10 +487,12 @@ DefaultLayoutResult DefaultLayoutFor(const QStringList& order,
     QMap<QString, QString> inputOf;
     for (const QString& type : order) {
         const auto found = known.constFind(type);
-        // The chat of a session takes a SessionRef too, but it is not the
-        // terminal of the default layout: the person places it (design.md §6).
+        // The chat and the artifacts of a session take a SessionRef too, but
+        // they are not the terminal of the default layout: the person places
+        // them (design.md §6).
         if (found == known.cend() || type == listPanel ||
-            type == QStringLiteral("chat.view")) {
+            type == QStringLiteral("chat.view") ||
+            type == QStringLiteral("artifacts.view")) {
             continue;
         }
         const QStringList inputs = NamesOfType(found->Inputs, sessionRef);

@@ -1,0 +1,25 @@
+#pragma once
+
+#include <QtQml/qqmlregistration.h>
+#include <QObject>
+#include <QString>
+#include <QVariantMap>
+
+namespace roost::artifacts {
+
+// The text of a file for the panel artifacts.view: the window reads the file
+// itself (QML cannot: XMLHttpRequest refuses local files).
+class ArtifactFiles : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+public:
+    explicit ArtifactFiles(QObject* parent = nullptr) : QObject(parent) {}
+
+    // The first `maxBytes` bytes of the file as UTF-8 text:
+    // {text, truncated: more is in the file, error: "" or why it is not read}.
+    Q_INVOKABLE QVariantMap readText(const QString& path, int maxBytes) const;
+};
+
+}  // namespace roost::artifacts
