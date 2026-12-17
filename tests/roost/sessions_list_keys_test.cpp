@@ -1394,6 +1394,41 @@ private slots:
         QVERIFY(ButtonsShown(0));
     }
 
+    // The buttons and their cover stay on the title line: the second line of
+    // the row (its right end, where a long path ends) is never hidden by them.
+    void TheRowButtonsDoNotReachTheSecondLine() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        HoverRow(1);
+        const auto sceneRect = [&](const char* name) {
+            QQuickItem* const item = InRow(1, name);
+            return item == nullptr
+                       ? QRectF()
+                       : QRectF(item->mapToScene(QPointF(0, 0)), item->size());
+        };
+        const QRectF detail = sceneRect("sessionDetail");
+        QVERIFY(!detail.isEmpty());
+        for (const char* name : {"sessionActionsCover", "sessionActions",
+                                 "sessionRename", "sessionDelete"}) {
+            const QRectF part = sceneRect(name);
+            QVERIFY2(!part.isEmpty(), name);
+            QVERIFY2(!part.intersects(detail),
+                     qPrintable(QString("%1 %2,%3 %4x%5 reaches the detail "
+                                        "%6,%7 %8x%9")
+                                    .arg(name)
+                                    .arg(part.x())
+                                    .arg(part.y())
+                                    .arg(part.width())
+                                    .arg(part.height())
+                                    .arg(detail.x())
+                                    .arg(detail.y())
+                                    .arg(detail.width())
+                                    .arg(detail.height())));
+        }
+    }
+
     // The rename button opens the field in its own row, not in the row under
     // the cursor, and the name lands.
     void TheRenameButtonOpensTheFieldOfItsRow() {

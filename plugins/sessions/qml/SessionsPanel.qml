@@ -3115,7 +3115,8 @@ FocusScope {
                 focusPolicy: Qt.NoFocus
                 visible: !row.isHeader && !row.isRenaming && row.pull !== null
                 anchors.right: parent.right
-                anchors.rightMargin: (row.isUnread ? 26 : 12) + row.actionsRoom
+                // 4 px from the buttons, read or unread.
+                anchors.rightMargin: (row.isUnread ? 30 : 12) + row.actionsRoom
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
                 minHeight: 0
                 // RoostButton binds the left and the right padding by name,
@@ -3157,6 +3158,8 @@ FocusScope {
             // same field in the row, the same dialog), not for the row
             // under the cursor. They take no focus: the list keeps the
             // keyboard until the field or the dialog takes it.
+            // The buttons are no taller than the title line: they and their
+            // cover never reach the second line.
             // The buttons lie over the right end of the title line, on the
             // colour of the row: a title under them is covered, not
             // re-elided, so the row does not jump on hover.
@@ -3165,9 +3168,9 @@ FocusScope {
                 visible: rowActions.visible
                 anchors.right: rowActions.right
                 anchors.rightMargin: -Roost.theme.spaceSmall
-                y: rowActions.y - 2
+                y: rowActions.y
                 width: rowActions.width + 8
-                height: rowActions.height + 4
+                height: rowActions.height
                 radius: Roost.theme.radiusControl
                 color: Roost.theme.surface
 
@@ -3190,7 +3193,9 @@ FocusScope {
                 RoostIconButton {
                     objectName: "sessionRename"
                     implicitWidth: 22
-                    iconSize: 14
+                    minHeight: 0
+                    height: titleText.implicitHeight
+                    iconSize: 12
                     focusPolicy: Qt.NoFocus
                     tip: "Rename"
                     key: {
@@ -3208,7 +3213,9 @@ FocusScope {
                 RoostIconButton {
                     objectName: "sessionDelete"
                     implicitWidth: 22
-                    iconSize: 14
+                    minHeight: 0
+                    height: titleText.implicitHeight
+                    iconSize: 12
                     focusPolicy: Qt.NoFocus
                     tip: "Delete"
                     key: {
