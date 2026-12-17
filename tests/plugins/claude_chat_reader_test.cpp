@@ -349,12 +349,13 @@ private:
     }
 
     // A status line script: keeps its stdin, logs $COLUMNS once a run, then
-    // does `body`.
+    // does `body`. The stdin is renamed into place, so that a reader never
+    // sees the file truncated or half written.
     void WriteStatusScript(const QString& name, const QString& body) {
         WriteFile(
             Path(name),
-            QStringLiteral("#!/bin/sh\ncat > \"%1\"\necho \"$COLUMNS\" "
-                           ">> \"%2\"\n%3\n")
+            QStringLiteral("#!/bin/sh\ncat > \"%1.tmp\" && mv \"%1.tmp\" "
+                           "\"%1\"\necho \"$COLUMNS\" >> \"%2\"\n%3\n")
                 .arg(Path("status-stdin.json"), Path("status-runs.log"), body)
                 .toUtf8());
         QVERIFY(QFile::setPermissions(Path(name), QFileDevice::ReadOwner |
@@ -2983,9 +2984,13 @@ private slots:
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
         SetClock(CLOCK + 1);
-        QTRY_VERIFY_WITH_TIMEOUT(!LimitsOnStdin().contains("five_hour"),
-                                 TIMEOUT_MS);
-        QVERIFY(LimitsOnStdin().contains("seven_day"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [this] {
+                const QJsonObject limits = LimitsOnStdin();
+                return limits.contains("seven_day") &&
+                       !limits.contains("five_hour");
+            }(),
+            TIMEOUT_MS);
         QCOMPARE(QuotaRequests("quota/status").size(), 1);
     }
 
