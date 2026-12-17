@@ -2089,6 +2089,7 @@ FocusScope {
             const trouble = worst.rank <= 2;
             const count = ranks.filter(one => one.rank === worst.rank).length;
             return {
+                "short": list.length + " PR",
                 "text": list.length + " PR" + (trouble ? " \u00b7 " + count + " " + worst.word : ""),
                 "color": trouble ? helper.wordColor(worst.word) : Roost.theme.textSecondary
             };
@@ -2726,11 +2727,19 @@ FocusScope {
 
             // The room the mark of the pull requests keeps for the buttons of
             // the row, whether or not they are shown: the mark does not move
-            // on hover. A title with no mark runs under the buttons instead, and
-            // so does the mark when the title would be left less than
-            // 60 px (a list at its minimum width): the buttons then
-            // cover its right end on the cursor row and the row under the mouse.
-            readonly property real actionsRoom: row.pull !== null && lines.width - pullMark.implicitWidth - 8 - (rowActions.width + 4) >= 60 ? rowActions.width + 4 : 0
+            // on hover and the buttons never cover it. A title with no mark
+            // runs under the buttons instead.
+            readonly property real actionsRoom: row.pull !== null ? rowActions.width + 4 : 0
+            // The mark drops its state words (the colour keeps the state) when
+            // the title would be left under 60 px beside the full mark and
+            // the buttons: a list at its narrow width.
+            readonly property bool pullShort: row.pull !== null && lines.width - fullPullText.advanceWidth - 8 - (rowActions.width + 4) < 60
+            TextMetrics {
+                id: fullPullText
+
+                font: Roost.theme.metaFont
+                text: row.pull === null ? "" : row.pull.text
+            }
 
             width: ListView.view.width
             // What a screen reader says of the row: the words of its lines
@@ -3000,7 +3009,7 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 + row.actionsRoom : 0)
+                    width: Math.max(0, parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 + row.actionsRoom : 0))
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
@@ -3126,8 +3135,9 @@ FocusScope {
                 leftPadding: 0
                 rightPadding: 0
                 font: Roost.theme.metaFont
-                text: row.pull === null ? "" : row.pull.text
-                Accessible.name: "Pull requests " + text
+                text: row.pull === null ? "" : row.pullShort ? row.pull.short : row.pull.text
+                // The full text, also when the words are dropped.
+                Accessible.name: "Pull requests " + (row.pull === null ? "" : row.pull.text)
                 onClicked: openList()
 
                 function openList() {
@@ -3154,10 +3164,9 @@ FocusScope {
                 background: Item {}
             }
 
-            // Rename and delete of the row, under the mouse and on the cursor
-            // row: what the commands of the list do for this session (the
-            // same field in the row, the same dialog), not for the row
-            // under the cursor. They take no focus: the list keeps the
+            // Rename and delete of the row, shown only under the mouse: what
+            // the commands of the list do for this session (the same field in
+            // the row, the same dialog), not for the row under the cursor. They take no focus: the list keeps the
             // keyboard until the field or the dialog takes it.
             // The buttons are no taller than the title line: they and their
             // cover never reach the second line.
@@ -3186,7 +3195,7 @@ FocusScope {
                 id: rowActions
 
                 objectName: "sessionActions"
-                visible: !row.isHeader && !row.isRenaming && (rowHover.hovered || row.isCursor)
+                visible: !row.isHeader && !row.isRenaming && rowHover.hovered
                 anchors.right: parent.right
                 anchors.rightMargin: row.isUnread ? 26 : 8
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)

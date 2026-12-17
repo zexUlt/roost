@@ -135,6 +135,68 @@ private:
             ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")));
     }
 
+    static QRectF SceneRect(QQuickItem* item) {
+        return item == nullptr
+                   ? QRectF()
+                   : QRectF(item->mapToScene(QPointF(0, 0)), item->size());
+    }
+
+    // The mark of the failing pull request in the row of ALPHA, the buttons
+    // of the row and their cover: with and without the pointer on the row,
+    // none of them reaches the mark. `words` says whether the mark holds the
+    // state words.
+    void CheckTheMarkBesideTheButtons(bool words) {
+        QQuickItem* const mark = Mark(ALPHA);
+        QVERIFY(mark != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
+        const QString shown = words ? "1 PR \u00b7 1 failing" : "1 PR";
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), shown,
+                                  TIMEOUT_MS);
+        // "1 PR" alone is also the text before the checks are in: the
+        // colour is what tells the state arrived.
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("color").value<QColor>(),
+                                  Singleton_->theme()->stateFailed(),
+                                  TIMEOUT_MS);
+        // The full text is what a screen reader hears, with or without words.
+        QAccessibleInterface* const accessible =
+            QAccessible::queryAccessibleInterface(mark);
+        QVERIFY(accessible != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(accessible->text(QAccessible::Name),
+                                  "Pull requests 1 PR \u00b7 1 failing",
+                                  TIMEOUT_MS);
+        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(ALPHA)));
+        QVERIFY(row != nullptr);
+        const auto part = [&](const char* name) {
+            return row->findChild<QQuickItem*>(name);
+        };
+        const auto checkApart = [&] {
+            const QRectF markRect = SceneRect(mark);
+            QVERIFY(!markRect.isEmpty());
+            for (const char* name : {"sessionActionsCover", "sessionActions",
+                                     "sessionRename", "sessionDelete"}) {
+                const QRectF rect = SceneRect(part(name));
+                QVERIFY2(!rect.isEmpty(), name);
+                QVERIFY2(!rect.intersects(markRect), name);
+            }
+        };
+        // No pointer on the row: no buttons, and the mark stays where it is.
+        QTest::mouseMove(Window(),
+                         QPoint(Window()->width() - 1, Window()->height() - 1));
+        QTRY_VERIFY_WITH_TIMEOUT(!part("sessionActions")->isVisible(),
+                                 TIMEOUT_MS);
+        checkApart();
+        const QRectF placed = SceneRect(mark);
+        QTest::mouseMove(Window(), row->mapToScene(QPointF(row->width() / 2,
+                                                           row->height() / 2))
+                                       .toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(part("sessionActions")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(part("sessionActionsCover")->isVisible());
+        checkApart();
+        QCOMPARE(SceneRect(mark), placed);
+        QCOMPARE(mark->property("text").toString(), shown);
+    }
+
     QQuickItem* Mark(const QString& id) {
         QQuickItem* row = nullptr;
         const bool found = QTest::qWaitFor(
@@ -509,6 +571,26 @@ private slots:
                                  .toReal();
         QCOMPARE(mark->x() + mark->width(),
                  mark->parentItem()->width() - margin);
+    }
+
+    // A wide list: the mark has its words, and the buttons of the hovered row
+    // stay right of it.
+    void TheMarkKeepsItsWordsInAWideListAndTheButtonsStandBesideIt() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        CheckTheMarkBesideTheButtons(true);
+    }
+
+    // The list at its minimum width has no room for the words beside the
+    // buttons: the mark drops them, its colour says the state, and the
+    // buttons do not cover it.
+    void TheMarkOfANarrowListIsTheCountInTheColourOfTheWorstState() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
+        Window()->resize(Window()->width() / 6, Window()->height());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PanelOf(LIST)->width(),
+            PanelOf(LIST)->property("minimumWidth").toReal(), TIMEOUT_MS);
+        CheckTheMarkBesideTheButtons(false);
     }
 
     void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {
