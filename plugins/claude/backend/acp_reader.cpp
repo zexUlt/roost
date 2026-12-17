@@ -16,6 +16,10 @@ namespace {
 
 constexpr int METHOD_NOT_FOUND = -32601;
 constexpr qsizetype MAX_SEEN_STDERR = 64;
+// A line of stderr is held up to this, then cut and a new one starts; and
+// logged up to the second number.
+constexpr qsizetype MAX_STDERR_LINE = 64 * 1024;
+constexpr qsizetype MAX_LOGGED_STDERR = 2048;
 
 QString Key(const char* text) { return QString::fromLatin1(text); }
 
@@ -201,15 +205,13 @@ void AcpReader::StartProcess() {
 }
 
 void AcpReader::OnStderr(bool last) {
-    // A chunk may end inside a line: the rest of it waits for its newline (or
-    // for the end of the process).
-    StderrPartial_.append(Process_->readAllStandardError());
-    QList<QByteArray> lines = StderrPartial_.split('\n');
-    StderrPartial_ = last ? QByteArray() : lines.takeLast();
-    for (const QByteArray& raw : lines) {
-        const QString line = QString::fromUtf8(raw).trimmed();
+    const auto log = [this](const QByteArray& raw) {
+        QString line = QString::fromUtf8(raw).trimmed();
         if (line.isEmpty()) {
-            continue;
+            return;
+        }
+        if (line.size() > MAX_LOGGED_STDERR) {
+            line = line.left(MAX_LOGGED_STDERR) + QChar(0x2026);
         }
         LastStderr_ = line;
         if (!Options_.StderrAsInfo) {
@@ -224,6 +226,32 @@ void AcpReader::OnStderr(bool last) {
                 qInfo("%s: %s", Options_.LogName, qUtf8Printable(line));
             }
         }
+    };
+    // A chunk may end inside a line: the rest of it waits for its newline (or
+    // for the end of the process). Only the new bytes are scanned, and a line
+    // that grows past MAX_STDERR_LINE is cut there: what is held stays bounded.
+    const QByteArray chunk = Process_->readAllStandardError();
+    qsizetype from = 0;
+    while (from < chunk.size()) {
+        const qsizetype newline = chunk.indexOf('\n', from);
+        const qsizetype end = newline < 0 ? chunk.size() : newline;
+        while (from < end) {
+            const qsizetype take =
+                std::min(end - from, MAX_STDERR_LINE - StderrPartial_.size());
+            StderrPartial_.append(chunk.constData() + from, take);
+            from += take;
+            if (StderrPartial_.size() >= MAX_STDERR_LINE) {
+                log(std::exchange(StderrPartial_, {}));
+            }
+        }
+        if (newline < 0) {
+            break;
+        }
+        log(std::exchange(StderrPartial_, {}));
+        from = newline + 1;
+    }
+    if (last) {
+        log(std::exchange(StderrPartial_, {}));
     }
 }
 
@@ -474,8 +502,12 @@ void AcpReader::OnTimeout() {
         QStringLiteral("Claude ACP adapter did not answer in %1")
             .arg(HowLong(Options_.Timeout));
     const EState was = State_;
+    const bool giveUp = CountFailure();
+    if (was == EState::Starting && !giveUp) {
+        emit StartTimedOut(problem);
+    }
     Kill(true);
-    if (CountFailure()) {
+    if (giveUp) {
         GiveUp(problem, was == EState::Starting);
     } else if (was == EState::Reading) {
         Finish(Failure(AcpRead::EKind::Timeout, problem));

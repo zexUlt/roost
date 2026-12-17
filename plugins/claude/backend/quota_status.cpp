@@ -40,8 +40,9 @@ QString ErrorText(const QJsonObject& response, const QString& fallback) {
         return fallback;
     }
     const QJsonObject object = error.toObject();
-    if (object.value(Key("message")).isString()) {
-        return object.value(Key("message")).toString();
+    if (const QString message = object.value(Key("message")).toString();
+        !message.isEmpty()) {
+        return message;
     }
     return object.contains(Key("code"))
                ? QStringLiteral("error code %1")
@@ -97,7 +98,18 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
     connect(&Reader_, &AcpReader::Answered, this, &QuotaWatcher::Poll);
     // No `sessionRead`, a silent `initialize`, a crash before the answer.
     connect(&Reader_, &AcpReader::Failed, this,
-            [this](const QString& problem, bool) { LogFirstFailure(problem); });
+            [this](const QString& problem, bool) {
+                // The stop before this signal has run Reset, so the line is the
+                // first of the process that failed; the flag is not left set
+                // for the process that comes next.
+                LogFirstFailure(problem);
+                LoggedFailed_ = false;
+            });
+    // A process that says nothing to `initialize` is killed before the reader
+    // gives up (it takes MaxFailures of them); the signal is before the kill,
+    // which clears the once-per-process line.
+    connect(&Reader_, &AcpReader::StartTimedOut, this,
+            [this](const QString& problem) { LogFirstFailure(problem); });
     connect(&Reader_, &AcpReader::Exited, this,
             [this](bool unexpected) { Reset(unexpected); });
     // The kill that follows takes the Claude Code process with it (one group);

@@ -143,6 +143,9 @@ signals:
     // answered (`beforeAnswer`), or failed `MaxFailures` times in a row. It
     // has stopped and dropped everything.
     void Failed(const QString& problem, bool beforeAnswer);
+    // `initialize` got no answer in time and the process is killed, with the
+    // next one to start (not the end of the reader: `Failed` is that).
+    void StartTimedOut(const QString& problem);
     // A notification of the adapter that is no session update, and the
     // `available_commands_update` of a session that is not being read.
     void Notification(const QString& method, const QJsonObject& params);

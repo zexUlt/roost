@@ -33,9 +33,14 @@
 //                               shapes claude-agent-acp 0.117.1 gives, with an
 //                               MCP prompt in it; `noCommands: true`: no update
 //    mode: "unsupported"|"exit"?, what `initialize` does, as in initialize.json
+//    modes: [mode...]?,         the same for the n-th start (over all runs):
+//                               modes[min(n, last)]; `mode` is the default
 //    stderr: line?,             the second adapter writes it at `initialize`
 //    stderrLines: n?,           and n distinct lines `distinct line <i>`, the
 //                               same n again after them
+//    stderrLong: n?,            and n bytes in blocks of 4096, each `block <i>
+//    `
+//                               and `x`, with no newline, then `long-end`
 //    stderrSplit: text?,        and the line `<text>-end` in two writes, `text`
 //                               first, with a pause between
 //    noCapability: true?,       `initialize` has no `agentCapabilities.quota`
@@ -72,6 +77,7 @@
 
 #include <poll.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -165,7 +171,20 @@ QList<QByteArray> Group(const QString& file, int group) {
 void Initialize(const QJsonValue& id) {
     const QJsonObject control =
         ReadJson(IsQuotaInstance() ? "quota.json" : "initialize.json");
-    const QString mode = control.value("mode").toString("ok");
+    QString mode = control.value("mode").toString("ok");
+    const QJsonArray modes = control.value("modes").toArray();
+    // The starts before this one wrote a line each.
+    const QString counted = ControlDirectory() +
+                            (IsQuotaInstance() ? "/quota-" : "/") +
+                            "initialize.ndjson";
+    qsizetype start = 0;
+    if (QFile seen(counted); seen.open(QIODevice::ReadOnly)) {
+        start = seen.readAll().count('\n');
+    }
+    if (!modes.isEmpty()) {
+        mode =
+            modes.at(std::min<qsizetype>(start, modes.size() - 1)).toString();
+    }
     // Tells a test which mode this start read: starts.ndjson comes before it.
     Append("initialize.ndjson", QJsonDocument(QJsonObject{{"mode", mode}})
                                     .toJson(QJsonDocument::Compact));
@@ -192,6 +211,19 @@ void Initialize(const QJsonValue& id) {
                 std::fprintf(stderr, "distinct line %d\n", i);
             }
         }
+        std::fflush(stderr);
+    }
+    const int longBytes = ReadJson("quota.json").value("stderrLong").toInt();
+    if (IsQuotaInstance() && longBytes > 0) {
+        constexpr int BLOCK = 4096;
+        for (int i = 0; i * BLOCK < longBytes; ++i) {
+            const QByteArray head = "block " + QByteArray::number(i) + " ";
+            const QByteArray block =
+                head + QByteArray(BLOCK - static_cast<int>(head.size()), 'x');
+            std::fwrite(block.constData(), 1,
+                        static_cast<std::size_t>(block.size()), stderr);
+        }
+        std::fprintf(stderr, "\nlong-end\n");
         std::fflush(stderr);
     }
     const QString split =

@@ -2863,7 +2863,7 @@ private slots:
 
     // `pools: []` is what the adapter answers while it has no usage: an
     // account with no plan for good, a failed read for a while. The first
-    // questions follow at the normal interval (here 50 ms), then each wait is
+    // question follows at the normal interval (here 100 ms), then each wait is
     // twice the one before (QuotaBackoff), in the same session, and the line
     // in the log is one.
     void EmptyPoolListsAreAskedAtGrowingIntervals() {
@@ -2873,13 +2873,14 @@ private slots:
         QVERIFY(StartBackend(
             {"--quota-poll-ms", "100", "--quota-backoff-max-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
-        QTRY_VERIFY_WITH_TIMEOUT(StatusTimes().size() >= 4, TIMEOUT_MS);
-        const QList<qint64> times = StatusTimes();
-        // The least of the waits: a timer is not early by more than the 5% of
-        // a coarse one; a slow machine only makes a gap longer.
-        QVERIFY(times.at(1) - times.at(0) >= 95);
-        QVERIFY(times.at(2) - times.at(1) >= 190);
-        QVERIFY(times.at(3) - times.at(2) >= 380);
+        // The wait chosen after each empty answer is in the log: no clock.
+        const QByteArray waits = "next question after an empty answer in ";
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.LinesWith(waits).size() >= 3,
+                                 TIMEOUT_MS);
+        const QList<QByteArray> lines = Backend_.LinesWith(waits);
+        QVERIFY(lines.at(0).endsWith("in 100 ms"));
+        QVERIFY(lines.at(1).endsWith("in 200 ms"));
+        QVERIFY(lines.at(2).endsWith("in 400 ms"));
         QCOMPARE(QuotaRequests("session/new").size(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(Backend_.Count("`pools` is empty") >= 1,
                                  TIMEOUT_MS);
@@ -3006,6 +3007,62 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Backend_.LogHas("claude-quota: the first failure: adapter went "
                             "away"),
+            TIMEOUT_MS);
+    }
+
+    // The first process dies before it answers, the second one fails a request:
+    // its own first failure is in the log too, not lost to the flag of the
+    // first.
+    void TheFirstFailureOfTheNextProcessIsInTheLog() {
+        Quota(QJsonArray{QJsonObject{
+                  {"error", QJsonObject{{"code", -32601},
+                                        {"message", "Method not found"}}}}},
+              {},
+              QJsonObject{{"modes", QJsonArray{"exit", "ok"}},
+                          {"stderr", "adapter went away"}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend(
+            {"--quota-poll-ms", "50", "--quota-backoff-max-ms", "100"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("claude-quota: the first failure: Method not "
+                            "found"),
+            TIMEOUT_MS);
+        QVERIFY(
+            Backend_.LogHas("claude-quota: the first failure: adapter "
+                            "went away"));
+        QVERIFY(QuotaStarts().size() >= 2);
+    }
+
+    // An `initialize` that gets no answer kills the process, and the reader
+    // gives up only after three of them: the first one is in the log at once.
+    void ASilentInitializeOfTheFirstProcessIsInTheLog() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
+              QJsonObject{{"modes", QJsonArray{"hang", "ok"}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "50", "--quota-backoff-max-ms",
+                              "100", "--acp-timeout-ms", "300"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        // The second process answers: the reader never gave up.
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        QVERIFY(
+            Backend_.LogHas("claude-quota: the first failure: Claude ACP "
+                            "adapter did not answer in 300 ms"));
+        QCOMPARE(Backend_.Count("claude-quota: the first failure"), 1);
+    }
+
+    // An error with no message (an empty one too) keeps its code.
+    void AQuotaErrorWithAnEmptyMessageKeepsItsCodeInTheLog() {
+        Quota(QJsonArray{QJsonObject{
+            {"error", QJsonObject{{"code", -32603}, {"message", ""}}}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("the first failure: error code -32603"),
             TIMEOUT_MS);
     }
 
@@ -3248,6 +3305,46 @@ private slots:
         QCOMPARE(Backend_.Count("claude-acp quota: distinct line 63\n"), 1);
         QCOMPARE(Backend_.Count("claude-acp quota: distinct line 64\n"), 0);
         QCOMPARE(Backend_.Count("claude-acp quota: distinct line"), 64);
+    }
+
+    // The same lines again, below the cap: each is logged once.
+    void ARepeatedLineOfStderrIsLoggedOnce() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
+              QJsonObject{{"stderrLines", 3}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.Count("claude-acp quota: distinct line 2\n") >= 1,
+            TIMEOUT_MS);
+        // The adapter wrote them in one go, twice; the answer to the next
+        // request comes after it, so the repeats are read by now.
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        QCOMPARE(Backend_.CountAtEnd("claude-acp quota: distinct line"), 3);
+    }
+
+    // A line with no end that grows past what is held is cut there and logged
+    // short, a piece at a time; what follows it is read on.
+    void ALongLineOfStderrIsLoggedShortAndTheBufferStaysBounded() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
+              QJsonObject{{"stderrLong", 3 * 64 * 1024}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("claude-acp quota: long-end\n"), TIMEOUT_MS);
+        // Three pieces of 64 KiB, each a line of its own and short.
+        const QList<QByteArray> lines =
+            Backend_.LinesWith("claude-acp quota: block ");
+        QCOMPARE(lines.size(), 3);
+        for (const QByteArray& line : lines) {
+            QVERIFY(line.size() < 2200);
+            QVERIFY(line.trimmed().endsWith("\xe2\x80\xa6"));
+        }
+        QVERIFY(lines.at(1).contains("block 16 "));
+        QVERIFY(lines.at(2).contains("block 32 "));
     }
 
     // A line that comes in two writes is one line of the log.
