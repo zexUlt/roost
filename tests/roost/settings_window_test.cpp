@@ -6481,11 +6481,16 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(RestartNote(*window).isEmpty(), TIMEOUT_MS);
         QVERIFY(RowNote(*window, "beta").isEmpty());
         // The note goes by what the user wants (`pendingDisabled`), so it is
-        // empty before the write is answered: the next click waits for the
-        // document, or it lands on a write that is still out.
-        QTRY_COMPARE_WITH_TIMEOUT(
+        // empty before the writes are answered: the next click waits for the
+        // last write to be answered (the file is `["beta"]` from the start, so
+        // it alone does not tell), or it lands on a write that is still out.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("disabledWriteOpen").toBool() &&
+                window->Object->property("pendingDisabled").isNull(),
+            TIMEOUT_MS);
+        QCOMPARE(
             Document("settings").value("plugins").toObject().value("disabled"),
-            QJsonValue(QJsonArray{"beta"}), TIMEOUT_MS);
+            QJsonValue(QJsonArray{"beta"}));
 
         // Off again, and roostd restarted: it runs what the document says.
         Click(*window, [&] { return PluginSwitch(*window, "alpha"); });
@@ -6693,10 +6698,10 @@ private slots:
             (QJsonValue(QJsonArray{"beta", "alpha"})), TIMEOUT_MS);
     }
 
-    // roostd goes with a write not answered: the window reads the new
-    // connection's document, holds nothing of the old write, and the next
-    // click is written (the old write's answer, if it came, would be ignored).
-    void ADisconnectWithAWriteOpenLeavesNoStuckState() {
+    // roostd goes with a write not answered: a click is not lost. The window
+    // reads the new connection's document, sees that it is not the list wanted
+    // and writes the list again; nothing of the old write stays held.
+    void AClickWhoseWriteWasOpenWhenRoostdWentIsWrittenAgain() {
         auto window = OpenAlphaAndBeta();
         QVERIFY(window);
         QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
@@ -6715,23 +6720,96 @@ private slots:
         QCOMPARE(::kill(pid, SIGKILL), 0);
         QVERIFY(Daemon_->Stop());
         QVERIFY(StartDaemon());
-        // The write closes only when the window sees the connection go (the
-        // read of the new one drops it); until then the switch and the
-        // document of the old connection already look as awaited.
-        QTRY_VERIFY_WITH_TIMEOUT(
-            !window->Object->property("disabledWriteOpen").toBool() &&
-                window->Object->property("documentKnown").toBool() &&
-                PluginSwitch(*window, "alpha") != nullptr &&
-                PluginSwitch(*window, "alpha")->property("checked").toBool(),
-            TIMEOUT_MS);
-        QVERIFY(window->Object->property("pendingDisabled").isNull());
-        QVERIFY(RestartNote(*window).isEmpty());
-        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
-                                          Q_ARG(QVariant, "alpha"),
-                                          Q_ARG(QVariant, false)));
         QTRY_COMPARE_WITH_TIMEOUT(
             Document("settings").value("plugins").toObject().value("disabled"),
             (QJsonValue(QJsonArray{"beta", "alpha"})), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("disabledWriteOpen").toBool() &&
+                window->Object->property("pendingDisabled").isNull() &&
+                PluginSwitch(*window, "alpha") != nullptr &&
+                !PluginSwitch(*window, "alpha")->property("checked").toBool(),
+            TIMEOUT_MS);
+        // The write chain is free again: the next click goes out.
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "beta"),
+                                          Q_ARG(QVariant, true)));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            (QJsonValue(QJsonArray{"alpha"})), TIMEOUT_MS);
+    }
+
+    // roostd stored the write and went before it answered: the answer that
+    // the connection loss gives is of the old connection, so it shows no
+    // error, and the read finds the list stored. (The store is made by hand
+    // while roostd is down: the same file that the write would have made.)
+    void AWriteStoredBeforeRoostdWentShowsNoError() {
+        auto window = OpenAlphaAndBeta();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
+        QVERIFY(pid > 0);
+        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        QCOMPARE(::kill(pid, SIGSTOP), 0);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+        QVERIFY(window->Object->property("disabledWriteOpen").toBool());
+        QCOMPARE(::kill(pid, SIGKILL), 0);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta", "alpha"]}})"));
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("disabledWriteOpen").toBool() &&
+                window->Object->property("pendingDisabled").isNull() &&
+                window->Object->property("documentKnown").toBool() &&
+                PluginSwitch(*window, "alpha") != nullptr &&
+                !PluginSwitch(*window, "alpha")->property("checked").toBool(),
+            TIMEOUT_MS);
+        QCOMPARE(window->Object->property("error").toString(), QString());
+        QCOMPARE(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            (QJsonValue(QJsonArray{"beta", "alpha"})));
+    }
+
+    // A family picked while the write is open when roostd goes, and not stored:
+    // the answer of the old connection still drops the picked family, so the
+    // box shows what is stored, and no error.
+    void AFamilyNotStoredWhenRoostdWentIsNotShownAsSaved() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QQuickItem* box = window->Find("terminalFamilyBox");
+        QVERIFY(box != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            box->width() > 0 && box->height() > 0 &&
+                window->Object->property("documentKnown").toBool(),
+            TIMEOUT_MS);
+        const QString family = InstalledMonospaceFamilies().value(0);
+        if (family.isEmpty()) {
+            QSKIP("no monospace family");
+        }
+        const QVariant before = box->property("currentText");
+        QVERIFY(before.toString() != family);
+        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
+        QVERIFY(pid > 0);
+        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        QCOMPARE(::kill(pid, SIGSTOP), 0);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "commitFamily",
+                                          Q_ARG(QVariant, family)));
+        QCOMPARE(window->Object->property("pendingFamily").toString(), family);
+        QCOMPARE(::kill(pid, SIGKILL), 0);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool() &&
+                !window->Object->property("pendingFamily").isValid(),
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(box->property("currentText"), before,
+                                  TIMEOUT_MS);
+        QCOMPARE(window->Object->property("error").toString(), QString());
+        QVERIFY(!Document("settings").contains("terminalFont"));
     }
 
     // roostd restarted with the window open: the window reads `plugins.list`
