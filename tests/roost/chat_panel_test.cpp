@@ -1142,13 +1142,14 @@ private slots:
         QCOMPARE(chatAt.x(), 20.0);
         QCOMPARE(chatAt.x(), termAt.x());
         QCOMPARE(chatAt.y(), termAt.y());
-        // The button of the pull requests: the same margin, the panel padding.
+        // The button of the pull requests: the same margin, the room of the
+        // close button of the layout.
         QTRY_VERIFY_WITH_TIMEOUT(ButtonMargin(chatHead->parentItem()) >= 0,
                                  TIMEOUT_MS);
         QCOMPARE(ButtonMargin(chatHead->parentItem()),
                  ButtonMargin(termHead->parentItem()));
         QCOMPARE(ButtonMargin(chatHead->parentItem()),
-                 Theme()->property("panelPadding").toReal());
+                 Theme()->property("panelCloseReserve").toReal());
     }
 
     // A rename in the list is news of a row: the title follows it, and the

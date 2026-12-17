@@ -147,12 +147,13 @@ FocusScope {
         try {
             const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", head, "PullsButton");
             button.anchors.right = head.right;
-            button.anchors.rightMargin = Qt.binding(() => Roost.theme.panelPadding);
+            // Before the close button of the layout, not under it.
+            button.anchors.rightMargin = Qt.binding(() => Roost.theme.panelCloseReserve);
             button.anchors.verticalCenter = head.verticalCenter;
             button.session = Qt.binding(() => root.session);
             button.maxWidth = Qt.binding(() => root.width - 32);
             // Room for the title (titleMin), the icon and the full words.
-            button.room = Qt.binding(() => head.width - head.headingX - head.titleMin - 3 * Roost.theme.panelPadding);
+            button.room = Qt.binding(() => head.width - head.headingX - head.titleMin - 2 * Roost.theme.panelPadding - Roost.theme.panelCloseReserve);
             pullsButton = button;
         } catch (error) {
             // The plugin `pulls` being off is a normal state, not a warning.

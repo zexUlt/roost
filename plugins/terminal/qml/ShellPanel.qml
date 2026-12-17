@@ -75,6 +75,7 @@ FocusScope {
         focus: true
         keepEnded: true
         padded: true
+        closeReserve: Roost.theme.panelCloseReserve
         startDirectory: () => root.cwd
     }
 }

@@ -135,6 +135,7 @@ class Theme : public QObject {
     Q_PROPERTY(int readableColumns READ readableColumns CONSTANT)
     Q_PROPERTY(int bubbleRadius READ bubbleRadius CONSTANT)
     Q_PROPERTY(int panelPadding READ panelPadding CONSTANT)
+    Q_PROPERTY(int panelCloseReserve READ panelCloseReserve CONSTANT)
     Q_PROPERTY(int rowHeight READ rowHeight CONSTANT)
     Q_PROPERTY(int rowGap READ rowGap CONSTANT)
     // The least heights of a button or a menu item, a field, and a button of
@@ -290,6 +291,12 @@ public:
     static constexpr int readableColumns() { return 100; }
     static constexpr int bubbleRadius() { return 12; }
     static constexpr int panelPadding() { return 16; }
+    // The width at the right edge of a panel that the close button of the
+    // layout takes (a `space` from the edge, `iconButtonSize`, a `space`
+    // before the next control): the controls of a panel's head end before it.
+    static constexpr int panelCloseReserve() {
+        return space() + iconButtonSize() + space();
+    }
     static constexpr int rowHeight() { return 56; }
     static constexpr int rowGap() { return 3; }
     static constexpr int controlHeight() { return 34; }

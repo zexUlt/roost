@@ -224,7 +224,7 @@ Item {
                 objectName: "panelClose"
                 anchors.top: parent.top
                 anchors.right: parent.right
-                anchors.margins: Roost.theme.spaceSmall
+                anchors.margins: Roost.theme.space
                 visible: hover.hovered || slot.activeFocus
                 enabled: root.view.describe(slot.instanceId).canClose
                 focusPolicy: Qt.NoFocus
@@ -236,7 +236,12 @@ Item {
                 }
                 // Tabler Icons, icons/outline/x.svg (THIRD_PARTY_LICENSES).
                 paths: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
-                onClicked: root.view.edit("close", {}, slot.instanceId)
+                // A panel that does not hold the keyboard is closed without
+                // moving it: the user works elsewhere (in a panel; the shell
+                // area is not one, the keyboard goes to the neighbour).
+                onClicked: root.view.edit("close", {
+                    keepKeyboard: slot.activeFocus || root.view.bottomFocused ? "" : root.view.lastFocused
+                }, slot.instanceId)
             }
         }
     }

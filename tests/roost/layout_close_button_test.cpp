@@ -3,11 +3,18 @@
 // item Close of the panel menu does, is off on the last panel, and takes no
 // keyboard. In the real window against a real roostd.
 //
+// The button does not lie on a control of its panel (the right end of every
+// head leaves it room: `Roost.theme.panelCloseReserve`), and a click in a
+// control meant for the panel does not reach it. A close of a panel that does
+// not hold the keyboard leaves the keyboard where it is.
+//
 // With ROOST_TEST_SNAPSHOTS set to a directory, a step saves a picture of the
 // window there, for a person to look at.
 
+#include <QDebug>
 #include <QDir>
 #include <QQuickItem>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTest>
 #include <QVariant>
@@ -19,6 +26,29 @@
 
 using namespace roost;
 using namespace roost::testing;
+
+namespace {
+// The dark theme for the pictures: the test theme lays these tokens over the
+// default ones.
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "promptBackground": "#1c2f4d", "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
+}  // namespace
 
 class LayoutCloseButtonTest : public LayoutWindow {
     Q_OBJECT
@@ -36,6 +66,17 @@ private:
             }
         }
         return count;
+    }
+
+    // The write of this layout has come: the writes before it are all in.
+    static bool Wrote(const QSignalSpy& spy, const QJsonObject& layout) {
+        for (const auto& call : spy) {
+            if (call.at(0).toString() == QLatin1String("layout") &&
+                call.at(1).toJsonObject() == layout) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static QPoint Center(QQuickItem* item) {
@@ -68,18 +109,74 @@ private:
             return false;
         }
         // A move to where the pointer already is (the last case left it) is no
-        // move: come from the corner of the slot.
-        QTest::mouseMove(
-            Window(),
-            SlotByInstance(instance)->mapToScene(QPointF(2, 2)).toPoint());
-        QTest::mouseMove(Window(), Center(SlotByInstance(instance)));
-        const bool ok = QTest::qWaitFor(
+        // move: come from the corner of the slot. A move that came before the
+        // window took hover events is lost, so the pair is sent again until
+        // the button is shown.
+        return QTest::qWaitFor(
             [&] {
+                QQuickItem* const slot = SlotByInstance(instance);
+                if (slot == nullptr) {
+                    return false;
+                }
+                QTest::mouseMove(Window(),
+                                 slot->mapToScene(QPointF(2, 2)).toPoint());
+                QTest::mouseMove(Window(), Center(slot));
                 return ButtonOf(instance) != nullptr &&
                        ButtonOf(instance)->isVisible();
             },
             TIMEOUT_MS);
-        return ok;
+    }
+
+    static QRectF SceneRect(QQuickItem* item) {
+        return item->mapRectToScene(
+            QRectF(0, 0, item->width(), item->height()));
+    }
+
+    // The buttons of the panel that are shown and on (the head's `+ New`, the
+    // pull requests, Show in folder, the shell's Hide and Kill).
+    static void Controls(QQuickItem* item, QList<QQuickItem*>& found) {
+        for (QQuickItem* child : item->childItems()) {
+            if (child->isVisible() && child->isEnabled() &&
+                child->inherits("QQuickAbstractButton")) {
+                found.append(child);
+            }
+            Controls(child, found);
+        }
+    }
+
+    // The pair and, under it, a shell, a chat and the artifacts: every type of
+    // panel the window ships, in one layout.
+    static Layout EveryPanel() {
+        const auto leaf = [](const QString& instance, const QString& panel) {
+            LayoutNode node;
+            node.Instance = instance;
+            node.Panel = panel;
+            return node;
+        };
+        LayoutNode row;
+        row.Kind = ELayoutNodeKind::Split;
+        row.Horizontal = true;
+        row.Children = {leaf("shell", "terminal.shell"),
+                        leaf("chat", "chat.view"),
+                        leaf("artifacts", "artifacts.view")};
+        row.Sizes = {LayoutSize::Rest(), LayoutSize::Rest(),
+                     LayoutSize::Rest()};
+        Layout layout = Stacked({Pair("list", "terminal"), std::move(row)});
+        return layout;
+    }
+
+    // The window on `layout`, the pair of "list" and "terminal" up.
+    void BootLayout(const Layout& layout) {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Shell_->SetLayout(layout);
     }
 
     void BootPair() {
@@ -146,7 +243,212 @@ private slots:
         QVERIFY(SlotByInstance("list") != nullptr);
         QCOMPARE(Shell_->CurrentLayout().Root.Kind, ELayoutNodeKind::Leaf);
         QCOMPARE(Shell_->CurrentLayout().Root.Instance, QString("list"));
+        // The barrier: the next edit of the same queue is written once the
+        // click, had it written twice, would have been; it is the second write
+        // and the last.
+        const QVariantMap args{{"panel", LIST}};
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "edit", Q_ARG(QVariant, QStringLiteral("splitRight")),
+            Q_ARG(QVariant, args), Q_ARG(QVariant, QStringLiteral("list"))));
+        QTRY_COMPARE_WITH_TIMEOUT(SlotCount(), 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Wrote(spy, LayoutToJson(Shell_->CurrentLayout())), TIMEOUT_MS);
+        QCOMPARE(Writes(spy), 2);
+    }
+
+    void NoControlOfAPanelIsUnderTheButton_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void NoControlOfAPanelIsUnderTheButton() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        BootLayout(EveryPanel());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QFuture<rpc::Result> set = Api_->Store().Set(
+            QStringLiteral("settings"),
+            QJsonObject{{"theme", dark ? "test" : "default"}});
+        QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        QSet<QString> shown;
+        for (const QString& instance :
+             {"list", "terminal", "shell", "chat", "artifacts"}) {
+            QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(instance) != nullptr &&
+                                         SlotByInstance(instance)->width() > 0,
+                                     TIMEOUT_MS);
+        }
+        // The controls that are laid out by now: the head of the list and of
+        // the shell.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PanelByInstance("list")->findChild<QQuickItem*>(
+                "sessionsNewButton") != nullptr &&
+                PanelByInstance("shell")->findChild<QQuickItem*>("shellKill") !=
+                    nullptr &&
+                PanelByInstance("shell")
+                    ->findChild<QQuickItem*>("shellKill")
+                    ->isVisible(),
+            TIMEOUT_MS);
+        for (const QString& instance :
+             {"list", "terminal", "shell", "chat", "artifacts"}) {
+            QQuickItem* const button = ButtonOf(instance);
+            QVERIFY2(button != nullptr, qPrintable(instance));
+            const QRectF close = SceneRect(button);
+            QList<QQuickItem*> controls;
+            Controls(PanelByInstance(instance), controls);
+            for (QQuickItem* control : controls) {
+                QVERIFY2(
+                    !close.intersects(SceneRect(control)),
+                    qPrintable(QStringLiteral("%1: %2 %3 under the close "
+                                              "button %4")
+                                   .arg(instance, control->objectName())
+                                   .arg(QDebug::toString(SceneRect(control)))
+                                   .arg(QDebug::toString(close))));
+                shown.insert(instance);
+            }
+            // The pull requests button is not there without a pull request:
+            // its place is the same, and is tested all the same.
+            const auto pulls =
+                PanelByInstance(instance)->property("pullsButton");
+            if (pulls.value<QQuickItem*>() != nullptr) {
+                QVERIFY2(
+                    !close.intersects(SceneRect(pulls.value<QQuickItem*>())),
+                    qPrintable(instance));
+            }
+        }
+        // The test looked at something: the list and the shell have buttons.
+        QVERIFY(shown.contains("list"));
+        QVERIFY(shown.contains("shell"));
+        // For a person: the button beside `+ New` of the list.
+        QVERIFY(HoverOn("list"));
+        QVERIFY(SaveSnapshot(Window(), dark ? "list-dark" : "list-light"));
+    }
+
+    void AClickInNewOfTheListDoesNotCloseTheList() {
+        BootPair();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(HoverOn("list"));
+        QQuickItem* const create =
+            PanelByInstance("list")->findChild<QQuickItem*>(
+                "sessionsNewButton");
+        QVERIFY(create != nullptr);
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        // The point of `+ New` nearest the centre of the close button: where a
+        // button laid over the head would take the click.
+        QQuickItem* const close = ButtonOf("list");
+        QVERIFY(close != nullptr);
+        const QRectF head = SceneRect(create);
+        const QPointF toward = SceneRect(close).center();
+        const QPoint at(static_cast<int>(qBound(head.left() + 1, toward.x(),
+                                                head.right() - 1)),
+                        static_cast<int>(qBound(head.top() + 1, toward.y(),
+                                                head.bottom() - 1)));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier, at);
+        // The click reached `+ New`: the form of a new session is open.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PanelByInstance("list") != nullptr &&
+                PanelByInstance("list")->property("newOpen").toBool(),
+            TIMEOUT_MS);
+        // The barrier: a later edit is the first write, so the click wrote
+        // nothing.
+        const QVariantMap args{{"panel", TERMINAL}};
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "edit", Q_ARG(QVariant, QStringLiteral("splitDown")),
+            Q_ARG(QVariant, args),
+            Q_ARG(QVariant, QStringLiteral("terminal"))));
+        QTRY_COMPARE_WITH_TIMEOUT(SlotCount(), 3, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Wrote(spy, LayoutToJson(Shell_->CurrentLayout())), TIMEOUT_MS);
         QCOMPARE(Writes(spy), 1);
+        QVERIFY(SlotByInstance("list") != nullptr);
+    }
+
+    // The list, a second list and a terminal that the first list feeds.
+    static Layout ListsAndTerminal() {
+        Layout layout;
+        layout.Root = Pair("list", "terminal", 240);
+        LayoutNode second;
+        second.Instance = "list-2";
+        second.Panel = LIST;
+        layout.Root.Children.insert(layout.Root.Children.begin() + 1,
+                                    std::move(second));
+        layout.Root.Sizes = {LayoutSize::Px(240), LayoutSize::Px(240),
+                             LayoutSize::Rest()};
+        return layout;
+    }
+
+    void ACloseOfAPanelWithoutTheKeyboardLeavesTheKeyboardWhereItIs() {
+        BootLayout(ListsAndTerminal());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr,
+                                 TIMEOUT_MS);
+        OpenIn("list", "terminal", 0);
+        TerminalItem* const terminal = TerminalOf("terminal");
+        QVERIFY(terminal != nullptr);
+        terminal->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(HoverOn("list-2"));
+        QQuickItem* const button = ButtonOf("list-2");
+        QVERIFY(button->isEnabled());
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          Center(button));
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        // The keyboard would be named by the edit in the same turn; once the
+        // view has nothing pending, it has gone where it is going.
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("pendingFocus").toString().isEmpty(), TIMEOUT_MS);
+        // The layout is rebuilt, and the view returns the keyboard to the panel
+        // that had it.
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("list")->hasActiveFocus());
+        // A key goes to the terminal, as it did before the click.
+        QTest::keyClick(Window(), 'w');
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ScreenOf("terminal").contains(QStringLiteral("total=1")),
+            TIMEOUT_MS);
+    }
+
+    void ACloseOfThePanelWithTheKeyboardMovesItToTheNeighbour() {
+        BootLayout(ListsAndTerminal());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr,
+                                 TIMEOUT_MS);
+        SlotByInstance("list-2")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(HoverOn("list-2"));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          Center(ButtonOf("list-2")));
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        // The neighbour before it takes the keyboard.
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list")->hasActiveFocus(),
+                                 TIMEOUT_MS);
     }
 
     void OnTheLastPanelTheButtonIsOffAndAClickChangesNothing() {
