@@ -247,8 +247,21 @@ private slots:
         QCOMPARE(::kill(commandPid, SIGKILL), 0);
         QVERIFY(command.waitForFinished(TIMEOUT_MS));
         QCOMPARE(::kill(watchdog, SIGCONT), 0);
-        QTRY_VERIFY_WITH_TIMEOUT(::kill(sleepPid, 0) == -1 && errno == ESRCH,
-                                 TIMEOUT_MS);
+        // The wait is on the state, not the time; when it runs out, the
+        // message says what the two processes were (a zombie, a stopped
+        // watchdog, a group that was not killed), which a bare "false" in CI
+        // does not (#944).
+        const auto gone = [&] {
+            return ::kill(sleepPid, 0) == -1 && errno == ESRCH;
+        };
+        const auto states = [&] {
+            QProcess ps;
+            ps.start("ps", {"-o", "pid,ppid,pgid,stat,command", "-p",
+                            QString("%1,%2").arg(sleepPid).arg(watchdog)});
+            ps.waitForFinished(TIMEOUT_MS);
+            return QString::fromLocal8Bit(ps.readAllStandardOutput());
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(gone(), qPrintable(states()), TIMEOUT_MS);
     }
 };
 
