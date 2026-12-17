@@ -39,9 +39,15 @@ struct SessionFile {
 class SessionFiles {
 public:
     static constexpr qsizetype MAX_FILES = 200;
-    // The names kept: more are not noted (a path of a session is mentioned
-    // many times, not many thousand).
+    // The names kept: past that the oldest quarter is dropped, so the recent
+    // files still come in (a path of a session is mentioned many times, not
+    // many thousand).
     static constexpr qsizetype MAX_NAMES = 20'000;
+    // List stats only the newest of the names.
+    // shortcut: a file named long ago, and more than MAX_CHECKED names ago,
+    // that is changed later is not listed; the list starts over with a new
+    // transcript.
+    static constexpr qsizetype MAX_CHECKED = 2'000;
 
     void Clear();
 
@@ -53,20 +59,25 @@ public:
     // The named files that are there now: regular, under `cwd` after
     // canonicalization (a `..` or a symlink out of it drops the path), with
     // an mtime not earlier than the first record that names them. Newest
-    // first, at most MAX_FILES. A Markdown file under `plansDir` (the folder
-    // of plans, the same rules) is kept too, whatever its place to the cwd,
-    // and is a Plan.
+    // first, at most MAX_FILES. A Markdown file of `configDir`/plans (the
+    // folder of plans of Claude Code, the same rules) is kept too, whatever
+    // its place to the cwd, and is a Plan. Nothing else under `configDir` is
+    // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude).
     // shortcut: a script that writes a file without naming it, a path after
     // `cd sub &&`, a file copied with `cp -p` (old mtime) and a path with a
     // space are not found; the list starts over with a new transcript.
     std::vector<SessionFile> List(const QString& cwd,
-                                  const QString& plansDir = {}) const;
+                                  const QString& configDir = {}) const;
 
 private:
     // The path as written, to the time of the first record that names it, ms.
     QHash<QString, qint64> Names_;
     // Calls of tools whose results only list paths (Read, Grep, Glob).
     QSet<QString> Ignored_;
+    // The time of a call whose result has not come: a file that the result
+    // names was written between the two.
+    QHash<QString, qint64> Calls_;
+    void Evict();
 };
 
 // Where the next ReadNewLines of a file starts.

@@ -42,6 +42,11 @@ public:
     // False for a session that is not open.
     bool Close(const QString& id);
 
+    // What the watcher holds now (for the tests).
+    QStringList Watched() const;
+    // The watcher says `path` changed (a call of the tests, too).
+    void OnChanged(const QString& path);
+
 private:
     struct Entry;
 
@@ -49,15 +54,12 @@ private:
     void FindTranscript(Entry& entry) const;
     void SyncWatcher();
     QString ConfigDirectory() const;
-    // The default folder of the plans of Claude Code.
-    // shortcut: the `plansDirectory` setting is not read.
-    QString PlansDirectory() const;
+    // shortcut: the `plansDirectory` setting is not read, the plans are in
+    // the default folder, <config dir>/plans.
     static QJsonObject ToJson(const std::vector<SessionFile>& files);
 
     Publish Publish_;
     QFileSystemWatcher Watcher_;
-    // A burst of writes is one check.
-    QTimer Debounce_;
     std::vector<Session> Listing_;
     std::map<QString, std::unique_ptr<Entry>> Entries_;
 };

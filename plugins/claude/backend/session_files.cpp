@@ -107,10 +107,26 @@ bool IsTranscriptId(const QString& text) {
 void SessionFiles::Clear() {
     Names_.clear();
     Ignored_.clear();
+    Calls_.clear();
+}
+
+void SessionFiles::Evict() {
+    std::vector<std::pair<qint64, QString>> byTime;
+    byTime.reserve(Names_.size());
+    for (auto it = Names_.cbegin(); it != Names_.cend(); ++it) {
+        byTime.emplace_back(it.value(), it.key());
+    }
+    const auto drop = byTime.begin() + byTime.size() / 4;
+    std::ranges::nth_element(byTime, drop);
+    for (auto it = byTime.begin(); it != drop; ++it) {
+        Names_.remove(it->second);
+    }
 }
 
 void SessionFiles::Feed(QByteArrayView line) {
-    if (!MentionsExtension(line)) {
+    // A call is parsed, whether or not it names a file: its id and time are
+    // what the result is matched to, and a Grep call has no extension in it.
+    if (!MentionsExtension(line) && !line.contains("\"tool_use\"")) {
         return;
     }
     const QJsonObject record =
@@ -122,14 +138,17 @@ void SessionFiles::Feed(QByteArrayView line) {
     if (at <= 0) {
         return;
     }
-    const auto note = [&](const QStringList& strings) {
+    const auto note = [&](const QStringList& strings, qint64 time) {
         for (const QString& text : strings) {
             auto matches = PathPattern().globalMatch(text);
-            while (matches.hasNext() && Names_.size() < MAX_NAMES) {
+            while (matches.hasNext()) {
                 const QString name = matches.next().captured();
                 const auto it = Names_.constFind(name);
-                if (it == Names_.cend() || at < it.value()) {
-                    Names_.insert(name, at);
+                if (it == Names_.cend() || time < it.value()) {
+                    if (it == Names_.cend() && Names_.size() >= MAX_NAMES) {
+                        Evict();
+                    }
+                    Names_.insert(name, time);
                 }
             }
         }
@@ -138,7 +157,7 @@ void SessionFiles::Feed(QByteArrayView line) {
     if (attachment.value(Key("type")).toString() ==
         QStringLiteral("plan_mode")) {
         // Only the path: `rendered` is the text of the reminder.
-        note({attachment.value(Key("planFilePath")).toString()});
+        note({attachment.value(Key("planFilePath")).toString()}, at);
     }
     const QJsonValue content =
         record.value(Key("message")).toObject().value(Key("content"));
@@ -149,47 +168,75 @@ void SessionFiles::Feed(QByteArrayView line) {
         const QJsonObject block = value.toObject();
         const QString type = block.value(Key("type")).toString();
         QStringList strings;
+        qint64 time = at;
         if (type == QStringLiteral("tool_use")) {
+            const QString id = block.value(Key("id")).toString();
             if (IgnoredTool(block.value(Key("name")).toString())) {
-                Ignored_.insert(block.value(Key("id")).toString());
+                Ignored_.insert(id);
                 continue;
             }
+            Calls_.insert(id, at);
             CollectStrings(block.value(Key("input")), strings);
         } else if (type == QStringLiteral("tool_result")) {
-            if (Ignored_.contains(block.value(Key("tool_use_id")).toString())) {
+            const QString id = block.value(Key("tool_use_id")).toString();
+            if (Ignored_.contains(id)) {
                 continue;
+            }
+            // The result is written after the tool ran: the call's time.
+            if (const auto call = Calls_.find(id); call != Calls_.end()) {
+                time = call.value();
+                Calls_.erase(call);
             }
             CollectStrings(block.value(Key("content")), strings);
         } else {
             continue;
         }
-        note(strings);
+        note(strings, time);
     }
 }
 
 std::vector<SessionFile> SessionFiles::List(const QString& cwd,
-                                            const QString& plansDir) const {
+                                            const QString& configDir) const {
     const QString root = QDir(cwd).canonicalPath();
-    const QString plans =
-        plansDir.isEmpty() ? QString() : QDir(plansDir).canonicalPath();
+    const QString config =
+        configDir.isEmpty() ? QString() : QDir(configDir).canonicalPath();
+    const QString plans = config.isEmpty() ? QString() : config + u"/plans";
     std::vector<SessionFile> found;
     if (root.isEmpty() && plans.isEmpty()) {
         return found;
     }
-    QSet<QString> seen;
+    // The newest names; the rest are not touched.
+    std::vector<std::pair<QString, qint64>> names;
+    names.reserve(Names_.size());
     for (auto it = Names_.cbegin(); it != Names_.cend(); ++it) {
+        names.emplace_back(it.key(), it.value());
+    }
+    if (names.size() > static_cast<std::size_t>(MAX_CHECKED)) {
+        std::ranges::nth_element(
+            names, names.begin() + MAX_CHECKED,
+            [](const auto& a, const auto& b) { return a.second > b.second; });
+        names.resize(MAX_CHECKED);
+    }
+    QSet<QString> seen;
+    for (const auto& [name, time] : names) {
         const QString canonical =
-            QFileInfo(QDir(cwd).absoluteFilePath(it.key())).canonicalFilePath();
+            QFileInfo(QDir(cwd).absoluteFilePath(name)).canonicalFilePath();
+        if (canonical.isEmpty() || seen.contains(canonical)) {
+            continue;
+        }
         const bool plan = !plans.isEmpty() &&
                           canonical.startsWith(plans + u'/') &&
                           canonical.endsWith(QStringLiteral(".md"));
-        if (canonical.isEmpty() || seen.contains(canonical) ||
-            (!plan && (root.isEmpty() || !canonical.startsWith(root + u'/')))) {
+        // The config dir holds credentials and settings: only a plan of it.
+        const bool inConfig =
+            !config.isEmpty() && canonical.startsWith(config + u'/');
+        if (!plan && (inConfig || root.isEmpty() ||
+                      !canonical.startsWith(root + u'/'))) {
             continue;
         }
         const QFileInfo info(canonical);
         const qint64 mtime = info.lastModified().toMSecsSinceEpoch();
-        if (!info.isFile() || mtime < it.value()) {
+        if (!info.isFile() || mtime < time) {
             continue;
         }
         seen.insert(canonical);

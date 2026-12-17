@@ -35,22 +35,30 @@ struct FilesSessions::Entry {
     TailState Main;
     std::map<QString, TailState> Subagents;
     QJsonObject Last;
+    // The paths the watcher holds for the session.
+    QSet<QString> Watched;
+    // A burst of writes is one check, of this session only; it runs at most
+    // DEBOUNCE_MS after the first change, however many come after.
+    QTimer Debounce;
 };
 
 FilesSessions::FilesSessions(Publish publish, QObject* parent)
     : QObject(parent), Publish_(std::move(publish)) {
-    Debounce_.setSingleShot(true);
-    Debounce_.setInterval(DEBOUNCE_MS);
-    connect(&Debounce_, &QTimer::timeout, this, [this] {
-        for (auto& [id, entry] : Entries_) {
-            Refresh(*entry, true);
-        }
-        // A file that was replaced is no longer watched by its name.
-        SyncWatcher();
-    });
-    const auto changed = [this] { Debounce_.start(); };
+    const auto changed = [this](const QString& path) { OnChanged(path); };
     connect(&Watcher_, &QFileSystemWatcher::fileChanged, this, changed);
     connect(&Watcher_, &QFileSystemWatcher::directoryChanged, this, changed);
+}
+
+void FilesSessions::OnChanged(const QString& path) {
+    for (auto& [id, entry] : Entries_) {
+        if (entry->Watched.contains(path) && !entry->Debounce.isActive()) {
+            entry->Debounce.start();
+        }
+    }
+}
+
+QStringList FilesSessions::Watched() const {
+    return Watcher_.files() + Watcher_.directories();
 }
 
 FilesSessions::~FilesSessions() = default;
@@ -59,10 +67,6 @@ QString FilesSessions::ConfigDirectory() const {
     const QString configured = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
     return configured.isEmpty() ? QDir::homePath() + QStringLiteral("/.claude")
                                 : configured;
-}
-
-QString FilesSessions::PlansDirectory() const {
-    return ConfigDirectory() + QStringLiteral("/plans");
 }
 
 QJsonObject FilesSessions::ToJson(const std::vector<SessionFile>& files) {
@@ -132,7 +136,7 @@ void FilesSessions::Refresh(Entry& entry, bool publish) {
         }
     }
     const QJsonObject now =
-        ToJson(entry.Files.List(entry.Cwd, PlansDirectory()));
+        ToJson(entry.Files.List(entry.Cwd, ConfigDirectory()));
     if (now == entry.Last) {
         return;
     }
@@ -146,29 +150,31 @@ void FilesSessions::Refresh(Entry& entry, bool publish) {
 // session with no transcript yet has the nearest folder that is there.
 void FilesSessions::SyncWatcher() {
     QSet<QString> wanted;
+    const QString projects = ConfigDirectory() + QStringLiteral("/projects");
     for (const auto& [id, entry] : Entries_) {
+        QSet<QString> own;
         if (entry->Path.isEmpty()) {
-            QString directory = ConfigDirectory() +
-                                QStringLiteral("/projects/") +
-                                MungedDirectory(entry->Cwd);
-            for (int up = 0; up < 3 && !QDir(directory).exists(); ++up) {
-                directory = QFileInfo(directory).absolutePath();
-            }
-            if (QDir(directory).exists()) {
-                wanted.insert(directory);
-            }
-            continue;
-        }
-        wanted.insert(entry->Path);
-        wanted.insert(QFileInfo(entry->Path).absolutePath());
-        const QDir subagents(SubagentsDirectory(entry->Path));
-        if (subagents.exists()) {
-            wanted.insert(subagents.path());
-            for (const QString& name : subagents.entryList(
-                     {QStringLiteral("agent-*.jsonl")}, QDir::Files)) {
-                wanted.insert(subagents.filePath(name));
+            // Not above projects/: the folder of the config dir holds more
+            // than the transcripts.
+            const QString directory =
+                projects + u'/' + MungedDirectory(entry->Cwd);
+            own.insert(QDir(directory).exists() ? directory : projects);
+        } else {
+            own.insert(entry->Path);
+            own.insert(QFileInfo(entry->Path).absolutePath());
+            const QDir subagents(SubagentsDirectory(entry->Path));
+            if (subagents.exists()) {
+                own.insert(subagents.path());
+                for (const QString& name : subagents.entryList(
+                         {QStringLiteral("agent-*.jsonl")}, QDir::Files)) {
+                    own.insert(subagents.filePath(name));
+                }
             }
         }
+        own.removeIf(
+            [](const QString& path) { return !QFileInfo::exists(path); });
+        entry->Watched = own;
+        wanted.unite(own);
     }
     QStringList have = Watcher_.files();
     have += Watcher_.directories();
@@ -196,7 +202,15 @@ void FilesSessions::OnListing(const std::vector<Session>& sessions) {
         }
         Entry& entry = *it->second;
         entry.Cwd = found->WorkingDirectory;
-        entry.TranscriptId = found->TranscriptId;
+        if (entry.TranscriptId != found->TranscriptId) {
+            // Another transcript (`/clear`): the old one's path, cursors and
+            // names are not the new one's.
+            entry.TranscriptId = found->TranscriptId;
+            entry.Path.clear();
+            entry.Files.Clear();
+            entry.Main = {};
+            entry.Subagents.clear();
+        }
         Refresh(entry, true);
         ++it;
     }
@@ -216,6 +230,14 @@ plugin::jsonrpc::Result FilesSessions::Open(const QString& id) {
         slot->Id = id;
         slot->Cwd = found->WorkingDirectory;
         slot->TranscriptId = found->TranscriptId;
+        slot->Debounce.setSingleShot(true);
+        slot->Debounce.setInterval(DEBOUNCE_MS);
+        Entry* entry = slot.get();
+        connect(&entry->Debounce, &QTimer::timeout, this, [this, entry] {
+            Refresh(*entry, true);
+            // A file that was replaced is no longer watched by its name.
+            SyncWatcher();
+        });
         Refresh(*slot, false);
         SyncWatcher();
     }

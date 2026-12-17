@@ -3493,22 +3493,37 @@ private slots:
         Agents({Entry("s1", "working", SID1),
                 Entry(id, "working", sid, FilesCwd())});
     }
-    // A record of a Bash call that names `names`; its time is long past.
-    static QByteArray BashCall(const QString& names) {
-        return QJsonDocument(
-                   QJsonObject{
-                       {"type", "assistant"},
-                       {"timestamp", "2025-06-01T00:00:01.000Z"},
-                       {"message",
-                        QJsonObject{{"content",
-                                     QJsonArray{QJsonObject{
-                                         {"type", "tool_use"},
-                                         {"id", "toolu-1"},
-                                         {"name", "Bash"},
-                                         {"input", QJsonObject{{"command",
-                                                                names}}}}}}}}})
-                   .toJson(QJsonDocument::Compact) +
-               '\n';
+    // The records first..last of file_tools_real.jsonl, a real session of
+    // Claude Code 2.1.346 (see the README there), with its cwd put at ours.
+    // 0-1 make out/chart.csv, 2-3 copy to out/shot.png, 8-9 write notes.md.
+    QByteArray RealRecords(int first, int last) const {
+        QFile file(QStringLiteral(FIXTURES_DIR) +
+                   "/claude_acp/file_tools_real.jsonl");
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QByteArray text = file.readAll();
+        text.replace("/home/user/project", FilesCwd().toUtf8());
+        const QList<QByteArray> lines = text.split('\n');
+        QByteArray result;
+        for (int i = first; i <= last; ++i) {
+            result += lines.at(i) + '\n';
+        }
+        return result;
+    }
+    // A time after the last record of the fixture: a file written then is
+    // not older than any record.
+    static QDateTime AfterRecords() {
+        return QDateTime::fromString("2026-12-17T07:12:00.000Z",
+                                     Qt::ISODateWithMs);
+    }
+    void WriteFileAt(const QString& path, const QDateTime& mtime) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("x");
+        QVERIFY(file.flush());
+        QVERIFY(file.setFileTime(mtime, QFileDevice::FileModificationTime));
     }
     void AppendTo(const QString& path, const QByteArray& content) {
         QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
@@ -3531,10 +3546,12 @@ private slots:
 private slots:
     void FilesOpenListsTheFilesTheSessionNamed() {
         FilesSession("s2", SID2);
+        // The CSV, the copy (its source icon.png is not there) and the note.
         AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()),
-                 BashCall("make out/a.png notes/b.md missing.png"));
-        WriteFile(FilesCwd() + "/out/a.png", "x");
-        WriteFile(FilesCwd() + "/notes/b.md", "x");
+                 RealRecords(0, 3) + RealRecords(8, 9));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        WriteFileAt(FilesCwd() + "/out/shot.png", AfterRecords());
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
         QVERIFY(StartBackend());
         const QJsonObject result =
             Backend_.Run("claude.files.open", Backend::Session("s2"))
@@ -3542,8 +3559,9 @@ private slots:
                 .toObject();
         QStringList paths = FilePaths(result);
         paths.sort();
-        QStringList expected{Canonical(FilesCwd() + "/out/a.png"),
-                             Canonical(FilesCwd() + "/notes/b.md")};
+        QStringList expected{Canonical(FilesCwd() + "/out/chart.csv"),
+                             Canonical(FilesCwd() + "/out/shot.png"),
+                             Canonical(FilesCwd() + "/notes.md")};
         expected.sort();
         QCOMPARE(paths, expected);
         const QJsonObject first = result.value("files").toArray()[0].toObject();
@@ -3557,8 +3575,8 @@ private slots:
 
     void ANewLineAndFileArePublished() {
         FilesSession("s2", SID2);
-        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), BashCall("a.png"));
-        WriteFile(FilesCwd() + "/a.png", "x");
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(0, 1));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
         QVERIFY(StartBackend());
         QCOMPARE(
             FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
@@ -3566,8 +3584,8 @@ private slots:
                           .toObject())
                 .size(),
             1);
-        WriteFile(FilesCwd() + "/b.png", "x");
-        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), BashCall("b.png"));
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(8, 9));
         QTRY_VERIFY_WITH_TIMEOUT(
             !Backend_.Of("claude.files.s2.changed").isEmpty(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -3579,8 +3597,7 @@ private slots:
     // writes later is in the list with no new line.
     void AFileThatComesLaterIsFoundByThePoll() {
         FilesSession("s2", SID2);
-        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()),
-                 BashCall("later.csv"));
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(8, 9));
         QVERIFY(QDir().mkpath(FilesCwd()));
         QVERIFY(StartBackend());
         QVERIFY(
@@ -3588,12 +3605,12 @@ private slots:
                           .value("result")
                           .toObject())
                 .isEmpty());
-        WriteFile(FilesCwd() + "/later.csv", "x");
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
         QTRY_COMPARE_WITH_TIMEOUT(
             FilePaths(Backend_.Of("claude.files.s2.changed").value(0)),
-            QStringList{Canonical(FilesCwd() + "/later.csv")}, TIMEOUT_MS);
+            QStringList{Canonical(FilesCwd() + "/notes.md")}, TIMEOUT_MS);
         // And a deleted one drops out.
-        QVERIFY(QFile::remove(FilesCwd() + "/later.csv"));
+        QVERIFY(QFile::remove(FilesCwd() + "/notes.md"));
         QTRY_VERIFY_WITH_TIMEOUT(
             Backend_.Of("claude.files.s2.changed").size() >= 2 &&
                 FilePaths(Backend_.Of("claude.files.s2.changed").last())
@@ -3605,15 +3622,37 @@ private slots:
         FilesSession("s2", SID2);
         const QString transcript = Transcript(Dir_->path(), SID2, FilesCwd());
         AppendTo(transcript, "{}\n");
-        WriteFile(FilesCwd() + "/sub.svg", "x");
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
         AppendTo(transcript.chopped(6) + "/subagents/agent-a1.jsonl",
-                 BashCall("sub.svg"));
+                 RealRecords(8, 9));
         QVERIFY(StartBackend());
         QCOMPARE(
             FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
                           .value("result")
                           .toObject()),
-            QStringList{Canonical(FilesCwd() + "/sub.svg")});
+            QStringList{Canonical(FilesCwd() + "/notes.md")});
+    }
+
+    // `/clear`: the listing gives the session another transcript, and the
+    // list is that of the new one (the old one is still there).
+    void AClearedSessionListsTheFilesOfTheNewTranscript() {
+        const QString sid3 = "33333333-3333-4333-8333-333333333333";
+        FilesSession("s2", SID2);
+        AppendTo(Transcript(Dir_->path(), SID2, FilesCwd()), RealRecords(0, 1));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        QVERIFY(StartBackend());
+        QCOMPARE(
+            FilePaths(Backend_.Run("claude.files.open", Backend::Session("s2"))
+                          .value("result")
+                          .toObject()),
+            QStringList{Canonical(FilesCwd() + "/out/chart.csv")});
+        AppendTo(Transcript(Dir_->path(), sid3, FilesCwd()), RealRecords(8, 9));
+        WriteFileAt(FilesCwd() + "/notes.md", AfterRecords());
+        Agents({Entry("s1", "working", SID1),
+                Entry("s2", "working", sid3, FilesCwd())});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            FilePaths(Backend_.Of("claude.files.s2.changed").value(0)),
+            QStringList{Canonical(FilesCwd() + "/notes.md")}, TIMEOUT_MS);
     }
 
     // A plan in <CLAUDE_CONFIG_DIR>/plans is listed, as a plan, though it is
@@ -3663,9 +3702,9 @@ private slots:
         }
         QVERIFY(!Backend_.Run("claude.files.close", Backend::Session("s2"))
                      .contains("error"));
-        WriteFile(FilesCwd() + "/x.png", "x");
-        AppendTo(s2, BashCall("x.png"));
-        AppendTo(s3, BashCall("x.png"));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        AppendTo(s2, RealRecords(0, 1));
+        AppendTo(s3, RealRecords(0, 1));
         QTRY_VERIFY_WITH_TIMEOUT(
             !Backend_.Of("claude.files.s3.changed").isEmpty(), TIMEOUT_MS);
         QVERIFY(Backend_.Of("claude.files.s2.changed").isEmpty());
