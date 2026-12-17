@@ -2089,6 +2089,7 @@ FocusScope {
             const trouble = worst.rank <= 2;
             const count = ranks.filter(one => one.rank === worst.rank).length;
             return {
+                "short": list.length + " PR",
                 "text": list.length + " PR" + (trouble ? " \u00b7 " + count + " " + worst.word : ""),
                 "color": trouble ? helper.wordColor(worst.word) : Roost.theme.textSecondary
             };
@@ -2724,13 +2725,16 @@ FocusScope {
             readonly property real textPadding: 6 // grid-exception: 18-style.md, row of the list
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
 
-            // The room the mark of the pull requests keeps for the buttons of
-            // the row, whether or not they are shown: the mark does not move
-            // on hover. A title with no mark runs under the buttons instead, and
-            // so does the mark when the title would be left less than
-            // 60 px (a list at its minimum width): the buttons then
-            // cover its right end on the cursor row and the row under the mouse.
-            readonly property real actionsRoom: row.pull !== null && lines.width - pullMark.implicitWidth - 8 - (rowActions.width + 4) >= 60 ? rowActions.width + 4 : 0
+            // The mark drops its state words (the colour keeps the state) when
+            // the title would be left under 60 px beside the full mark: a
+            // list at its narrow width.
+            readonly property bool pullShort: row.pull !== null && lines.width - fullPullText.advanceWidth - 8 < 60
+            TextMetrics {
+                id: fullPullText
+
+                font: Roost.theme.metaFont
+                text: row.pull === null ? "" : row.pull.text
+            }
 
             width: ListView.view.width
             // What a screen reader says of the row: the words of its lines
@@ -3000,7 +3004,7 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 + row.actionsRoom : 0)
+                    width: Math.max(0, parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 : 0))
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
@@ -3116,8 +3120,8 @@ FocusScope {
                 focusPolicy: Qt.NoFocus
                 visible: !row.isHeader && !row.isRenaming && row.pull !== null
                 anchors.right: parent.right
-                // 4 px from the buttons, read or unread.
-                anchors.rightMargin: (row.isUnread ? 30 : 12) + row.actionsRoom
+                // At the right edge of the row, hovered or not.
+                anchors.rightMargin: row.isUnread ? 30 : 12
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
                 minHeight: 0
                 // RoostButton binds the left and the right padding by name,
@@ -3126,8 +3130,9 @@ FocusScope {
                 leftPadding: 0
                 rightPadding: 0
                 font: Roost.theme.metaFont
-                text: row.pull === null ? "" : row.pull.text
-                Accessible.name: "Pull requests " + text
+                text: row.pull === null ? "" : row.pullShort ? row.pull.short : row.pull.text
+                // The full text, also when the words are dropped.
+                Accessible.name: "Pull requests " + (row.pull === null ? "" : row.pull.text)
                 onClicked: openList()
 
                 function openList() {
@@ -3154,16 +3159,17 @@ FocusScope {
                 background: Item {}
             }
 
-            // Rename and delete of the row, under the mouse and on the cursor
-            // row: what the commands of the list do for this session (the
-            // same field in the row, the same dialog), not for the row
-            // under the cursor. They take no focus: the list keeps the
-            // keyboard until the field or the dialog takes it.
+            // Rename and delete of the row, shown only under the mouse: what
+            // the commands of the list do for this session (the same field in
+            // the row, the same dialog), not for the row under the cursor. They
+            // take no focus: the list keeps the keyboard until the field or the
+            // dialog takes it.
             // The buttons are no taller than the title line: they and their
             // cover never reach the second line.
             // The buttons lie over the right end of the title line, on the
             // colour of the row: a title under them is covered, not
-            // re-elided, so the row does not jump on hover.
+            // re-elided, so the row does not jump on hover. With a mark of
+            // pull requests they lie left of it, 4 px from it.
             Rectangle {
                 objectName: "sessionActionsCover"
                 visible: rowActions.visible
@@ -3186,9 +3192,9 @@ FocusScope {
                 id: rowActions
 
                 objectName: "sessionActions"
-                visible: !row.isHeader && !row.isRenaming && (rowHover.hovered || row.isCursor)
+                visible: !row.isHeader && !row.isRenaming && rowHover.hovered
                 anchors.right: parent.right
-                anchors.rightMargin: row.isUnread ? 26 : 8
+                anchors.rightMargin: row.pull !== null ? (row.isUnread ? 30 : 12) + pullMark.implicitWidth + 4 : row.isUnread ? 26 : 8
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
 
                 RoostIconButton {
