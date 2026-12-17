@@ -213,9 +213,18 @@ private slots:
         // The barrier: a plain click where the drag ended is the first thing
         // the program gets.
         QTest::mouseClick(&Window_, Qt::LeftButton, {}, CellCenter(2, 0));
-        QCOMPARE(input.count(), 2);
-        QCOMPARE(input.at(0).at(0).toByteArray(), QByteArray("\x1b[<0;3;1M"));
-        QCOMPARE(input.at(1).at(0).toByteArray(), QByteArray("\x1b[<0;3;1m"));
+        // The hover of the pointer comes with a frame, after the button is up
+        // or after the click: a report of motion with no button (code 35) can
+        // be anywhere among the reports. A drag would be a report with a
+        // button (code 32), and is not filtered.
+        QList<QByteArray> reports;
+        for (const auto& one : input) {
+            if (const auto bytes = one.at(0).toByteArray();
+                !bytes.startsWith("\x1b[<35;")) {
+                reports.append(bytes);
+            }
+        }
+        QCOMPARE(reports, (QList<QByteArray>{"\x1b[<0;3;1M", "\x1b[<0;3;1m"}));
     }
 
     void AReleaseAwayFromTheLinkOpensNothing() {
