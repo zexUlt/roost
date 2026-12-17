@@ -322,8 +322,9 @@ private slots:
                     ->findChild<QQuickItem*>("shellKill")
                     ->isVisible(),
             TIMEOUT_MS);
-        for (const QString& instance :
-             {"list", "terminal", "shell", "chat", "artifacts"}) {
+        // Not the artifacts panel: its close is in the header, over the body
+        // of the panel, which starts under it (panel_header_test).
+        for (const QString& instance : {"list", "terminal", "shell", "chat"}) {
             QQuickItem* const button = ButtonOf(instance);
             QVERIFY2(button != nullptr, qPrintable(instance));
             const QRectF close = SceneRect(button);

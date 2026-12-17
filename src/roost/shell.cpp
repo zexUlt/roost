@@ -1234,7 +1234,7 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
         }
         EditProblem_.clear();
         UpdateProblems();
-        OpenLinkEditor(instance);
+        OpenLinkEditor(instance, text("keepKeyboard"));
         return;
     }
     if (action == QLatin1String("splitRight") ||
@@ -1288,14 +1288,14 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
     }
     UpdateProblems();
     if (action == QLatin1String("setLink")) {
-        OpenLinkEditor(instance);
+        OpenLinkEditor(instance, text("keepKeyboard"));
     }
-    // A close of a panel that does not hold the keyboard (the button in its
-    // corner) names the panel that does: the rebuilt layout gives the keyboard
-    // back to it, not to the neighbour of the closed one. "-" says the keyboard
-    // is in no panel and stays there; a panel the close removed is not named.
-    const QString keep =
-        action == QLatin1String("close") ? text("keepKeyboard") : QString();
+    // An edit from the header of a panel that does not hold the keyboard names
+    // the panel that does: the rebuilt layout gives the keyboard back to it,
+    // not to the edited panel or the neighbour of a closed one. "-" says the
+    // keyboard is in no panel and stays there; a panel the edit removed is not
+    // named.
+    const QString keep = text("keepKeyboard");
     if (edit.Refused.isEmpty() && keep != QLatin1String("-")) {
         FocusInstance(!keep.isEmpty() && FindLeaf(Layout_.Root, keep) != nullptr
                           ? keep
@@ -1359,7 +1359,8 @@ void Shell::PublishCanUndo() {
     }
 }
 
-void Shell::OpenLinkEditor(const QString& instance) {
+void Shell::OpenLinkEditor(const QString& instance,
+                           const QString& keepKeyboard) {
     const LayoutNode* leaf = FindLeaf(Layout_.Root, instance);
     if (leaf == nullptr ||
         Root_.metaObject()->indexOfMethod("openLinkEditor(QVariant)") < 0) {
@@ -1384,8 +1385,10 @@ void Shell::OpenLinkEditor(const QString& instance) {
             {"problem", input.Current ? input.Current->Problem : QString()},
             {"choices", choices}});
     }
-    const QVariant state = QVariantMap{
-        {"instance", instance}, {"panel", leaf->Panel}, {"inputs", inputs}};
+    const QVariant state = QVariantMap{{"instance", instance},
+                                       {"panel", leaf->Panel},
+                                       {"inputs", inputs},
+                                       {"keepKeyboard", keepKeyboard}};
     QMetaObject::invokeMethod(&Root_, "openLinkEditor", Q_ARG(QVariant, state));
 }
 

@@ -213,7 +213,9 @@ private:
     void PublishPanelTypes();
     // Gives the root the inputs of the leaf with what each can be fed from
     // (`openLinkEditor`).
-    void OpenLinkEditor(const QString& instance);
+    // `keepKeyboard` is where the keyboard goes back to (see OnLayoutEdit).
+    void OpenLinkEditor(const QString& instance,
+                        const QString& keepKeyboard = {});
     // Works out the links of the leaves from the panels there are now.
     void UpdateLinks();
     // Whether the connection is being waited for (the banner may say that

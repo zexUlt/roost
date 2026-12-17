@@ -97,12 +97,18 @@ private:
 
     // The list, a terminal and the artifacts panel: the neighbour of the
     // panel that is closed is not where the keyboard is.
-    static Layout ListShellArtifacts() {
+    static Layout ListShellArtifacts(bool linked = false) {
+        LayoutNode artifacts = Leaf("artifacts", "artifacts.view");
+        if (linked) {
+            artifacts.Links.insert(
+                "session",
+                {.From = "list", .Output = "selected", .Problem = {}});
+        }
         LayoutNode split;
         split.Kind = ELayoutNodeKind::Split;
         split.Horizontal = true;
         split.Children = {Leaf("list", LIST), Leaf("shell", TERMINAL),
-                          Leaf("artifacts", "artifacts.view")};
+                          std::move(artifacts)};
         split.Sizes = {LayoutSize::Px(320), LayoutSize::Px(320),
                        LayoutSize::Rest()};
         Layout layout;
@@ -123,6 +129,26 @@ private:
         split.Horizontal = true;
         split.Children = {Leaf("list", LIST), std::move(tabs)};
         split.Sizes = {LayoutSize::Px(320), LayoutSize::Rest()};
+        Layout layout;
+        layout.Root = std::move(split);
+        return layout;
+    }
+
+    // The list, a terminal, and a stack of two pages on the right: the terminal
+    // and the artifacts panel, which is shown.
+    static Layout ListShellAndTabs() {
+        LayoutNode tabs;
+        tabs.Kind = ELayoutNodeKind::Tabs;
+        tabs.Active = 1;
+        tabs.Children = {Leaf("page", TERMINAL),
+                         Leaf("artifacts", "artifacts.view")};
+        LayoutNode split;
+        split.Kind = ELayoutNodeKind::Split;
+        split.Horizontal = true;
+        split.Children = {Leaf("list", LIST), Leaf("shell", TERMINAL),
+                          std::move(tabs)};
+        split.Sizes = {LayoutSize::Px(320), LayoutSize::Px(320),
+                       LayoutSize::Rest()};
         Layout layout;
         layout.Root = std::move(split);
         return layout;
@@ -213,6 +239,16 @@ private:
             TIMEOUT_MS);
     }
 
+    // A click on a row of a menu, at its left end: the menu may still grow
+    // wider to the right while its rows are measured.
+    // Chooses the row of a menu: `click()` of the item, which is what the press
+    // and release of a person do. A real press on a row of a menu that has
+    // just opened is lost in the offscreen window when it comes at once (the
+    // menu takes the pointer a moment later), and the rows do not say when.
+    static bool ChooseRow(QQuickItem* row) {
+        return QMetaObject::invokeMethod(row, "click");
+    }
+
     // A left click on `button`, the pointer coming to it first as a person's
     // does.
     static void Click(QQuickItem* button, QQuickWindow* window) {
@@ -234,6 +270,102 @@ private:
                             .toBool();
             },
             TIMEOUT_MS);
+    }
+
+    // The keyboard is in `instance` and nowhere else, and the layout view has
+    // no keyboard hand-over to make: it is not on its way somewhere.
+    bool KeyboardSettledIn(const QString& instance) {
+        QQuickItem* const slot = SlotByInstance(instance);
+        return slot != nullptr && slot->hasActiveFocus() &&
+               Root()
+                   ->findChild<QObject*>("layoutView")
+                   ->property("pendingFocus")
+                   .toString()
+                   .isEmpty();
+    }
+
+    // Opens the panel menu from the header of `artifacts` and chooses the item
+    // at the end of `path` (the submenus before it are opened first).
+    void ChooseFromHeaderMenu(const QStringList& path) {
+        QVERIFY(HoverOn("artifacts"));
+        Click(InHeader("artifacts", "panelMenuButton"), Window());
+        QObject* const menu = Root()->findChild<QObject*>("panelMenu");
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QObject* holder = menu;
+        for (qsizetype at = 0; at < path.size(); ++at) {
+            const QByteArray name = path.at(at).toUtf8();
+            if (at + 1 < path.size()) {
+                QObject* const submenu =
+                    Root()->findChild<QObject*>(name.constData());
+                QVERIFY2(submenu != nullptr, name.constData());
+                // The row of the submenu in the panel menu, as a person
+                // opens it.
+                QQuickItem* row = nullptr;
+                for (int i = 0; i < 64 && row == nullptr; ++i) {
+                    QQuickItem* candidate = nullptr;
+                    if (!QMetaObject::invokeMethod(
+                            menu, "itemAt",
+                            Q_RETURN_ARG(QQuickItem*, candidate),
+                            Q_ARG(int, i)) ||
+                        candidate == nullptr) {
+                        break;
+                    }
+                    if (candidate->property("subMenu").value<QObject*>() ==
+                        submenu) {
+                        row = candidate;
+                    }
+                }
+                QVERIFY2(row != nullptr, name.constData());
+                Click(row, Window());
+                QTRY_VERIFY_WITH_TIMEOUT(submenu->property("visible").toBool(),
+                                         TIMEOUT_MS);
+                holder = submenu;
+                continue;
+            }
+            QQuickItem* const entry =
+                Root()->findChild<QQuickItem*>(name.constData());
+            QVERIFY2(entry != nullptr && entry->isEnabled(), name.constData());
+            QTRY_VERIFY_WITH_TIMEOUT(RowSettled(entry, holder), TIMEOUT_MS);
+            QVERIFY(ChooseRow(entry));
+        }
+    }
+
+    // The row is laid out in `menu` (the rows of a menu are given their width
+    // after they are made, the menu is as wide as its widest row), and is in
+    // the window: a click on it hits it.
+    bool RowSettled(QQuickItem* row, QObject* menu) {
+        const qreal inner = menu->property("width").toReal() -
+                            menu->property("leftPadding").toReal() -
+                            menu->property("rightPadding").toReal();
+        return menu->property("opened").toBool() && row->isVisible() &&
+               row->width() > 0 && qFuzzyCompare(row->width(), inner) &&
+               QRectF(QPointF(0, 0), QSizeF(Window()->size()))
+                   .contains(SceneRect(row));
+    }
+
+    // The box of the input `session` in the link editor: a dialog hangs on the
+    // overlay of the window, not on the item tree of the root.
+    QQuickItem* LinkBox() {
+        const auto walk = [](auto&& self, QQuickItem* item) -> QQuickItem* {
+            if (item->objectName() == QLatin1String("linkInput_session")) {
+                return item;
+            }
+            for (QQuickItem* child : item->childItems()) {
+                if (QQuickItem* found = self(self, child)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+        return walk(walk, Window()->contentItem());
+    }
+
+    bool LinkShown(bool linked) {
+        QQuickItem* const icon = InHeader("artifacts", "panelLinksIcon");
+        return icon != nullptr && icon->property("paths").toString().contains(
+                                      "M3 3l18 18") == !linked;
     }
 
 private slots:
@@ -274,8 +406,9 @@ private slots:
         QQuickItem* const panel = PanelByInstance("artifacts");
         QCOMPARE(panel->mapToItem(slot, QPointF(0, 0)).y(), header->height());
         QCOMPARE(panel->height(), slot->height() - header->height());
-        // The slot's minimum counts the header.
-        QVERIFY(slot->property("minimumHeight").toReal() > header->height());
+        // The slot's minimum is the panel's and the header's.
+        QCOMPARE(slot->property("minimumHeight").toReal(),
+                 panel->property("minimumHeight").toReal() + header->height());
         // The list has no `panelTitle`: no header, the body is the slot.
         QQuickItem* const list = SlotByInstance("list");
         QQuickItem* const listHeader =
@@ -500,6 +633,303 @@ private slots:
         QCOMPARE(subtitle->property("lineCount").toInt(), 1);
         QVERIFY(HoverAway());
         QVERIFY(SaveSnapshot(Window(), "subtitle"));
+    }
+
+    // The links button is a state: with inputs it is shown with no pointer and
+    // no keyboard, `link-off` with no link and `link` with one; its click
+    // opens the editor of this panel, and a link chosen there leaves the
+    // keyboard where it was (in the list, which is not the panel).
+    void TheLinksButtonShowsTheStateAndOpensTheEditor() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list")->forceActiveFocus();
+        QVERIFY(HoverAway());
+        QTRY_VERIFY_WITH_TIMEOUT(!InHeaderShown("artifacts", "panelClose"),
+                                 TIMEOUT_MS);
+        QQuickItem* const button = InHeader("artifacts", "panelLinks");
+        QVERIFY(button != nullptr);
+        QVERIFY(button->isVisible());
+        QVERIFY(button->isEnabled());
+        QVERIFY(!InHeaderShown("artifacts", "panelSplit"));
+        QVERIFY(LinkShown(false));
+        QCOMPARE(button->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        QVERIFY(button->property("tip").toString().contains("Not linked"));
+        QVERIFY(button->property("tip").toString().contains("Edit links"));
+        QVERIFY(SaveSnapshot(Window(), "links-off"));
+        // The click opens the editor of this panel.
+        Click(button, Window());
+        QObject* const editor = Root()->findChild<QObject*>("linkEditor");
+        QVERIFY(editor != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(editor->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(editor->property("title").toString().startsWith(
+            "Links of artifacts "));
+        // A choice in it: the panel is linked, the editor stays open.
+        QTRY_VERIFY_WITH_TIMEOUT(LinkBox() != nullptr, TIMEOUT_MS);
+        QVERIFY(LinkBox()->setProperty("currentIndex", 1));
+        QVERIFY(
+            QMetaObject::invokeMethod(LinkBox(), "activated", Q_ARG(int, 1)));
+        QTRY_VERIFY_WITH_TIMEOUT(LinkShown(true), TIMEOUT_MS);
+        QVERIFY(editor->property("visible").toBool());
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!editor->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("artifacts")->hasActiveFocus());
+        QVERIFY(InHeader("artifacts", "panelLinks")
+                    ->property("tip")
+                    .toString()
+                    .contains(QStringLiteral("session \u2190 ")));
+        // The editor opened from the header with the keyboard in the panel
+        // itself leaves it there.
+        SlotByInstance("artifacts")->forceActiveFocus();
+        Click(InHeader("artifacts", "panelLinks"), Window());
+        QTRY_VERIFY_WITH_TIMEOUT(editor->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!editor->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("artifacts"), TIMEOUT_MS);
+    }
+
+    // The same editor from the menu of the header.
+    void TheEditLinksOfTheHeaderMenuLeavesTheKeyboard() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        ChooseFromHeaderMenu({"menuEditLinks"});
+        QObject* const editor = Root()->findChild<QObject*>("linkEditor");
+        QTRY_VERIFY_WITH_TIMEOUT(editor->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(LinkBox() != nullptr, TIMEOUT_MS);
+        QVERIFY(LinkBox()->setProperty("currentIndex", 1));
+        QVERIFY(
+            QMetaObject::invokeMethod(LinkBox(), "activated", Q_ARG(int, 1)));
+        QTRY_VERIFY_WITH_TIMEOUT(LinkShown(true), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!editor->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+    }
+
+    // The links button of a panel that is linked has the `link` shape.
+    void TheLinksButtonOfALinkedPanelIsLink() {
+        BootArtifacts(false, ListShellArtifacts(true));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(LinkShown(true), TIMEOUT_MS);
+        QVERIFY(!InHeader("artifacts", "panelLinks")
+                     ->property("tip")
+                     .toString()
+                     .contains("Not linked"));
+    }
+
+    // Split with… of the header opens the menu under its button on this panel,
+    // a choice splits this panel (the new one is next to it, one more panel),
+    // and the keyboard stays in the list.
+    void TheSplitButtonSplitsThisPanelAndLeavesTheKeyboard() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        QVERIFY(HoverOn("artifacts"));
+        QQuickItem* const button = InHeader("artifacts", "panelSplit");
+        QVERIFY(button != nullptr);
+        QVERIFY(button->isVisible());
+        QCOMPARE(button->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        const int before = SlotCount();
+        Click(button, Window());
+        QObject* const menu = Root()->findChild<QObject*>("splitMenu");
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QCOMPARE(menu->property("instance").toString(), QString("artifacts"));
+        QVERIFY(SaveSnapshot(Window(), "split-menu"));
+        QQuickItem* const entry =
+            Root()->findChild<QQuickItem*>("splitMenuItem_terminal.view_right");
+        QVERIFY(entry != nullptr && entry->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(RowSettled(entry, menu), TIMEOUT_MS);
+        QVERIFY(ChooseRow(entry));
+        QTRY_COMPARE_WITH_TIMEOUT(SlotCount(), before + 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        // The new panel is to the right of the artifacts panel.
+        QQuickItem* const artifacts = SlotByInstance("artifacts");
+        QVERIFY(artifacts != nullptr);
+        const QRectF at = SceneRect(artifacts);
+        bool nextToIt = false;
+        for (QQuickItem* const slot : LiveSlots()) {
+            const QRectF other = SceneRect(slot);
+            nextToIt = nextToIt ||
+                       (slot != artifacts && other.left() >= at.right() - 1 &&
+                        other.top() < at.bottom() && other.bottom() > at.top());
+        }
+        QVERIFY(nextToIt);
+    }
+
+    // A second click on the Split button closes its menu; Esc leaves the
+    // keyboard.
+    void TheSplitMenuClosesOnASecondClickAndOnEscape() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        QVERIFY(HoverOn("artifacts"));
+        QQuickItem* const button = InHeader("artifacts", "panelSplit");
+        Click(button, Window());
+        QObject* const menu = Root()->findChild<QObject*>("splitMenu");
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        // The buttons stay under the open menu.
+        QVERIFY(HoverAway());
+        QVERIFY(InHeaderShown("artifacts", "panelSplit"));
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(SlotByInstance("list")->hasActiveFocus());
+        QVERIFY(HoverOn("artifacts"));
+        Click(button, Window());
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        Click(button, Window());
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+    }
+
+    // A header narrower than `fullWidth` has the menu and the close only; at
+    // `fullWidth` it has all four, and nothing of them is outside the header or
+    // over another. The header is made narrow by freeing its right edge: the
+    // artifacts panel itself is never narrower than its minimum.
+    void ANarrowHeaderHidesTheLinksAndSplitButtons() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(HoverOn("artifacts"));
+        QQuickItem* const header =
+            SlotByInstance("artifacts")->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr);
+        const qreal full = header->property("fullWidth").toReal();
+        QVERIFY(header->width() >= full);
+        for (const char* name :
+             {"panelLinks", "panelSplit", "panelMenuButton", "panelClose"}) {
+            QVERIFY2(InHeaderShown("artifacts", name), name);
+        }
+        QObject* const anchors = header->property("anchors").value<QObject*>();
+        const QMetaObject* const meta = anchors->metaObject();
+        QVERIFY(meta->property(meta->indexOfProperty("right")).reset(anchors));
+        const auto widthTo = [&](qreal width) {
+            header->setWidth(width);
+            QTRY_COMPARE_WITH_TIMEOUT(header->width(), width, TIMEOUT_MS);
+        };
+        widthTo(full - 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!InHeaderShown("artifacts", "panelLinks") &&
+                                     !InHeaderShown("artifacts", "panelSplit"),
+                                 TIMEOUT_MS);
+        QVERIFY(InHeaderShown("artifacts", "panelMenuButton"));
+        QVERIFY(InHeaderShown("artifacts", "panelClose"));
+        QVERIFY(SceneRect(InHeader("artifacts", "panelClose")).right() <=
+                SceneRect(header).right());
+        QVERIFY(SceneRect(InHeader("artifacts", "panelMenuButton")).right() <=
+                SceneRect(InHeader("artifacts", "panelClose")).left());
+        QVERIFY(SceneRect(InHeader("artifacts", "panelHeaderTitle")).right() <=
+                SceneRect(InHeader("artifacts", "panelMenuButton")).left());
+        QVERIFY(SaveSnapshot(Window(), "narrow"));
+        widthTo(full);
+        QTRY_VERIFY_WITH_TIMEOUT(InHeaderShown("artifacts", "panelLinks") &&
+                                     InHeaderShown("artifacts", "panelSplit"),
+                                 TIMEOUT_MS);
+        const char* const order[] = {"panelLinks", "panelSplit",
+                                     "panelMenuButton", "panelClose"};
+        for (int at = 0; at + 1 < 4; ++at) {
+            QVERIFY(SceneRect(InHeader("artifacts", order[at])).right() <=
+                    SceneRect(InHeader("artifacts", order[at + 1])).left());
+        }
+        QVERIFY(SceneRect(InHeader("artifacts", "panelHeaderTitle")).right() <=
+                SceneRect(InHeader("artifacts", "panelLinks")).left());
+    }
+
+    // An edit from the menu of the header never moves the keyboard from the
+    // list (it is in none of the panels that the edit touches), whatever the
+    // edit does to the layout.
+    void ARowOfTheHeaderMenuLeavesTheKeyboard_data() {
+        QTest::addColumn<bool>("tabs");
+        QTest::addColumn<QStringList>("path");
+        QTest::newRow("move left")
+            << false << QStringList{"menuMove", "menuMoveLeft"};
+        QTest::newRow("tab left")
+            << true << QStringList{"menuMove", "menuTabLeft"};
+        QTest::newRow("into tabs") << false << QStringList{"menuIntoTabs"};
+        QTest::newRow("out of tabs") << true << QStringList{"menuOutOfTabs"};
+        QTest::newRow("turn split") << false << QStringList{"menuRotate"};
+        QTest::newRow("swap")
+            << false << QStringList{"menuSwapWith", "menuSwapWith_shell"};
+        QTest::newRow("split with")
+            << false
+            << QStringList{"menuSplitWith",
+                           "menuSplitWith_terminal.view_right"};
+    }
+
+    void ARowOfTheHeaderMenuLeavesTheKeyboard() {
+        QFETCH(bool, tabs);
+        QFETCH(QStringList, path);
+        BootArtifacts(false, tabs ? ListShellAndTabs() : ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        const Layout before = Shell_->CurrentLayout();
+        ChooseFromHeaderMenu(path);
+        QTRY_VERIFY_WITH_TIMEOUT(Shell_->CurrentLayout() != before, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("artifacts")->hasActiveFocus());
+    }
+
+    // The title is on one baseline with a subtitle and without it.
+    void TheTitleStaysOnItsBaselineWithASubtitle() {
+        BootArtifacts(false, ListAndArtifacts(true),
+                      QStringLiteral("Fix the flaky test"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const title = InHeader("artifacts", "panelHeaderTitle");
+        QVERIFY(!InHeaderShown("artifacts", "panelHeaderSubtitle"));
+        const qreal without = title->mapToScene(QPointF(0, 0)).y();
+        const qreal buttons = InHeader("artifacts", "panelMenuButton")
+                                  ->mapToScene(QPointF(0, 0))
+                                  .y();
+        const QFuture<rpc::Result> run = Api_->Commands().Run(
+            "sessions.open",
+            QJsonObject{{"agent", "claude"}, {"id", "bg-0a1b2c3d"}});
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            InHeaderShown("artifacts", "panelHeaderSubtitle"), TIMEOUT_MS);
+        QCOMPARE(InHeader("artifacts", "panelHeaderTitle")
+                     ->mapToScene(QPointF(0, 0))
+                     .y(),
+                 without);
+        QCOMPARE(InHeader("artifacts", "panelMenuButton")
+                     ->mapToScene(QPointF(0, 0))
+                     .y(),
+                 buttons);
+        // The header of the list's neighbour is 76 high: the subtitle fits.
+        QQuickItem* const header =
+            SlotByInstance("artifacts")->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(
+            SceneRect(InHeader("artifacts", "panelHeaderSubtitle")).bottom() <=
+            SceneRect(header).bottom());
     }
 
     // The pictures for the pull request: light and dark, the pointer on the

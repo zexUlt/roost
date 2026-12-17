@@ -10,9 +10,12 @@ import Roost.Api
 // (`panelTitle`, `panelSubtitle`); the slot shows it only for a panel that has
 // a `panelTitle`.
 //
-// The buttons of the layout show while the pointer is on the slot, the keyboard
-// is in it, or the menu that they opened is open, and take no keyboard. The
-// place for them is always taken, so that the title does not move.
+// The buttons of the layout (links, Split with…, the menu, the close) show
+// while the pointer is on the slot, the keyboard is in it, or the menu that
+// they opened is open, and take no keyboard; the links button of a panel that
+// has inputs shows always: it is a state, not an action. The place for them is
+// always taken, so that the title does not move. A header narrower than
+// `fullWidth` has the menu and the close only: the others stay in the menu.
 Item {
     id: root
 
@@ -26,13 +29,32 @@ Item {
 
     readonly property int leftPadding: 20
     readonly property int titleMinimum: 80
-    // The room of the buttons of the layout: the menu and the close.
-    readonly property int buttonsWidth: 2 * Roost.theme.iconButtonSize + Roost.theme.spaceSmall
-    readonly property real minimumWidth: root.leftPadding + root.titleMinimum + Roost.theme.panelGap + root.buttonsWidth + Roost.theme.space
+    readonly property int buttonStep: Roost.theme.iconButtonSize + Roost.theme.spaceSmall
+    // The room of the buttons of the layout: links, Split with…, the menu and
+    // the close; the narrow header has the last two.
+    readonly property int fullButtonsWidth: 4 * Roost.theme.iconButtonSize + 3 * Roost.theme.spaceSmall
+    readonly property int narrowButtonsWidth: 2 * Roost.theme.iconButtonSize + Roost.theme.spaceSmall
+    readonly property real fixedWidth: root.leftPadding + root.titleMinimum + Roost.theme.panelGap + Roost.theme.space
+    // The width at which the header has all four buttons and the title keeps
+    // its minimum.
+    readonly property real fullWidth: root.fixedWidth + root.fullButtonsWidth
+    readonly property bool narrow: root.width < root.fullWidth
+    readonly property int buttonsWidth: root.narrow ? root.narrowButtonsWidth : root.fullButtonsWidth
+    readonly property real minimumWidth: root.fixedWidth + root.narrowButtonsWidth
+    // The panel takes inputs (written by the layout node).
+    readonly property bool hasInputs: root.slot.hasInputs
+    readonly property bool linked: root.slot.links.length > 0
+    readonly property string linksTip: {
+        const lines = root.slot.links.map(link => link.input + " ← " + link.from + "." + link.output);
+        return (root.hasInputs ? (lines.length > 0 ? lines.join("\n") : "Not linked") + "\nEdit links…" : "No inputs to link");
+    }
+    // The top of the title: the same with a subtitle and without, so that the
+    // titles of neighbours stand on one baseline.
+    readonly property real titleTop: Math.max(Roost.theme.space, Math.round((76 - titleLabel.implicitHeight) / 2))
 
     // 76 is the height of the head of the lists strip (18-style.md): the
     // headers of neighbours stand on one line.
-    implicitHeight: Math.max(76, column.implicitHeight + 2 * Roost.theme.panelPadding)
+    implicitHeight: Math.max(76, root.titleTop + column.implicitHeight + Roost.theme.space)
 
     function read(name) {
         const value = root.panel !== null ? root.panel[name] : undefined;
@@ -51,10 +73,13 @@ Item {
 
             Layout.fillWidth: true
             Layout.minimumWidth: root.titleMinimum
-            Layout.alignment: Qt.AlignVCenter
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: root.titleTop
             spacing: 2
 
             Label {
+                id: titleLabel
+
                 objectName: "panelHeaderTitle"
                 Layout.fillWidth: true
                 elide: Text.ElideRight
@@ -84,16 +109,49 @@ Item {
         Item {
             Layout.preferredWidth: root.buttonsWidth
             Layout.preferredHeight: Roost.theme.iconButtonSize
-            Layout.alignment: Qt.AlignVCenter
+            Layout.alignment: Qt.AlignTop
+            // The middle of the buttons is the middle of the title line.
+            Layout.topMargin: root.titleTop + Math.round((titleLabel.implicitHeight - Roost.theme.iconButtonSize) / 2)
 
             // At fixed places, so that a button that is shown is where it will
             // be (a Row lays out late).
             Item {
                 anchors.fill: parent
 
+                // Opens the editor of the links of this panel, as the item
+                // Edit links… of the menu. `link` when the panel is fed,
+                // `link-off` when it has inputs and no link: the shape says it.
+                RoostIconButton {
+                    objectName: "panelLinks"
+                    x: 0
+                    visible: !root.narrow && (root.hasInputs || root.active)
+                    enabled: root.hasInputs
+                    focusPolicy: Qt.NoFocus
+                    tip: root.linksTip
+                    key: {
+                        Roost.keymapRevision;
+                        return root.hasInputs ? Roost.keyOf("layout.editLinks") : "";
+                    }
+                    // Tabler Icons, icons/outline/link.svg and link-off.svg (THIRD_PARTY_LICENSES).
+                    paths: root.linked ? '<path d="M9 15l6 -6"/><path d="M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"/><path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"/>' : '<path d="M9 15l3 -3m2 -2l1 -1"/><path d="M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"/><path d="M3 3l18 18"/><path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"/>'
+                    onClicked: root.slot.linksRequested()
+                }
+
+                // The menu of the panel types, under the button.
+                RoostIconButton {
+                    objectName: "panelSplit"
+                    x: root.buttonStep
+                    visible: !root.narrow && root.active
+                    focusPolicy: Qt.NoFocus
+                    tip: "Split with…"
+                    // Tabler Icons, icons/outline/layout-columns.svg (THIRD_PARTY_LICENSES).
+                    paths: '<path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"/><path d="M12 4l0 16"/>'
+                    onClicked: root.slot.splitRequested(this)
+                }
+
                 RoostIconButton {
                     objectName: "panelMenuButton"
-                    x: 0
+                    x: root.narrow ? 0 : 2 * root.buttonStep
                     visible: root.active
                     focusPolicy: Qt.NoFocus
                     tip: "Panel menu"
@@ -106,7 +164,7 @@ Item {
                 // panel cannot be closed: the button is off).
                 RoostIconButton {
                     objectName: "panelClose"
-                    x: Roost.theme.iconButtonSize + Roost.theme.spaceSmall
+                    x: root.narrow ? root.buttonStep : 3 * root.buttonStep
                     visible: root.active
                     enabled: root.slot.canClose
                     focusPolicy: Qt.NoFocus
