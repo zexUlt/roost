@@ -1111,6 +1111,11 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
         // A warm chat is brought up to date by the open that wakes it.
         if (chat->Opens > 0) {
             ApplyListing(*chat, Find(Listing_, id));
+            // A request that came while the session was away.
+            if (chat->Present && Held_.contains(chat->TranscriptId)) {
+                AdoptHeld(*chat);
+                PublishStatus(*chat);
+            }
         }
     }
     ApplyListingToHeld(run);
@@ -1131,8 +1136,9 @@ void ChatSessions::ApplyListingToHeld(unsigned long long run) {
         held->Known = true;
         if (DialogOpen(found->WaitingFor, found->Status)) {
             held->Dialog.Seen = true;
-        } else if (held->Dialog.Seen) {
-            // Answered in the terminal: the hook waits for nothing now.
+        } else if (held->Dialog.Seen || run > held->Run) {
+            // Answered in the terminal, or a listing that began after the
+            // request shows no dialog: the hook waits for nothing now.
             ended.push_back(transcript);
         }
     }
@@ -1309,7 +1315,17 @@ bool ChatSessions::Close(const QString& id) {
     }
     Chat& chat = *open;
     if (chat.Opens == 1) {
-        // The last close: the card ends while the chat still publishes.
+        // The last close: the card goes back to the held requests, where the
+        // next open finds it; no card for a session that is gone.
+        if (chat.Dialog && chat.Present && IsTranscriptId(chat.TranscriptId)) {
+            EndHeld(chat.TranscriptId);
+            Held_[chat.TranscriptId] = std::make_unique<Held>(
+                Held{std::move(*chat.Dialog), true, Started_});
+            chat.Dialog.reset();
+            qInfo("claude-adapter: chat dialog of %s held: the chat closed",
+                  qUtf8Printable(chat.TranscriptId));
+            PublishStatus(chat);
+        }
         EndDialog(chat);
     }
     if (--chat.Opens > 0) {
@@ -1388,6 +1404,7 @@ void ChatSessions::EndDialog(Chat& chat) {
 void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
     const std::optional<QJsonObject> card = CardOfRequest(request);
     if (!card) {
+        qInfo("claude-adapter: chat dialog refused: no card for the request");
         reply(QJsonValue());
         return;
     }
