@@ -1363,35 +1363,37 @@ private slots:
         QCOMPARE(Commands(), (QStringList{sent, "stop " + GAMMA}));
     }
 
-    // The buttons of a row are on the row under the mouse and on the cursor
-    // row, and nowhere else.
-    void TheRowButtonsAreOnTheCursorRowAndTheRowUnderTheMouse() {
+    // The buttons of a row are on the row under the mouse and nowhere else:
+    // not on the open row and not on the cursor row.
+    void TheRowButtonsAreOnTheRowUnderTheMouseOnly() {
         Start();
         if (QTest::currentTestFailed()) {
             return;
         }
+        // Row 0 is the open one, the cursor is on row 1.
+        OpenRow(0);
+        // The open session took the keyboard to the terminal.
+        ListView()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
+        QCOMPARE(SelectedId(), ALPHA);
         LeaveTheList();
-        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(ButtonsShown(0), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(0), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(1), TIMEOUT_MS);
         QVERIFY(!ButtonsShown(2));
 
-        HoverRow(1);
-        QVERIFY(ButtonsShown(0));
-        QVERIFY(!ButtonsShown(2));
+        // The hover is the barrier: the rows were given their say by now.
+        HoverRow(2);
+        QVERIFY(!ButtonsShown(0));
+        QVERIFY(!ButtonsShown(1));
         // The buttons lie over the title line: they do not move the title.
-        QQuickItem* const title = InRow(1, "sessionTitle");
-        QQuickItem* const rename = InRow(1, "sessionRename");
-        QVERIFY(title != nullptr && rename != nullptr);
+        QQuickItem* const title = InRow(2, "sessionTitle");
+        QVERIFY(title != nullptr && InRow(2, "sessionRename") != nullptr);
         const qreal titleWidth = title->width();
         LeaveTheList();
-        QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(1), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(2), TIMEOUT_MS);
         QCOMPARE(title->width(), titleWidth);
-        HoverRow(1);
-
-        LeaveTheList();
-        QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(1), TIMEOUT_MS);
-        QVERIFY(ButtonsShown(0));
     }
 
     // The buttons and their cover stay on the title line: the second line of

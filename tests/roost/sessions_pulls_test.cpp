@@ -135,6 +135,78 @@ private:
             ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")));
     }
 
+    static QRectF SceneRect(QQuickItem* item) {
+        return item == nullptr
+                   ? QRectF()
+                   : QRectF(item->mapToScene(QPointF(0, 0)), item->size());
+    }
+
+    // The mark of the failing pull request in the row of ALPHA, the buttons
+    // of the row and their cover: with and without the pointer on the row,
+    // none of them reaches the mark. `shown` is the text of the mark, `full`
+    // the one a screen reader hears.
+    void CheckTheMarkBesideTheButtons(const QString& shown, const QString& full,
+                                      const QString& id = ALPHA) {
+        QQuickItem* const mark = Mark(id);
+        QVERIFY(mark != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
+        // "1 PR" alone is also the text before the checks are in: the
+        // colour is what tells the state arrived, so it is waited for first.
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("color").value<QColor>(),
+                                  Singleton_->theme()->stateFailed(),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), shown,
+                                  TIMEOUT_MS);
+        // The full text is what a screen reader hears, with or without words.
+        QAccessibleInterface* const accessible =
+            QAccessible::queryAccessibleInterface(mark);
+        QVERIFY(accessible != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(accessible->text(QAccessible::Name),
+                                  "Pull requests " + full, TIMEOUT_MS);
+        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(id)));
+        QVERIFY(row != nullptr);
+        const auto part = [&](const char* name) {
+            return row->findChild<QQuickItem*>(name);
+        };
+        const auto checkApart = [&] {
+            const QRectF markRect = SceneRect(mark);
+            QVERIFY(!markRect.isEmpty());
+            for (const char* name : {"sessionActionsCover", "sessionActions",
+                                     "sessionRename", "sessionDelete"}) {
+                const QRectF rect = SceneRect(part(name));
+                QVERIFY2(!rect.isEmpty(), name);
+                QVERIFY2(!rect.intersects(markRect), name);
+                QVERIFY2(rect.right() <= markRect.left(), name);
+            }
+            // The mark stands at the right edge of the row, hovered or not.
+            const QQuickItem* const edge = row;
+            const qreal margin = edge->property("isUnread").toBool() ? 30 : 12;
+            QCOMPARE(markRect.right(), SceneRect(row).right() - margin);
+        };
+        // No pointer on the row: no buttons, and the mark stays where it is.
+        QTest::mouseMove(Window(),
+                         QPoint(Window()->width() - 1, Window()->height() - 1));
+        QTRY_VERIFY_WITH_TIMEOUT(!part("sessionActions")->isVisible(),
+                                 TIMEOUT_MS);
+        checkApart();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QRectF placed = SceneRect(mark);
+        QTest::mouseMove(Window(), row->mapToScene(QPointF(row->width() / 2,
+                                                           row->height() / 2))
+                                       .toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(part("sessionActions")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(part("sessionActionsCover")->isVisible());
+        checkApart();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(SceneRect(mark), placed);
+        QCOMPARE(mark->property("text").toString(), shown);
+    }
+
     QQuickItem* Mark(const QString& id) {
         QQuickItem* row = nullptr;
         const bool found = QTest::qWaitFor(
@@ -283,14 +355,14 @@ private:
     }
 
     // The first session has these pull requests among its children.
-    bool Children(const QJsonArray& children) {
+    bool Children(const QJsonArray& children, const QString& id = ALPHA) {
         QFile fake(QStringLiteral(FAKE_GH_PATH));
         if (!fake.open(QIODevice::ReadOnly) ||
             !QDir().mkpath(Dir_->filePath("bin")) ||
             !WriteFile(Dir_->filePath("bin/gh"), fake.readAll(), true) ||
-            !QDir().mkpath(Dir_->filePath("jobs/" + ALPHA)) ||
+            !QDir().mkpath(Dir_->filePath("jobs/" + id)) ||
             !WriteFile(
-                Dir_->filePath("jobs/" + ALPHA + "/state.json"),
+                Dir_->filePath("jobs/" + id + "/state.json"),
                 QJsonDocument(QJsonObject{{"children", children}}).toJson())) {
             return false;
         }
@@ -509,6 +581,65 @@ private slots:
                                  .toReal();
         QCOMPARE(mark->x() + mark->width(),
                  mark->parentItem()->width() - margin);
+    }
+
+    // A wide list: the mark has its words, and the buttons of the hovered row
+    // stay right of it.
+    void TheMarkKeepsItsWordsInAWideListAndTheButtonsStandBesideIt() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        CheckTheMarkBesideTheButtons("1 PR \u00b7 1 failing",
+                                     "1 PR \u00b7 1 failing");
+    }
+
+    // The list at its minimum width has no room for the words beside the
+    // buttons: the mark drops them, its colour says the state, and the
+    // buttons do not cover it. Whether the words fit depends on the font, so
+    // the case first proves from the real geometry that they cannot: the row
+    // is unread (the dot takes 14 px more) at the minimum width, and the
+    // mark's own text is measured.
+    void TheMarkOfANarrowListIsTheCountInTheColourOfTheWorstState() {
+        QJsonArray children;
+        for (int number = 100; number < 200; ++number) {
+            children.append(PutPull(number, "r", "OPEN", Failed()));
+        }
+        // BETA is unread (the fake claude says it waits): its dot takes 14 px
+        // more of the row.
+        Boot(4, FAKE_CLAUDE, false, [&] {
+            return QDir().mkpath(Dir_->filePath("config")) &&
+                   WriteFile(Dir_->filePath("config/sessions.json"),
+                             QJsonDocument(
+                                 QJsonObject{
+                                     {"version", 1},
+                                     {"unread", QJsonArray{"claude/" + BETA}}})
+                                 .toJson()) &&
+                   Children(children, BETA);
+        });
+        QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
+        Window()->resize(Window()->width() / 6, Window()->height());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            PanelOf(LIST)->width(),
+            PanelOf(LIST)->property("minimumWidth").toReal(), TIMEOUT_MS);
+        QQuickItem* const mark = Mark(BETA);
+        QVERIFY(mark != nullptr);
+        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(BETA)));
+        QVERIFY(row != nullptr);
+        // The lines of the row stand 36 px from the left and 12 from the right
+        // (26 with the dot of an unread one); the short form is taken when
+        // less than 60 px of the title is left beside the full mark and 8 px.
+        const QString full = QStringLiteral("100 PR \u00b7 100 failing");
+        const auto titleRoom = [&] {
+            const qreal lines = row->width() - 36 -
+                                (row->property("isUnread").toBool() ? 26 : 12);
+            const QFontMetricsF metrics(mark->property("font").value<QFont>());
+            return lines - metrics.horizontalAdvance(full) - 8;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(row->property("isUnread").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY2(QTest::qWaitFor([&] { return titleRoom() < 60; }, TIMEOUT_MS),
+                 qPrintable("the full text fits: room for the title " +
+                            QString::number(titleRoom()) + " px, row " +
+                            QString::number(row->width()) + " px"));
+        CheckTheMarkBesideTheButtons("100 PR", full, BETA);
     }
 
     void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {
