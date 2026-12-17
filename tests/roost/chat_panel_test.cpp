@@ -2718,8 +2718,8 @@ private slots:
         QCOMPARE(smallBubble->height(), 20.0);
         // The big one is scaled to the column, 2:1 as the file.
         const qreal most = smallBubble->property("most").toDouble();
-        QCOMPARE(bigBubble->width(), most);
-        QCOMPARE(bigBubble->height(), most / 2);
+        QTRY_COMPARE_WITH_TIMEOUT(bigBubble->width(), most, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(bigBubble->height(), most / 2, TIMEOUT_MS);
         // A picture that is there is not also a text; one that is not gets
         // its text.
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -2731,6 +2731,79 @@ private slots:
                 }
                 return texts == 1;
             }(),
+            TIMEOUT_MS);
+    }
+
+    // A picture bigger than it is shown is decoded at the size it is shown
+    // (not kept whole), and a square one is capped in height with the aspect
+    // kept; the real 16-pixel picture of a typed message stays as it is.
+    void ABigPictureIsDecodedAtTheSizeItIsShown() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage big(4000, 4000, QImage::Format_RGB32);
+        big.fill(Qt::blue);
+        QVERIFY(big.save(dir.filePath("big.png"), "PNG"));
+        QFile real(dir.filePath("real.png"));
+        QVERIFY(real.open(QIODevice::WriteOnly));
+        // The picture of the real record typed_image_real.jsonl.
+        QFile record(QStringLiteral(FIXTURES_DIR) +
+                     "/claude_acp/typed_image_real.jsonl");
+        QVERIFY(record.open(QIODevice::ReadOnly));
+        const QByteArray data = QJsonDocument::fromJson(record.readLine())
+                                    .object()
+                                    .value("message")
+                                    .toObject()
+                                    .value("content")
+                                    .toArray()
+                                    .at(1)
+                                    .toObject()
+                                    .value("source")
+                                    .toObject()
+                                    .value("data")
+                                    .toString()
+                                    .toLatin1();
+        real.write(QByteArray::fromBase64(data));
+        real.close();
+        QJsonObject one = Message(0, "user", "[image]");
+        one.insert("imagePath", dir.filePath("big.png"));
+        QJsonObject two = Message(1, "user", "[image]");
+        two.insert("imagePath", dir.filePath("real.png"));
+        Boot({{"open", Result(Snapshot(QJsonArray{one, two}, "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 2, TIMEOUT_MS);
+        QQuickItem* bigPicture = nullptr;
+        QQuickItem* smallPicture = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                bigPicture = smallPicture = nullptr;
+                for (QQuickItem* picture : ItemsNamed("chatRowImage")) {
+                    if (picture->property("status").toInt() != 1 ||
+                        !picture->isVisible()) {
+                        continue;
+                    }
+                    (picture->property("natural").toSizeF().width() == 16
+                         ? smallPicture
+                         : bigPicture) = picture;
+                }
+                return bigPicture != nullptr && smallPicture != nullptr;
+            }(),
+            TIMEOUT_MS);
+        QCOMPARE(smallPicture->width(), 16.0);
+        QCOMPARE(smallPicture->height(), 16.0);
+        QCOMPARE(bigPicture->property("natural").toSizeF(), QSizeF(4000, 4000));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            bigPicture->height() < 4000 && bigPicture->height() > 0 &&
+                bigPicture->property("status").toInt() == 1,
+            TIMEOUT_MS);
+        QCOMPARE(bigPicture->width(), bigPicture->height());
+        // Decoded at about the size it is shown (the device pixel ratio is 1
+        // offscreen), not the 4000 pixels of the file.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            bigPicture->property("implicitHeight").toDouble() <=
+                bigPicture->height() + 1,
             TIMEOUT_MS);
     }
 
@@ -2750,6 +2823,11 @@ private slots:
                                  TIMEOUT_MS);
         for (QQuickItem* bubble : ItemsNamed("chatRequestBubble")) {
             QVERIFY(!bubble->isVisible());
+            // The row has no height and nothing in it takes focus: the feed
+            // moves by scrolling and by the tool pills (Tab), not by rows, so
+            // there is no step on it.
+            QCOMPARE(bubble->parentItem()->height(), 0.0);
+            QVERIFY(!bubble->parentItem()->activeFocusOnTab());
         }
     }
 

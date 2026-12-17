@@ -1420,24 +1420,46 @@ FocusScope {
                                 y: userRow.gap
                                 x: feed.columnLeft + feed.column - 8 - width
                                 visible: !userRow.blank
+                                // The widest a picture is: the column, and 28 rows.
+                                readonly property real pictureMost: Math.min(most, Roost.theme.rowHeight * 28)
                                 // A picture fills its bubble; the text has room round it.
                                 width: userRow.pictureShown ? userImage.width : Math.min(most, userText.implicitWidth + 2 * pad)
                                 height: userRow.pictureShown ? userImage.height : userText.implicitHeight + 2 * pad
                                 radius: Roost.theme.bubbleRadius
                                 color: Roost.theme.promptBackground
 
+                                // shortcut: the picture is not clipped to the
+                                // bubble's rounded corners. QtQuick.Effects
+                                // (MultiEffect/OpacityMask), the cheap way to
+                                // round an Image, is not in the Linux package
+                                // (see src/qml_api/Icon.qml); a square-cut
+                                // corner is the tradeoff until there is a
+                                // mask that does not need it.
                                 Image {
                                     id: userImage
 
+                                    // The size of the file, as it was when it was first read (a decode at a smaller size changes the implicit one).
+                                    property size natural: Qt.size(0, 0)
+                                    readonly property real naturalWidth: natural.width
+                                    readonly property real naturalHeight: natural.height
                                     // The picture as it is, scaled down to the column and to a height, the aspect kept.
-                                    readonly property real fit: implicitWidth > 0 ? Math.min(1, bubble.most / implicitWidth, Roost.theme.rowHeight * 14 / implicitHeight) : 0
+                                    readonly property real fit: naturalWidth > 0 ? Math.min(1, bubble.pictureMost / naturalWidth, Roost.theme.rowHeight * 14 / naturalHeight) : 0
                                     objectName: "chatRowImage"
                                     visible: userRow.pictureShown
                                     // A box of the size of a thumbnail until the file is read.
-                                    width: status === Image.Ready ? implicitWidth * fit : Roost.theme.rowHeight * 3
-                                    height: status === Image.Ready ? implicitHeight * fit : Roost.theme.rowHeight * 3
+                                    width: naturalWidth > 0 ? naturalWidth * fit : Roost.theme.rowHeight * 3
+                                    height: naturalWidth > 0 ? naturalHeight * fit : Roost.theme.rowHeight * 3
                                     asynchronous: true
                                     fillMode: Image.PreserveAspectFit
+                                    // A picture bigger than it is shown is decoded at the size it is shown (in device pixels); a smaller one as it is, for a size set up scales it up.
+                                    sourceSize: fit > 0 && fit < 1 ? Qt.size(naturalWidth * fit * Screen.devicePixelRatio, naturalHeight * fit * Screen.devicePixelRatio) : Qt.size(0, 0)
+                                    // A row that is reused for another file reads its size again.
+                                    onSourceChanged: natural = Qt.size(0, 0)
+                                    onStatusChanged: {
+                                        if (status === Image.Ready && naturalWidth === 0) {
+                                            natural = Qt.size(implicitWidth, implicitHeight);
+                                        }
+                                    }
                                     source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
                                     Accessible.name: "Image in the message"
                                 }
@@ -2503,7 +2525,7 @@ FocusScope {
                         fillMode: Image.PreserveAspectFit
                         sourceSize.height: height * 2
                         source: "data:" + thumb.modelData.mime + ";base64," + thumb.modelData.data
-                        Accessible.name: "Pasted image"
+                        Accessible.name: "Pasted image " + (thumb.index + 1) + " of " + root.images.length
                     }
 
                     RoostIconButton {

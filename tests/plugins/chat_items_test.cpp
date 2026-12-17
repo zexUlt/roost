@@ -38,6 +38,25 @@ QByteArray ReadFile(const QString& path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+// The base64 data of the picture of the real record typed_image_real.jsonl.
+QString RealPicture() {
+    const QJsonObject record =
+        QJsonDocument::fromJson(
+            ReadFile(Fixture("claude_acp/typed_image_real.jsonl"))
+                .split('\n')[0])
+            .object();
+    return record.value("message")
+        .toObject()
+        .value("content")
+        .toArray()
+        .at(1)
+        .toObject()
+        .value("source")
+        .toObject()
+        .value("data")
+        .toString();
+}
+
 // The stdout lines of a captured stream; each read ends with its response.
 std::vector<QList<QByteArray>> Reads(const QString& name) {
     std::vector<QList<QByteArray>> reads(1);
@@ -1415,7 +1434,9 @@ private slots:
         const QString path = directory.filePath("t.jsonl");
         const QJsonObject image{
             {"type", "image"},
-            {"source", QJsonObject{{"type", "base64"}, {"data", "AAAA"}}}};
+            {"source", QJsonObject{{"type", "base64"},
+                                   {"media_type", "image/png"},
+                                   {"data", RealPicture()}}}};
         WriteAll(
             path,
             Record({{"type", "attachment"},
@@ -1438,7 +1459,9 @@ private slots:
         list.SetQueued(prompts);
         for (const QJsonObject& content :
              {QJsonObject{{"type", "text"}, {"text", "Look."}},
-              QJsonObject{{"type", "image"}, {"data", "AAAA"}}}) {
+              QJsonObject{{"type", "image"},
+                          {"data", RealPicture()},
+                          {"mimeType", "image/png"}}}) {
             list.Apply({{"sessionUpdate", "user_message_chunk"},
                         {"content", content},
                         {"messageId", "source-q"}});
@@ -1519,6 +1542,7 @@ private slots:
         ChatList again = Parsed("user_blocks");
         again.ResolvePictures(directory.path() + "/session");
         QCOMPARE(again.Items()[1].value("imagePath").toString(), path);
+        QCOMPARE(again.PictureHashCount(), 0);
         QCOMPARE(
             QDir(directory.path() + "/session").entryList(QDir::Files).size(),
             1);
@@ -1549,6 +1573,138 @@ private slots:
                  "id=\"paste-1\">Neutral pasted text.</pasted_content "
                  "id=\"paste-1\">");
         QVERIFY(list->Items()[2].contains("imagePath"));
+    }
+
+    // The record of a picture pasted in the terminal and a text typed, as
+    // Claude Code writes it (typed_image_real): no source line, the text has
+    // the mark. The picture gets a file with its bytes, 0600, and the mark
+    // goes from the text. A reread (a list with no hashes) takes the same file
+    // by its name and size: it lists and hashes nothing.
+    void ATypedPictureOfARealRecordIsShownAndLosesItsMark() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString pictures = directory.path() + "/session";
+        ChatList list = Parsed("typed_image_real");
+        QCOMPARE(list.Items()[0].value("text").toString(),
+                 "[Image #1] Look at this");
+        QVERIFY(!list.Items()[1].contains("imagePath"));
+        list.ResolvePictures(pictures);
+        QCOMPARE(list.Items()[0].value("text").toString(), "Look at this");
+        const QString path = list.Items()[1].value("imagePath").toString();
+        QVERIFY(path.startsWith(pictures + "/"));
+        QVERIFY(path.endsWith(".png"));
+        QCOMPARE(ReadFile(path),
+                 QByteArray::fromBase64(RealPicture().toLatin1()));
+        QVERIFY(!(QFile::permissions(path) &
+                  (QFileDevice::ReadGroup | QFileDevice::ReadOther |
+                   QFileDevice::WriteGroup | QFileDevice::WriteOther)));
+        ChatList again = Parsed("typed_image_real");
+        again.ResolvePictures(pictures);
+        QCOMPARE(again.Items()[1].value("imagePath").toString(), path);
+        QCOMPARE(again.Items()[0].value("text").toString(), "Look at this");
+        QCOMPARE(again.PictureHashCount(), 0);
+        QCOMPARE(QDir(pictures).entryList(QDir::Files).size(), 1);
+    }
+
+    // A file that a crash cut short is not taken for the picture: the size is
+    // what it is told by, and the file is replaced whole.
+    void ATornFileOfThePictureIsWrittenAgain() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        ChatList first = Parsed("typed_image_real");
+        first.ResolvePictures(directory.path());
+        const QString path = first.Items()[1].value("imagePath").toString();
+        QFile torn(path);
+        QVERIFY(torn.resize(5));
+        ChatList list = Parsed("typed_image_real");
+        list.ResolvePictures(directory.path());
+        QCOMPARE(list.Items()[1].value("imagePath").toString(), path);
+        QCOMPARE(ReadFile(path),
+                 QByteArray::fromBase64(RealPicture().toLatin1()));
+        // Nothing is left of the write beside the file.
+        QCOMPARE(QDir(directory.path()).entryList(QDir::Files).size(), 1);
+    }
+
+    // The file is named for the media type of the picture.
+    void TheExtensionOfThePictureFileIsOfItsMediaType() {
+        const QMap<QString, QString> expected{{"image/png", ".png"},
+                                              {"image/jpeg", ".jpg"},
+                                              {"image/gif", ".gif"},
+                                              {"image/webp", ".webp"}};
+        for (auto it = expected.begin(); it != expected.end(); ++it) {
+            QTemporaryDir directory;
+            QVERIFY(directory.isValid());
+            ChatList list;
+            // shortcut: the bytes are the real png whatever the type says; no
+            // real record of a jpeg, gif or webp paste is at hand.
+            list.Apply({{"sessionUpdate", "user_message_chunk"},
+                        {"content", QJsonObject{{"type", "image"},
+                                                {"data", RealPicture()},
+                                                {"mimeType", it.key()}}},
+                        {"messageId", "m"}});
+            list.ResolvePictures(directory.path());
+            QVERIFY2(list.Items()[0]
+                         .value("imagePath")
+                         .toString()
+                         .endsWith(it.value()),
+                     qPrintable(it.key()));
+        }
+    }
+
+    // The marks of a message are cut one for each picture of it that has a
+    // path, and the text the person typed stays, a string that looks like a
+    // mark too.
+    void OnlyTheMarksOfThePicturesGo() {
+        const auto picture = [](const QString& data) {
+            return QJsonObject{
+                {"sessionUpdate", "user_message_chunk"},
+                {"content", QJsonObject{{"type", "image"},
+                                        {"data", data},
+                                        {"mimeType", "image/png"}}},
+                {"messageId", "m"}};
+        };
+        const auto text = [](const QString& words) {
+            return QJsonObject{
+                {"sessionUpdate", "user_message_chunk"},
+                {"content", QJsonObject{{"type", "text"}, {"text", words}}},
+                {"messageId", "m"}};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        {
+            // One picture: the first mark goes, the one the person typed after
+            // it stays.
+            ChatList list;
+            list.Apply(text("[Image #1] see [Image #3] too"));
+            list.Apply(picture(RealPicture()));
+            list.ResolvePictures(directory.path());
+            QCOMPARE(list.Items()[0].value("text").toString(),
+                     "see [Image #3] too");
+        }
+        {
+            // Two pictures, the first with no data (no path): its mark stays,
+            // the mark of the second goes.
+            ChatList list;
+            list.Apply(text("[Image #1] [Image #2] both"));
+            list.Apply(picture(QString()));
+            list.Apply(picture(RealPicture()));
+            list.ResolvePictures(directory.path());
+            QVERIFY(!list.Items()[1].contains("imagePath"));
+            QVERIFY(list.Items()[2].contains("imagePath"));
+            QCOMPARE(list.Items()[0].value("text").toString(),
+                     "[Image #1] both");
+        }
+        {
+            // A text of another message is not touched.
+            ChatList list;
+            QJsonObject other = text("[Image #1] mine");
+            other.insert("messageId", "n");
+            list.Apply(other);
+            list.Apply(picture(RealPicture()));
+            list.ResolvePictures(directory.path());
+            QCOMPARE(list.Items()[0].value("text").toString(),
+                     "[Image #1] mine");
+        }
     }
 
     // An image that no file matches costs one hash of each file, not one per
@@ -1584,21 +1740,24 @@ private slots:
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const QString path = directory.filePath("t.jsonl");
-        WriteAll(
-            path,
-            QueuedRecord(
-                "uuid-q",
-                QJsonArray{
-                    QJsonObject{{"type", "text"}, {"text", "Look."}},
-                    QJsonObject{{"type", "image"},
-                                {"source", QJsonObject{{"type", "base64"},
-                                                       {"data", "AAAA"}}}}}));
+        WriteAll(path,
+                 QueuedRecord(
+                     "uuid-q",
+                     QJsonArray{
+                         QJsonObject{{"type", "text"}, {"text", "Look."}},
+                         QJsonObject{{"type", "image"},
+                                     {"source",
+                                      QJsonObject{{"type", "base64"},
+                                                  {"media_type", "image/png"},
+                                                  {"data", RealPicture()}}}}}));
         QueuedPrompts scanner;
         const std::vector<QueuedPrompt>& prompts = scanner.Scan(path);
         QCOMPARE(prompts.size(), 1U);
         QCOMPARE(prompts[0].Blocks.size(), 2);
         const QJsonObject image = prompts[0].Blocks[1].toObject();
-        QCOMPARE(image, (QJsonObject{{"type", "image"}, {"data", "AAAA"}}));
+        QCOMPARE(image, (QJsonObject{{"type", "image"},
+                                     {"data", RealPicture()},
+                                     {"mimeType", "image/png"}}));
         ChatList list;
         list.SetQueued(prompts);
         list.FlushQueued();

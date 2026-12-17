@@ -51,3 +51,12 @@ digests are made up; `content` has the real form, a line `- <name>: <text>`
 for each skill. The first record is an initial listing, the second one a
 later one (`isInitial` false), the third one an initial one again. It is read
 by the backend itself, not by the adapter, so there is no `.updates.ndjson`.
+
+typed_image_real.jsonl is a real `user` record of Claude Code 2.1.346, captured
+from a session where a picture was pasted in the terminal and a text typed
+(`promptSource` "typed", an image block with base64 data, and no
+`[Image: source: ...]` line after it), then anonymized: the text is replaced,
+the picture is roost's 16-pixel icon, the paths and the ids are rewritten.
+typed_image_real.updates.ndjson is captured from that record by capture.py
+(the `typed_image_real` case reads the .jsonl as it is) with the adapter, like
+the others.

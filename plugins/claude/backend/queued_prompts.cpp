@@ -34,13 +34,12 @@ QJsonArray BlocksOf(const QJsonValue& prompt) {
             const QJsonObject object = block.toObject();
             const QString type = object.value(Key("type")).toString();
             QJsonObject kept{{Key("type"), type}};
-            const QString data = object.value(Key("source"))
-                                     .toObject()
-                                     .value(Key("data"))
-                                     .toString();
+            const QJsonObject source = object.value(Key("source")).toObject();
+            const QString data = source.value(Key("data")).toString();
             if (type == QStringLiteral("image") &&
                 data.size() <= MAX_PICTURE_BYTES * 4 / 3 + 4) {
                 kept.insert(Key("data"), data);
+                kept.insert(Key("mimeType"), source.value(Key("media_type")));
             }
             blocks.append(type == QStringLiteral("text") ? block
                                                          : QJsonValue(kept));

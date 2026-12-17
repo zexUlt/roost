@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QUuid>
 
 #include <algorithm>
@@ -17,6 +18,32 @@ namespace roost::claude {
 namespace {
 
 QString Key(const char* name) { return QString::fromLatin1(name); }
+
+// The extension of a picture file by its media type; a type that is not known
+// is a `.png` (the loader reads the bytes, not the name).
+QString PictureExtension(const QString& mime) {
+    if (mime == QStringLiteral("image/jpeg")) {
+        return QStringLiteral("jpg");
+    }
+    if (mime == QStringLiteral("image/gif")) {
+        return QStringLiteral("gif");
+    }
+    if (mime == QStringLiteral("image/webp")) {
+        return QStringLiteral("webp");
+    }
+    return QStringLiteral("png");
+}
+
+// Where a picture of these bytes is written: the name is of the bytes.
+QString PicturePath(const QString& directory, const QByteArray& sha1,
+                    const QString& extension) {
+    return directory + QLatin1Char('/') +
+           QUuid::createUuidV5(
+               QUuid(QStringLiteral("6b0d6a58-5c3b-4a53-9a51-3f2f5c1a7b11")),
+               sha1)
+               .toString(QUuid::WithoutBraces) +
+           QLatin1Char('.') + extension;
+}
 
 // Bytes one UTF-16 unit takes in JSON text: the UTF-8 of a unit of a surrogate
 // pair is half of 4, and the escapes are the ones QJsonDocument writes.
@@ -288,7 +315,9 @@ void ChatList::Evict() {
         OpenTools_.erase(last);
         ImageDigests_.erase(last);
         ImageBytes_.erase(last);
-        ImageText_.erase(last);
+        ImageMarks_.erase(last);
+        MarksRemoved_.erase(MarksRemoved_.lower_bound({last, 0}),
+                            MarksRemoved_.lower_bound({last + 1, 0}));
         Changed_.remove(last);
         Bytes_ -= Sizes_.front();
         Sizes_.pop_front();
@@ -368,38 +397,73 @@ void ChatList::SetPicture(std::int64_t seq, const QString& path) {
                                                              path);
     Replaced(seq);
     // The mark of the picture in the text of its message goes: the picture
-    // shows in the feed.
-    const auto text = ImageText_.find(seq);
-    if (text == ImageText_.end() || text->second < FirstSeq_) {
+    // shows in the feed. The n-th picture of a message has the n-th mark of
+    // the marks that are left in the text; the text after those is the
+    // person's, a string like a mark in it stays.
+    const auto mark = ImageMarks_.find(seq);
+    if (mark == ImageMarks_.end() || mark->second.Text < FirstSeq_ ||
+        MarksRemoved_.contains({mark->second.Text, mark->second.Index})) {
         return;
     }
-    QJsonObject& item =
-        Items_[static_cast<std::size_t>(text->second - FirstSeq_)];
+    const auto [textSeq, index] = mark->second;
+    qsizetype wanted = index;
+    for (auto it = MarksRemoved_.lower_bound({textSeq, 0});
+         it != MarksRemoved_.end() && it->first == textSeq &&
+         it->second < index;
+         ++it) {
+        --wanted;
+    }
+    QJsonObject& item = Items_[static_cast<std::size_t>(textSeq - FirstSeq_)];
     static const QRegularExpression MARK(
         QStringLiteral(R"(\[Image #\d+\]\s*)"));
     QString shown = item.value(Key("text")).toString();
-    if (const auto found = MARK.match(shown); found.hasMatch()) {
-        shown.remove(found.capturedStart(), found.capturedLength());
-        item.insert(Key("text"), shown.trimmed());
-        Replaced(text->second);
+    auto marks = MARK.globalMatch(shown);
+    for (; wanted > 0 && marks.hasNext(); --wanted) {
+        marks.next();
     }
+    if (!marks.hasNext()) {
+        return;
+    }
+    const auto found = marks.next();
+    shown.remove(found.capturedStart(), found.capturedLength());
+    item.insert(Key("text"), shown.trimmed());
+    MarksRemoved_.insert({textSeq, index});
+    Replaced(textSeq);
 }
 
 void ChatList::ResolvePictures(const QString& directory) {
-    // No image waits for its file: nothing to list.
-    const bool waiting =
-        std::ranges::any_of(ImageDigests_, [this](const auto& entry) {
-            const std::int64_t seq = entry.first;
-            return seq >= FirstSeq_ && seq < NextSeq_ &&
-                   !Items_[static_cast<std::size_t>(seq - FirstSeq_)].contains(
-                       Key("imagePath"));
-        });
-    if (!waiting) {
+    if (directory.isEmpty()) {
         ImageBytes_.clear();
         return;
     }
-    const QFileInfoList files =
-        QDir(directory).entryInfoList({QStringLiteral("*.png")}, QDir::Files);
+    // The file a write of these bytes made before (a reread of the transcript
+    // starts with no hashes): its name and size are all that is looked at.
+    bool listing = false;
+    for (const auto& [seq, digest] : ImageDigests_) {
+        if (seq < FirstSeq_ || seq >= NextSeq_ ||
+            Items_[static_cast<std::size_t>(seq - FirstSeq_)].contains(
+                Key("imagePath"))) {
+            continue;
+        }
+        const QFileInfo known(
+            PicturePath(directory, digest.Sha1, digest.Extension));
+        if (known.isFile() && !known.isSymLink() &&
+            known.size() == digest.Size) {
+            SetPicture(seq, known.filePath());
+        } else {
+            listing = true;
+        }
+    }
+    if (!listing) {
+        ImageBytes_.clear();
+        return;
+    }
+    // The extensions of PictureExtension; the cleanup of the files
+    // (RemoveGoneImages) knows them too.
+    const QFileInfoList files = QDir(directory).entryInfoList(
+        {QStringLiteral("*.png"), QStringLiteral("*.jpg"),
+         QStringLiteral("*.gif"), QStringLiteral("*.webp")},
+        QDir::Files);
     for (const auto& [seq, digest] : ImageDigests_) {
         if (seq < FirstSeq_ || seq >= NextSeq_) {
             continue;
@@ -409,7 +473,7 @@ void ChatList::ResolvePictures(const QString& directory) {
             continue;
         }
         for (const QFileInfo& file : files) {
-            if (file.size() != digest.first || file.isSymLink()) {
+            if (file.size() != digest.Size || file.isSymLink()) {
                 continue;
             }
             // shortcut: keyed by size and mtime, a rewrite within the same
@@ -426,7 +490,7 @@ void ChatList::ResolvePictures(const QString& directory) {
                                                    QCryptographicHash::Sha1)};
                 ++PictureHashCount_;
             }
-            if (cached.Digest != digest.second) {
+            if (cached.Digest != digest.Sha1) {
                 continue;
             }
             SetPicture(seq, file.filePath());
@@ -434,34 +498,29 @@ void ChatList::ResolvePictures(const QString& directory) {
         }
     }
     // No file has the bytes: write them, so the feed has the picture.
+    constexpr auto ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
     for (const auto& [seq, bytes] : ImageBytes_) {
         if (seq < FirstSeq_ || seq >= NextSeq_ ||
             Items_[static_cast<std::size_t>(seq - FirstSeq_)].contains(
-                Key("imagePath"))) {
+                Key("imagePath")) ||
+            !QDir().mkpath(directory, ownerOnly | QFileDevice::ExeOwner)) {
             continue;
         }
-        constexpr auto ownerOnly =
-            QFileDevice::ReadOwner | QFileDevice::WriteOwner;
-        const QString name =
-            QUuid::createUuidV5(
-                QUuid(QStringLiteral("6b0d6a58-5c3b-4a53-9a51-3f2f5c1a7b11")),
-                ImageDigests_[seq].second)
-                .toString(QUuid::WithoutBraces) +
-            QStringLiteral(".png");
-        const QString path = directory + QLatin1Char('/') + name;
-        if (!QDir().mkpath(directory, ownerOnly | QFileDevice::ExeOwner)) {
-            continue;
-        }
-        QFile out(path);
-        if (!QFileInfo::exists(path)) {
+        const ImageDigest& digest = ImageDigests_[seq];
+        const QString path =
+            PicturePath(directory, digest.Sha1, digest.Extension);
+        // A file of another size is a torn one (a crash in the middle of a
+        // write by a version that did not write atomically): it is replaced.
+        if (QFileInfo(path).size() != bytes.size()) {
+            QSaveFile out(path);
+            // The temporary file of QSaveFile is made 0600; the mode is set
+            // anyway, before the commit renames it into place.
             if (!out.open(QIODevice::WriteOnly) ||
                 !out.setPermissions(ownerOnly) ||
-                out.write(bytes) != bytes.size()) {
-                out.close();
-                QFile::remove(path);
+                out.write(bytes) != bytes.size() || !out.commit()) {
+                out.cancelWriting();
                 continue;
             }
-            out.close();
         }
         SetPicture(seq, path);
     }
@@ -578,7 +637,12 @@ void ChatList::Apply(const QJsonObject& update) {
     }
     if (isImageChunk) {
         ImagesWithoutPath_.push_back(NextSeq_);
-        ImageText_[NextSeq_] = TextMessage_ == messageOfChunk ? TextSeq_ : -1;
+        if (messageOfChunk != ImageCountMessage_) {
+            ImageCountMessage_ = messageOfChunk;
+            ImageCount_ = 0;
+        }
+        ImageMarks_[NextSeq_] = {TextMessage_ == messageOfChunk ? TextSeq_ : -1,
+                                 ImageCount_++};
         // The data of the adapter is `data` (base64); a too big one is no
         // sent picture.
         const QString data = content.value(Key("data")).toString();
@@ -587,7 +651,9 @@ void ChatList::Apply(const QJsonObject& update) {
             if (!bytes.isEmpty() && bytes.size() <= MAX_PICTURE_BYTES) {
                 ImageDigests_[NextSeq_] = {
                     bytes.size(),
-                    QCryptographicHash::hash(bytes, QCryptographicHash::Sha1)};
+                    QCryptographicHash::hash(bytes, QCryptographicHash::Sha1),
+                    PictureExtension(
+                        content.value(Key("mimeType")).toString())};
                 ImageBytes_[NextSeq_] = bytes;
             }
         }
