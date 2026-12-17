@@ -114,8 +114,10 @@ private:
     }
 
     // The fakes of both platforms: the one that is not run is no harm. Each
-    // records "$$" (the pid stays, exec) and its arguments, then waits; or, if
-    // the file die.once is there, deletes it and ends at once.
+    // records its arguments, then "$$" (the pid stays, exec), then waits; or,
+    // if the file die.once is there, deletes it and ends at once. Each record
+    // is one line in one write, and the pid goes last: a pid that is there
+    // means the arguments are.
     bool PutFakes() {
         const QString bin = Path("bin");
         if (!QDir().mkpath(bin)) {
@@ -129,8 +131,8 @@ private:
             const QString script =
                 QStringLiteral(
                     "#!/bin/sh\n"
-                    "echo \"$$\" >> '%1'\n"
                     "echo \"%3 $*\" >> '%2'\n"
+                    "echo \"$$\" >> '%1'\n"
                     "[ -e '%4' ] && { rm -f '%4'; exit 0; }\n"
                     "exec sleep 100000\n")
                     .arg(Path("hold.pids"), Path("hold.args"), program,
@@ -359,8 +361,6 @@ private slots:
         const qint64 first = Holds().first();
         QVERIFY(IsRunning(first));
 #ifdef Q_OS_MACOS
-        // The fake writes its pid first and its arguments after: the pid
-        // being there does not mean the arguments are.
         QTRY_COMPARE_WITH_TIMEOUT(
             Lines("hold.args"),
             (QStringList{QStringLiteral("caffeinate -i -w %1")
