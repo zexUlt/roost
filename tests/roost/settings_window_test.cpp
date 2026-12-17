@@ -6738,6 +6738,42 @@ private slots:
             (QJsonValue(QJsonArray{"alpha"})), TIMEOUT_MS);
     }
 
+    // roostd stored the write and went before it answered: the answer that
+    // the connection loss gives is of the old connection, so it shows no
+    // error, and the read finds the list stored. (The store is made by hand
+    // while roostd is down: the same file that the write would have made.)
+    void AWriteStoredBeforeRoostdWentShowsNoError() {
+        auto window = OpenAlphaAndBeta();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
+        QVERIFY(pid > 0);
+        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        QCOMPARE(::kill(pid, SIGSTOP), 0);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+        QVERIFY(window->Object->property("disabledWriteOpen").toBool());
+        QCOMPARE(::kill(pid, SIGKILL), 0);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["beta", "alpha"]}})"));
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("disabledWriteOpen").toBool() &&
+                window->Object->property("pendingDisabled").isNull() &&
+                window->Object->property("documentKnown").toBool() &&
+                PluginSwitch(*window, "alpha") != nullptr &&
+                !PluginSwitch(*window, "alpha")->property("checked").toBool(),
+            TIMEOUT_MS);
+        QCOMPARE(window->Object->property("error").toString(), QString());
+        QCOMPARE(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            (QJsonValue(QJsonArray{"beta", "alpha"})));
+    }
+
     // roostd restarted with the window open: the window reads `plugins.list`
     // again at the new connection, so the note that the change waits for a
     // restart goes without the window being opened again.

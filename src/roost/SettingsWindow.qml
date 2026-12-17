@@ -738,6 +738,9 @@ ApplicationWindow {
         }
         if (sameArgs(pendingDisabled, storedDisabled)) {
             pendingDisabled = null;
+            // The write was stored before the connection went: the error that
+            // its lost answer left (if it came in time to set one) is not true.
+            error = "";
         } else {
             writeDisabled();
         }
@@ -760,9 +763,10 @@ ApplicationWindow {
                 return;
             }
             disabledWriteOpen = false;
-            // The connection went with the write open: this answer may come
-            // before `connectedChanged`, so the click stays for the read at
-            // the new connection (`resendDisabled`).
+            // Guard, not an observed case: an error answer before
+            // `connectedChanged` (the answer is queued after `Disconnected`, so
+            // it has not been reproduced). The click stays for the read at the
+            // new connection (`resendDisabled`); `read()` keeps `pendingDisabled`.
             if (err && err.code === -32002) {
                 return;
             }
@@ -848,9 +852,15 @@ ApplicationWindow {
             }
             return;
         }
+        const generation = readGeneration;
         const answered = err => {
             if (done) {
                 done(err);
+            }
+            // The answer of a connection that went says nothing of the write
+            // that may have been stored: no error from it.
+            if (generation !== readGeneration) {
+                return;
             }
             error = err ? err.message : "";
             if (err) {
