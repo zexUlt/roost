@@ -326,6 +326,43 @@ private:
         return helper;
     }
 
+    // The helper for a request of a chat that is not open: the backend has
+    // taken it (it is held there), and the helper waits.
+    std::unique_ptr<QProcess> HeldHelper(const QJsonObject& request) {
+        const int before = Roostd_->Commands();
+        auto helper = StartHelper(Path("roostd.sock"), request);
+        if (!QTest::qWaitFor([&] { return Roostd_->Commands() > before; },
+                             TIMEOUT_MS)) {
+            return nullptr;
+        }
+        return helper;
+    }
+    // Opens the chat of s1 once the listing has it; the card of its status.
+    QJsonObject OpenedDialog() {
+        QJsonObject opened;
+        (void)QTest::qWaitFor(
+            [&] {
+                opened = Backend_.Run("claude.chat.open",
+                                      QJsonObject{{"session", "s1"}});
+                return opened.contains("result");
+            },
+            TIMEOUT_MS);
+        return opened.value("result")
+            .toObject()
+            .value("status")
+            .toObject()
+            .value("dialog")
+            .toObject();
+    }
+    // `claude agents` ran `count` more times: at least one run began after
+    // now and was applied.
+    bool WaitForListings(int count) {
+        const auto runs = [this] { return Calls().count("agents --json"); };
+        const qsizetype before = runs();
+        return QTest::qWaitFor([&] { return runs() >= before + count; },
+                               TIMEOUT_MS);
+    }
+
     // The person answers on the card; what the helper printed.
     QJsonObject Answer(QProcess& helper, const QJsonObject& answer) {
         const QJsonObject reply =
@@ -642,9 +679,9 @@ private slots:
         QVERIFY(helper->readAllStandardOutput().isEmpty());
     }
 
-    // The closed chat stays loaded (warm), but a dialog is of an open chat: the
-    // one that waited ended with the close, and a new request is no one's.
-    void AWarmChatHasNoDialog() {
+    // The chat that closed stays loaded (warm): the dialog of the old request
+    // ended with the close, and a new request waits for the chat to open.
+    void AWarmChatHoldsANewDialogUntilItOpens() {
         QVERIFY(OpenChat());
         const auto first =
             OpenDialog(Request("Bash", {{"command", "npm test"}}));
@@ -654,24 +691,69 @@ private slots:
                 .contains("result"));
         QVERIFY(Finished(*first));
         QVERIFY(first->readAllStandardOutput().isEmpty());
-        const auto second = StartHelper(Path("roostd.sock"),
-                                        Request("Bash", {{"command", "ls"}}));
-        QVERIFY(Finished(*second));
-        QCOMPARE(second->exitCode(), 0);
-        QVERIFY(second->readAllStandardOutput().isEmpty());
+        const auto second = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(second);
+        QVERIFY(second->state() == QProcess::Running);
         QVERIFY(Backend_.Dialog().isEmpty());
-        // Opened again, the chat has no card of the old dialog.
-        const QJsonObject reopened =
-            Backend_.Run("claude.chat.open", QJsonObject{{"session", "s1"}});
-        QVERIFY(reopened.contains("result"));
-        QVERIFY(!reopened.value("result")
-                     .toObject()
-                     .value("status")
-                     .toObject()
-                     .contains("dialog"));
+        const QJsonObject card = OpenedDialog();
+        QCOMPARE(card.value("summary").toString(), QString("ls"));
+        QVERIFY(
+            Backend_
+                .Run("claude.chat.answer",
+                     QJsonObject{{"session", "s1"},
+                                 {"dialog", card.value("id")},
+                                 {"answer", QJsonObject{{"choice", "allow"}}}})
+                .contains("result"));
+        QVERIFY(Finished(*second));
+        QCOMPARE(
+            Decision(QJsonDocument::fromJson(second->readAllStandardOutput())
+                         .object())
+                .value("behavior")
+                .toString(),
+            QString("allow"));
     }
 
-    // A request of a session with no open chat is no one's: no output, at once.
+    // A chat that was never opened holds the request the same way.
+    void ARequestOfANeverOpenedChatAppearsWhenItOpens() {
+        QVERIFY(StartBackend());
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(helper->state() == QProcess::Running);
+        QCOMPARE(OpenedDialog().value("summary").toString(), QString("ls"));
+    }
+
+    // The terminal answered while no chat was open: the listing no longer
+    // shows the dialog, and the helper gets no decision.
+    void AHeldRequestEndsWhenTheListingNoLongerShowsTheDialog() {
+        QVERIFY(StartBackend());
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(WaitForListings(2));
+        QVERIFY(helper->state() == QProcess::Running);
+        Agents(Entry("working"));
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+    }
+
+    // The session leaves the listing: nothing is left to answer.
+    void AHeldRequestEndsWhenTheSessionDisappears() {
+        QVERIFY(StartBackend());
+        const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
+        QVERIFY(helper);
+        QVERIFY(WaitForListings(2));
+        QVERIFY(helper->state() == QProcess::Running);
+        QJsonObject other = Entry("working");
+        other.insert("id", "s2");
+        other.insert("sessionId", "22222222-2222-4222-8222-222222222222");
+        Agents(other);
+        QVERIFY(Finished(*helper));
+        QCOMPARE(helper->exitCode(), 0);
+        QVERIFY(helper->readAllStandardOutput().isEmpty());
+    }
+
+    // A request of a session that the listing does not have is no one's: no
+    // output once a listing shows that.
     void ARequestOfAnotherSessionGetsNoOutput() {
         QVERIFY(OpenChat());
         QJsonObject request = Request("Bash", {{"command", "ls"}});
