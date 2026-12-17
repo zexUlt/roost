@@ -392,6 +392,8 @@ private slots:
             "ROOST_SESSION_CWD ROOST_STATE ROOST_MESSAGE ROOST_DETAIL; do "
             "printf '%s=%s\\n' "
             "\"$v\" \"${!v}\"; done > '%2/env.'\"$ROOST_SESSION_ID\"; cat > "
+            "'%2/stdin.'\"$ROOST_SESSION_ID\"'.tmp' && mv "
+            "'%2/stdin.'\"$ROOST_SESSION_ID\"'.tmp' "
             "'%2/stdin.'\"$ROOST_SESSION_ID\"");
         PutSettings({{"commands",
                       QJsonArray{QJsonObject{{"name", "rec"},
@@ -480,7 +482,9 @@ private slots:
             "'%1/detail.'\"$ROOST_SESSION_ID\"; "
             "printf '%s' \"$ROOST_MESSAGE\" > "
             "'%1/message.'\"$ROOST_SESSION_ID\"; "
-            "cat > '%1/stdin.'\"$ROOST_SESSION_ID\"");
+            "cat > '%1/stdin.'\"$ROOST_SESSION_ID\"'.tmp' && mv "
+            "'%1/stdin.'\"$ROOST_SESSION_ID\"'.tmp' "
+            "'%1/stdin.'\"$ROOST_SESSION_ID\"");
         PutSettings({{"events", QJsonArray{"blocked", "done", "failed"}},
                      {"commands",
                       QJsonArray{QJsonObject{
@@ -660,6 +664,8 @@ private slots:
             "\"$ROOST_SESSION_TITLE\" > '%2/title.'\"$ROOST_SESSION_ID\"; "
             "printf '%s' \"$ROOST_SESSION_CWD\" > '%2/cwd'; printf '%s' "
             "\"$ROOST_MESSAGE\" > '%2/message.'\"$ROOST_SESSION_ID\"; cat > "
+            "'%2/stdin.'\"$ROOST_SESSION_ID\"'.tmp' && mv "
+            "'%2/stdin.'\"$ROOST_SESSION_ID\"'.tmp' "
             "'%2/stdin.'\"$ROOST_SESSION_ID\"");
         PutSettings({{"commands",
                       QJsonArray{QJsonObject{{"name", "rec"},
@@ -899,7 +905,7 @@ private slots:
 
         const QString run = QStringLiteral(
             "echo \"$ROOST_EVENT|$ROOST_MESSAGE|$ROOST_SESSION_ID\" >> '%1'; "
-            "cat > '%2'");
+            "cat > '%2.tmp' && mv '%2.tmp' '%2'");
         PutSettings({{"commands",
                       QJsonArray{QJsonObject{{"name", "a"},
                                              {"run", run.arg(Path("a.log"),

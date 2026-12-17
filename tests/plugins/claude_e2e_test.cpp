@@ -80,7 +80,7 @@ constexpr const char* FAKE_CLAUDE = R"sh(#!/bin/sh
 dir=$(dirname "$0")
 case "$1" in
 agents)
-  echo $PPID > "$dir/adapter.pid"
+  echo $PPID > "$dir/adapter.pid.tmp" && mv "$dir/adapter.pid.tmp" "$dir/adapter.pid"
   cat "$dir/agents.json"
   ;;
 attach)
