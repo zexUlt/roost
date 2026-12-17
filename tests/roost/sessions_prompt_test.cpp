@@ -71,7 +71,21 @@ private:
         return PanelOf(LIST)->property("promptKind").toString();
     }
 
-    QQuickItem* Field() { return Part("sessionsPromptInput"); }
+    // The field of the prompt: of the footer, or of the row for the rename.
+    QQuickItem* Field() {
+        if (PromptKind() != "rename") {
+            return Part("sessionsPromptInput");
+        }
+        QList<QQuickItem*> found;
+        Collect(ListView(), "sessionRenameInput", found);
+        // Every row has one; the row being edited shows its own.
+        for (QQuickItem* const field : found) {
+            if (field->isVisible()) {
+                return field;
+            }
+        }
+        return nullptr;
+    }
 
     // What the field holds.
     QString Typed() { return Field()->property("text").toString(); }
@@ -125,6 +139,10 @@ private:
         QCOMPARE(PromptKind(), QString());
         QVERIFY(!Part("sessionsPrompt")->isVisible());
         QVERIFY(ListView()->hasActiveFocus());
+        // No hidden field keeps the keyboard: it would take the keys of the
+        // list for typing.
+        QVERIFY(!Window()->activeFocusItem()->flags().testFlag(
+            QQuickItem::ItemAcceptsInputMethod));
     }
 
     // The items below `item` with the object name, by their visual parents:
@@ -444,6 +462,10 @@ private slots:
 
         PressListCommand(Qt::Key_E);
         QCOMPARE(PromptKind(), QString("rename"));
+        // The field is on the row, not in the footer.
+        QVERIFY(Field() != nullptr);
+        QVERIFY(ListView()->isAncestorOf(Field()));
+        QVERIFY(!Part("sessionsPrompt")->isVisible());
         QVERIFY(Field()->hasActiveFocus());
         QCOMPARE(Typed(), ALPHA_TITLE);
         ClearField();
@@ -522,7 +544,7 @@ private slots:
         QVERIFY(StoredSection("names").isEmpty());
         // The keyboard is back on the list: j moves.
         PressListCommand(Qt::Key_J);
-        QCOMPARE(Cursor(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(Cursor(), 1, TIMEOUT_MS);
     }
 
     void ThePromptKeepsItsTargetAcrossAPoll() {

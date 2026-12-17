@@ -171,8 +171,20 @@ private:
         return false;
     }
 
+    // The rows are made by the view, so the field of a row is found by the
+    // visual tree, not as a child of the panel.
     QQuickItem* Part(const QString& name) {
-        return PanelOf(LIST)->findChild<QQuickItem*>(name);
+        if (auto* const item = PanelOf(LIST)->findChild<QQuickItem*>(name)) {
+            return item;
+        }
+        QQuickItem* first = nullptr;
+        for (QQuickItem* const item : ItemsNamed(name)) {
+            if (item->isVisible()) {
+                return item;
+            }
+            first = first != nullptr ? first : item;
+        }
+        return first;
     }
 
     QString TextOf(const QString& name) {
@@ -191,6 +203,13 @@ private:
     }
 
     bool HelpOpen() { return PanelOf(LIST)->property("helpOpen").toBool(); }
+
+    // Typed text, as the keys of the US layout.
+    void Type(const QByteArray& text) {
+        for (const char letter : text) {
+            QTest::keyClick(Window(), letter);
+        }
+    }
 
     QString PromptKind() {
         return PanelOf(LIST)->property("promptKind").toString();
@@ -697,7 +716,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
         RunFromThePalette("sessions.rename");
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionRenameInput"),
                                  TIMEOUT_MS);
         Press(Qt::Key_Escape);
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
@@ -731,7 +750,7 @@ private slots:
 
         RunFromThePalette("sessions.rename");
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
-        QCOMPARE(TextOf("sessionsPromptInput"), ALPHA_TITLE);
+        QCOMPARE(TextOf("sessionRenameInput"), ALPHA_TITLE);
         Press(Qt::Key_Escape);
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
     }
@@ -805,7 +824,7 @@ private slots:
             // The field has the name the user gave, not the agent's title.
             QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"),
                                       TIMEOUT_MS);
-            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"), given,
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionRenameInput"), given,
                                       TIMEOUT_MS);
             Press(Qt::Key_Escape);
             QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
@@ -1043,19 +1062,20 @@ private slots:
               std::pair{QString("sessions.setCategory"),
                         QString("category")}}) {
             RunFromThePalette(name);
+            const QString input = kind == "rename"
+                                      ? QString("sessionRenameInput")
+                                      : QString("sessionsPromptInput");
             QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), kind, TIMEOUT_MS);
-            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
-                                     TIMEOUT_MS);
-            while (!TextOf("sessionsPromptInput").isEmpty()) {
+            QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard(input), TIMEOUT_MS);
+            while (!TextOf(input).isEmpty()) {
                 Press(Qt::Key_Backspace);
             }
             type();
-            QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"),
-                                      typed + "R", TIMEOUT_MS);
-            while (!TextOf("sessionsPromptInput").isEmpty()) {
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf(input), typed + "R", TIMEOUT_MS);
+            while (!TextOf(input).isEmpty()) {
                 Press(Qt::Key_Backspace);
             }
-            edit("sessionsPromptInput");
+            edit(input);
             nothingRan();
             QCOMPARE(PromptKind(), kind);
             Press(Qt::Key_Escape);
@@ -1088,6 +1108,9 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(TextOf(field), before + word, TIMEOUT_MS);
         };
         const auto eraseAndAskNothing = [&](const QString& field) {
+            // The name of a row is selected when the field opens: End puts the
+            // caret after it, and the word is added, not typed over it.
+            Press(Qt::Key_End);
             typeWord(field, " xy");
             const QString withWord = TextOf(field);
 #ifdef Q_OS_MACOS
@@ -1114,9 +1137,9 @@ private slots:
 
         RunFromThePalette("sessions.rename");
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionRenameInput"),
                                  TIMEOUT_MS);
-        eraseAndAskNothing("sessionsPromptInput");
+        eraseAndAskNothing("sessionRenameInput");
         Press(Qt::Key_Escape);
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
 
@@ -1368,8 +1391,8 @@ private slots:
         QVERIFY(ButtonsShown(0));
     }
 
-    // The rename button opens the field of the footer for its own row, not for
-    // the row under the cursor, and the name lands.
+    // The rename button opens the field in its own row, not in the row under
+    // the cursor, and the name lands.
     void TheRenameButtonOpensTheFieldOfItsRow() {
         Start();
         if (QTest::currentTestFailed()) {
@@ -1378,23 +1401,59 @@ private slots:
         HoverRow(1);
         ClickItem(InRow(1, "sessionRename"));
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
-                                 TIMEOUT_MS);
-        QCOMPARE(TextOf("sessionsPromptInput"), BETA_TITLE);
+        QQuickItem* const field = InRow(1, "sessionRenameInput");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(field->isVisible());
+        QVERIFY(InRow(0, "sessionRenameInput") == nullptr ||
+                !InRow(0, "sessionRenameInput")->isVisible());
+        // Not the field of the footer; the row has its height and no buttons.
+        QVERIFY(!Part("sessionsPrompt")->isVisible());
+        QVERIFY(!ButtonsShown(1));
+        QCOMPARE(field->property("text").toString(), BETA_TITLE);
+        QCOMPARE(field->property("selectedText").toString(), BETA_TITLE);
         QCOMPARE(CursorId(), ALPHA);
-        for (qsizetype i = TextOf("sessionsPromptInput").size(); i > 0; --i) {
-            Press(Qt::Key_Backspace);
-        }
-        for (const Qt::Key key : {Qt::Key_R, Qt::Key_E, Qt::Key_N, Qt::Key_A,
-                                  Qt::Key_M, Qt::Key_E, Qt::Key_D}) {
-            Press(key);
-        }
-        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"),
+        Type("renamed");
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
                                   QString("renamed"), TIMEOUT_MS);
         Press(Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Role(ViewRow(1), "title").toString(),
                                   QString("renamed"), TIMEOUT_MS);
+        QCOMPARE(Role(ViewRow(0), "title").toString(), ALPHA_TITLE);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // Esc and the loss of the focus put the title back; the keys of the list
+    // do not run while the name is typed.
+    void TheFieldOfARowCancelsAndTakesTheKeys() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        RunFromThePalette("sessions.rename");
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
+        QQuickItem* const field = InRow(0, "sessionRenameInput");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(field->property("text").toString(), ALPHA_TITLE);
+        // j and k are letters of the name, not moves of the cursor.
+        Type("jk");
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
+                                  QString("jk"), TIMEOUT_MS);
+        QCOMPARE(CursorId(), ALPHA);
+        Press(Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+        QCOMPARE(Role(ViewRow(0), "title").toString(), ALPHA_TITLE);
+
+        // A click on another row takes the keyboard: the edit is dropped.
+        RunFromThePalette("sessions.rename");
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            InRow(0, "sessionRenameInput")->hasActiveFocus(), TIMEOUT_MS);
+        Type("x");
+        ClickItem(RowItem(2));
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
         QCOMPARE(Role(ViewRow(0), "title").toString(), ALPHA_TITLE);
     }
 
