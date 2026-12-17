@@ -173,8 +173,9 @@ public:
 
     // Edits of a session {agent, id}; a session that is not listed (yet) is
     // fine. forget drops all the list knows of it after its deletion; reveal
-    // clears the query, shows the archive view the session is in, unfolds its
-    // category and puts the cursor on it (false if it is not listed).
+    // clears the query, shows the All tab and the archive view the session is
+    // in, unfolds its category and puts the cursor on it (false if it is not
+    // listed).
     Q_INVOKABLE void setCategory(const QVariant& ref, const QString& name);
     Q_INVOKABLE void rename(const QVariant& ref, const QString& name);
     Q_INVOKABLE void setArchived(const QVariant& ref, bool archived);

@@ -1280,8 +1280,10 @@ void SessionsListTest::
     env.Open({{"a"}, {"b"}, {"z"}}, Doc(WORK_AND_ALPHA, {"work"}));
     env.List.setArchived(Ref("b"), true);
     env.List.setQuery("z");
+    env.List.setTab("unread");
     QVERIFY(env.List.reveal(Ref("b")));
     QCOMPARE(env.List.query(), QString());
+    QCOMPARE(env.List.tab(), QString("all"));
     QVERIFY(env.List.viewArchive());
     QCOMPARE(Cur(env.List), Key("b"));
     QVERIFY(!env.List.reveal(Ref("missing")));

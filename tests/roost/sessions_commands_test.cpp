@@ -202,7 +202,18 @@ private:
     }
 
     QQuickItem* Part(const QString& name) {
-        return PanelOf(LIST)->findChild<QQuickItem*>(name);
+        if (auto* const item = PanelOf(LIST)->findChild<QQuickItem*>(name)) {
+            return item;
+        }
+        // The field of a row: the rows are made by the view.
+        QQuickItem* first = nullptr;
+        for (QQuickItem* const item : ItemsNamed(name)) {
+            if (item->isVisible()) {
+                return item;
+            }
+            first = first != nullptr ? first : item;
+        }
+        return first;
     }
 
     bool Shown(const QString& name) { return Part(name)->isVisible(); }
@@ -286,7 +297,10 @@ private:
             Q_ARG(QVariant, argument));
         return called ? returned : QVariant(QStringLiteral("not called"));
     }
-    bool Prompting() { return Shown("sessionsPrompt"); }
+    // The footer for a category, the row for a name.
+    bool Prompting() {
+        return !PanelOf(LIST)->property("promptKind").toString().isEmpty();
+    }
     QString PromptLabel() { return TextOf("sessionsPromptLabel"); }
     QString PromptText() { return TextOf("sessionsPromptInput"); }
 
@@ -1197,18 +1211,18 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             PanelOf(LIST)->property("promptKind").toString(), QString("rename"),
             TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionsPromptInput")->hasActiveFocus(),
+        QTRY_VERIFY_WITH_TIMEOUT(Part("sessionRenameInput")->hasActiveFocus(),
                                  TIMEOUT_MS);
         Type("do");
-        const QString typed = TextOf("sessionsPromptInput");
+        const QString typed = TextOf("sessionRenameInput");
         QVERIFY(typed.endsWith("do"));
 
         QVERIFY(Put("agents.json", AgentsWithStarted()));
         QTRY_VERIFY_WITH_TIMEOUT(Ids().contains(STARTED), TIMEOUT_MS);
         WAIT_FOR_EFFECTS();
 
-        QCOMPARE(TextOf("sessionsPromptInput"), typed);
-        QVERIFY(Part("sessionsPromptInput")->hasActiveFocus());
+        QCOMPARE(TextOf("sessionRenameInput"), typed);
+        QVERIFY(Part("sessionRenameInput")->hasActiveFocus());
         QVERIFY(SelectedId().isEmpty());
         QVERIFY(Calls().isEmpty());
         QCOMPARE(activated.count(), 0);
