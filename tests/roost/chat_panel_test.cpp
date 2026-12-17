@@ -2780,6 +2780,10 @@ private slots:
                 return smallBubble != nullptr && bigBubble != nullptr;
             }(),
             TIMEOUT_MS);
+        // QVERIFY does not tell the analyzer that the pointers are set.
+        if (smallBubble == nullptr || bigBubble == nullptr) {
+            QFAIL("The pictures are not found");
+        }
         // The small one at its own size, with no room round it.
         QCOMPARE(smallBubble->width(), 40.0);
         QCOMPARE(smallBubble->height(), 20.0);
@@ -2858,6 +2862,10 @@ private slots:
                 return bigPicture != nullptr && smallPicture != nullptr;
             }(),
             TIMEOUT_MS);
+        // QVERIFY does not tell the analyzer that the pointers are set.
+        if (smallPicture == nullptr || bigPicture == nullptr) {
+            QFAIL("The pictures are not found");
+        }
         QCOMPARE(smallPicture->width(), 16.0);
         QCOMPARE(smallPicture->height(), 16.0);
         QCOMPARE(bigPicture->property("natural").toSizeF(), QSizeF(4000, 4000));
