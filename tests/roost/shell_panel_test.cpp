@@ -16,6 +16,8 @@
 #include <QSaveFile>
 #include <QTest>
 
+#include <functional>
+
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
@@ -146,6 +148,24 @@ private:
         const auto* pane =
             terminal == nullptr ? nullptr : terminal->findChild<SessionPane*>();
         return pane == nullptr ? QString{} : Screen(pane->Session());
+    }
+
+    // An object of the shell panel of `instance`, looked up at the call: the
+    // layout can rebuild the panel between two waits, so a test keeps no
+    // pointer to it.
+    QObject* ShellChild(const QString& instance, const char* name) {
+        QQuickItem* panel = PanelByInstance(instance);
+        return panel == nullptr ? nullptr : panel->findChild<QObject*>(name);
+    }
+
+    bool ShellChildVisible(const QString& instance, const char* name) {
+        const QObject* child = ShellChild(instance, name);
+        return child != nullptr && child->property("visible").toBool();
+    }
+
+    QString DeadText(const QString& instance) {
+        const QObject* text = ShellChild(instance, "shellDeadText");
+        return text == nullptr ? QString{} : text->property("text").toString();
     }
 
     // The shell of the panel is open and shows its prompt.
@@ -589,13 +609,13 @@ private slots:
         QVERIFY(WriteFile(gate, "go"));
         QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 0, TIMEOUT_MS);
         ShowShellTab();
-        QQuickItem* const panel = PanelByInstance(FIRST);
-        QQuickItem* const bar = panel->findChild<QQuickItem*>("shellDeadBar");
-        QQuickItem* const text = panel->findChild<QQuickItem*>("shellDeadText");
-        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
-        QCOMPARE(text->property("text").toString(),
-                 QString("The shell exited with code 3. Press Enter to start "
-                         "a new shell."));
+        QTRY_VERIFY_WITH_TIMEOUT(ShellChildVisible(FIRST, "shellDeadBar"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            DeadText(FIRST),
+            QString("The shell exited with code 3. Press Enter to start a new "
+                    "shell."),
+            TIMEOUT_MS);
     }
 
     // The window restarts on the same roostd: the layout has the panel and
@@ -652,20 +672,22 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        QQuickItem* const panel = PanelByInstance(FIRST);
-        QQuickItem* const bar = panel->findChild<QQuickItem*>("shellDeadBar");
-        QQuickItem* const text = panel->findChild<QQuickItem*>("shellDeadText");
-        QVERIFY(!bar->isVisible());
+        QVERIFY(ShellChild(FIRST, "shellDeadBar") != nullptr);
+        QVERIFY(!ShellChildVisible(FIRST, "shellDeadBar"));
         const QString first = ShellId(FIRST);
         TypeLine(FIRST, "exit 3");
-        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
-        QCOMPARE(text->property("text").toString(),
-                 QString("The shell exited with code 3. Press Enter to start "
-                         "a new shell."));
+        QTRY_VERIFY_WITH_TIMEOUT(ShellChildVisible(FIRST, "shellDeadBar"),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            DeadText(FIRST),
+            QString("The shell exited with code 3. Press Enter to start a new "
+                    "shell."),
+            TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), "exit-line"));
 
         Press(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(!bar->isVisible() && ShellId(FIRST) != first,
+        QTRY_VERIFY_WITH_TIMEOUT(!ShellChildVisible(FIRST, "shellDeadBar") &&
+                                     ShellId(FIRST) != first,
                                  TIMEOUT_MS);
         WaitForShell(FIRST);
         if (QTest::currentTestFailed()) {
@@ -673,33 +695,45 @@ private slots:
         }
         ExpectDirectory(FIRST, WorkDirectory());
 
-        // Kill: the question first, Cancel changes nothing.
-        QObject* const dialog = panel->findChild<QObject*>("shellKillDialog");
-        auto click = [this](QQuickItem* item) {
-            QVERIFY(item != nullptr);
-            QTRY_VERIFY_WITH_TIMEOUT(
-                item->isVisible() && item->width() > 1 && item->height() > 1,
-                TIMEOUT_MS);
+        // Kill: the question first, Cancel changes nothing. Every item is
+        // looked up when it is used.
+        auto dialogButton = [this](const char* name) -> QObject* {
+            const QObject* dialog = ShellChild(FIRST, "shellKillDialog");
+            return dialog == nullptr ? nullptr
+                                     : dialog->findChild<QObject*>(name);
+        };
+        auto ready = [](QObject* object) {
+            const auto* item = qobject_cast<QQuickItem*>(object);
+            return item != nullptr && item->isVisible() && item->width() > 1 &&
+                   item->height() > 1;
+        };
+        // `find` looks the item up again on every try of the wait.
+        auto click = [this, &ready](const std::function<QObject*()>& find) {
+            QTRY_VERIFY_WITH_TIMEOUT(ready(find()), TIMEOUT_MS);
+            const auto* item = qobject_cast<QQuickItem*>(find());
             QTest::mouseClick(
                 Window(), Qt::LeftButton, Qt::NoModifier,
                 item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
                     .toPoint());
         };
-        click(panel->findChild<QQuickItem*>("shellKill"));
-        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(),
+        auto kill = [this] { return ShellChild(FIRST, "shellKill"); };
+        click(kill);
+        QTRY_VERIFY_WITH_TIMEOUT(ShellChildVisible(FIRST, "shellKillDialog"),
                                  TIMEOUT_MS);
-        click(dialog->findChild<QQuickItem*>("cancelButton"));
-        QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(),
+        click([&] { return dialogButton("cancelButton"); });
+        QTRY_VERIFY_WITH_TIMEOUT(!ShellChildVisible(FIRST, "shellKillDialog"),
                                  TIMEOUT_MS);
         QCOMPARE(ShellsRunning(), 1);
-        click(panel->findChild<QQuickItem*>("shellKill"));
-        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(),
+        click(kill);
+        QTRY_VERIFY_WITH_TIMEOUT(ShellChildVisible(FIRST, "shellKillDialog"),
                                  TIMEOUT_MS);
-        click(dialog->findChild<QQuickItem*>("confirmButton"));
+        click([&] { return dialogButton("confirmButton"); });
         QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 0, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
-        QVERIFY(text->property("text").toString().endsWith(
-            "Press Enter to start a new shell."));
+        QTRY_VERIFY_WITH_TIMEOUT(ShellChildVisible(FIRST, "shellDeadBar"),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DeadText(FIRST).endsWith("Press Enter to start a new shell."),
+            TIMEOUT_MS);
         // The panel stays: a killed shell is not a closed panel.
         QVERIFY(PanelByInstance(FIRST) != nullptr);
     }
