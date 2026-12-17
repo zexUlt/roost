@@ -24,6 +24,7 @@
 
 #include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/queued_prompts.hpp"
+#include "claude/backend/session_files.hpp"
 #include "claude/backend/status_line.hpp"
 #include "common/backend_process.hpp"
 
@@ -134,24 +135,6 @@ Page TakePage(const std::deque<QJsonObject>& items, std::int64_t before,
     }
     page.More = begin != items.begin();
     return page;
-}
-
-// What roost calls a path of a directory of projects/ of Claude Code: every
-// character that is no ASCII letter or digit becomes "-".
-QString MungedDirectory(const QString& cwd) {
-    QString result = cwd;
-    for (QChar& c : result) {
-        if (c.unicode() >= 128 || !c.isLetterOrNumber()) {
-            c = u'-';
-        }
-    }
-    return result;
-}
-
-bool IsTranscriptId(const QString& text) {
-    static const QRegularExpression PATTERN(
-        QStringLiteral(R"(\A[0-9A-Za-z_-]+\z)"));
-    return PATTERN.match(text).hasMatch();
 }
 
 unsigned long long InodeOf(const QString& path) {
@@ -272,6 +255,13 @@ std::expected<QString, QString> WritePicture(const QString& directory,
 constexpr qint64 MIN_WINDOW = 1000;
 constexpr qint64 MAX_WINDOW = 100'000'000;
 
+const Session* FindByTranscript(const std::vector<Session>& sessions,
+                                const QString& transcript) {
+    const auto it =
+        std::ranges::find(sessions, transcript, &Session::TranscriptId);
+    return it == sessions.end() ? nullptr : &*it;
+}
+
 const Session* Find(const std::vector<Session>& sessions, const QString& id) {
     const auto it = std::ranges::find(sessions, id, &Session::Id);
     return it == sessions.end() ? nullptr : &*it;
@@ -347,6 +337,15 @@ struct ChatSessions::Chat {
     // the chat and with the transcript.
     std::optional<qint64> HookWindow;
     QString HookModel;
+};
+
+// A dialog request of a session whose chat is not open. `Known`: a listing
+// has had the session; a session that is not in a listing of a run that
+// started after the request (`Run`) is one that never will be.
+struct ChatSessions::Held {
+    Chat::PendingDialog Dialog;
+    bool Known = false;
+    unsigned long long Run = 0;
 };
 
 ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
@@ -1091,10 +1090,60 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
         // A warm chat is brought up to date by the open that wakes it.
         if (chat->Opens > 0) {
             ApplyListing(*chat, Find(Listing_, id));
+            // A request that came while the session was away.
+            if (chat->Present && Held_.contains(chat->TranscriptId)) {
+                AdoptHeld(*chat);
+                PublishStatus(*chat);
+            }
         }
     }
+    ApplyListingToHeld(run);
     SyncWatcher();
     RemoveGoneImages();
+}
+
+void ChatSessions::ApplyListingToHeld(unsigned long long run) {
+    std::vector<QString> ended;
+    for (auto& [transcript, held] : Held_) {
+        const Session* found = FindByTranscript(Listing_, transcript);
+        if (found == nullptr) {
+            if (held->Known || run > held->Run) {
+                ended.push_back(transcript);
+            }
+            continue;
+        }
+        held->Known = true;
+        if (DialogOpen(found->WaitingFor, found->Status)) {
+            held->Dialog.Seen = true;
+        } else if (held->Dialog.Seen || run > held->Run) {
+            // Answered in the terminal, or a listing that began after the
+            // request shows no dialog: the hook waits for nothing now.
+            ended.push_back(transcript);
+        }
+    }
+    for (const QString& transcript : ended) {
+        EndHeld(transcript);
+    }
+}
+
+void ChatSessions::EndHeld(const QString& transcript) {
+    const auto it = Held_.find(transcript);
+    if (it == Held_.end()) {
+        return;
+    }
+    const Reply settle = std::move(it->second->Dialog.Settle);
+    Held_.erase(it);
+    settle(QJsonValue());
+}
+
+void ChatSessions::AdoptHeld(Chat& chat) {
+    const auto it = Held_.find(chat.TranscriptId);
+    if (it == Held_.end() || !chat.Present) {
+        return;
+    }
+    EndDialog(chat);
+    chat.Dialog = std::move(it->second->Dialog);
+    Held_.erase(it);
 }
 
 void ChatSessions::RemoveGoneImages() {
@@ -1191,6 +1240,7 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         }
     }
     Chat& chat = *slot;
+    AdoptHeld(chat);
     if (!Ready() || chat.Loaded || !IsTranscriptId(chat.TranscriptId)) {
         reply(OpenResult(chat));
         return;
@@ -1244,7 +1294,17 @@ bool ChatSessions::Close(const QString& id) {
     }
     Chat& chat = *open;
     if (chat.Opens == 1) {
-        // The last close: the card ends while the chat still publishes.
+        // The last close: the card goes back to the held requests, where the
+        // next open finds it; no card for a session that is gone.
+        if (chat.Dialog && chat.Present && IsTranscriptId(chat.TranscriptId)) {
+            EndHeld(chat.TranscriptId);
+            Held_[chat.TranscriptId] = std::make_unique<Held>(
+                Held{std::move(*chat.Dialog), true, Started_});
+            chat.Dialog.reset();
+            qInfo("claude-adapter: chat dialog of %s held: the chat closed",
+                  qUtf8Printable(chat.TranscriptId));
+            PublishStatus(chat);
+        }
         EndDialog(chat);
     }
     if (--chat.Opens > 0) {
@@ -1323,11 +1383,20 @@ void ChatSessions::EndDialog(Chat& chat) {
 void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
     const std::optional<QJsonObject> card = CardOfRequest(request);
     if (!card) {
+        qInfo("claude-adapter: chat dialog refused: no card for the request");
         reply(QJsonValue());
         return;
     }
     const QString transcript = request.value(Key("session_id")).toString();
-    for (auto& [id, chat] : Chats_) {
+    if (!IsTranscriptId(transcript)) {
+        qInfo(
+            "claude-adapter: chat dialog refused: the request has no "
+            "transcript id");
+        reply(QJsonValue());
+        return;
+    }
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    for (auto& [sessionId, chat] : Chats_) {
         if (chat->TranscriptId != transcript || chat->Opens <= 0 ||
             !chat->Present) {
             continue;
@@ -1336,14 +1405,29 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
         // one that the person answered in the terminal and the listing never
         // showed. Its helper gets no decision.
         EndDialog(*chat);
-        chat->Dialog = Chat::PendingDialog{
-            QUuid::createUuid().toString(QUuid::WithoutBraces), request, *card,
-            std::move(reply), DialogOpen(chat->WaitingFor, chat->Status)};
+        chat->Dialog =
+            Chat::PendingDialog{id, request, *card, std::move(reply),
+                                DialogOpen(chat->WaitingFor, chat->Status)};
+        qInfo("claude-adapter: chat dialog of %s shown in the open chat",
+              qUtf8Printable(transcript));
         PublishStatus(*chat);
         Host_.PollSoon();
         return;
     }
-    reply(QJsonValue());
+    // No open chat: the dialog waits for the chat to open. The terminal shows
+    // it meanwhile, and the listing ends the wait as it does for a chat.
+    const Session* found = FindByTranscript(Listing_, transcript);
+    EndHeld(transcript);
+    Held_[transcript] = std::make_unique<Held>(Held{
+        Chat::PendingDialog{
+            id, request, *card, std::move(reply),
+            found != nullptr && DialogOpen(found->WaitingFor, found->Status)},
+        found != nullptr, Started_});
+    qInfo("claude-adapter: chat dialog of %s held: %s",
+          qUtf8Printable(transcript),
+          found != nullptr ? "the chat is not open"
+                           : "the session is not in the listing yet");
+    Host_.PollSoon();
 }
 
 jsonrpc::Result ChatSessions::SetHookWindow(const QJsonObject& args) {

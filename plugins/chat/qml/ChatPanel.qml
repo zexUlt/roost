@@ -291,6 +291,11 @@ FocusScope {
                 Accessible.announce(noChat ? "This agent has no chat." : "Chat could not start: " + openError, Accessible.Assertive);
             } else {
                 model.applySnapshot(result);
+                // An ask made before the chat was open was refused: ask again.
+                if (input.text.startsWith("/")) {
+                    slashBegun = true;
+                    askCommands();
+                }
             }
         });
     }
@@ -309,6 +314,10 @@ FocusScope {
         noChat = false;
         actionError = "";
         sending = false;
+        // The commands are the session's own.
+        slashCommands = [];
+        slashBegun = false;
+        slashAsked++;
         // The pictures were pasted for this session, not for the next one.
         images = [];
         if (model !== null) {
@@ -425,6 +434,79 @@ FocusScope {
                 "columns": columns
             }, error => {});
         }
+    }
+
+    // The slash commands and skills of the session, [{name, description,
+    // hint?}], as the backend answered at the last `/` that began the input.
+    property var slashCommands: []
+    // Whether the input began with `/` at its last edit: the next `/` that
+    // begins it asks the backend again (its first answer may lack the
+    // adapter's built-ins, and nothing tells when they arrive).
+    property bool slashBegun: false
+    // The number of the last ask; an answer to an older one is dropped.
+    property int slashAsked: 0
+    // Esc closed the list; it stays closed until the next edit of the input.
+    property bool slashClosed: false
+    // The text after `/` up to the first space; null when the input is not a
+    // command name being typed (no `/` first, or a space already after it).
+    readonly property var slashQuery: {
+        const text = input.text;
+        return text.startsWith("/") && !/\s/.test(text) ? text.slice(1).toLowerCase() : null;
+    }
+    // The commands for the name typed so far: those it begins first, then
+    // those that hold its letters in order; the backend's order within each.
+    readonly property var slashMatches: {
+        const query = slashQuery;
+        if (query === null) {
+            return [];
+        }
+        const begins = [];
+        const holds = [];
+        for (const command of slashCommands) {
+            const name = command.name.toLowerCase();
+            if (name.startsWith(query)) {
+                begins.push(command);
+                continue;
+            }
+            let at = 0;
+            for (const letter of query) {
+                at = name.indexOf(letter, at) + 1;
+                if (at === 0) {
+                    break;
+                }
+            }
+            if (at > 0) {
+                holds.push(command);
+            }
+        }
+        return begins.concat(holds);
+    }
+    readonly property bool slashShown: feedShown && input.activeFocus && !slashClosed && slashMatches.length > 0
+
+    function askCommands() {
+        const ref = openedRef;
+        if (!ref) {
+            return;
+        }
+        const mine = ++slashAsked;
+        Roost.commands.run(ref.agent + ".chat.commands", {
+            "session": ref.id
+        }, (error, result) => {
+            if (mine !== slashAsked) {
+                return;
+            }
+            slashCommands = !error && result && Array.isArray(result.commands) ? result.commands.filter(command => typeof command.name === "string" && command.name !== "") : [];
+        });
+    }
+
+    // The text of the input changed: a new `/` at its start asks the backend.
+    function slashEdited() {
+        slashClosed = false;
+        const begins = input.text.startsWith("/");
+        if (begins && !slashBegun) {
+            askCommands();
+        }
+        slashBegun = begins;
     }
 
     function interrupt() {
@@ -2576,6 +2658,25 @@ FocusScope {
                 border.width: input.activeFocus ? Roost.theme.cursorRingWidth : 1
                 border.color: input.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
 
+                // The slash commands and skills for the name after `/`; the
+                // keys stay in the input (Keys of `input`), the list never
+                // takes the focus.
+                SuggestionPopup {
+                    id: slashPopup
+
+                    objectName: "chatSlashSuggestions"
+                    parent: field
+                    model: root.slashMatches
+                    textRole: "name"
+                    detailRole: "description"
+                    namePrefix: "/"
+                    visible: root.slashShown
+                    onPicked: name => {
+                        input.text = "/" + name + " ";
+                        input.cursorPosition = input.length;
+                    }
+                }
+
                 RowLayout {
                     id: inputRow
 
@@ -2623,8 +2724,16 @@ FocusScope {
                             // The frame is the field's.
                             background: null
 
-                            // Tab leaves the field (a TextArea would type a tab).
+                            onTextChanged: root.slashEdited()
+
+                            // Tab leaves the field (a TextArea would type a tab);
+                            // with a command chosen in the list it takes it.
                             Keys.onTabPressed: event => {
+                                if (root.slashShown && slashPopup.currentIndex >= 0) {
+                                    slashPopup.pick();
+                                    event.accepted = true;
+                                    return;
+                                }
                                 nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
                                 event.accepted = true;
                             }
@@ -2637,7 +2746,17 @@ FocusScope {
                                 if (input.inputMethodComposing) {
                                     return;
                                 }
-                                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                                const plain = (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier;
+                                if (root.slashShown && plain && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                                    slashPopup.move(event.key === Qt.Key_Down ? 1 : -1);
+                                    event.accepted = true;
+                                } else if (root.slashShown && plain && event.key === Qt.Key_Escape) {
+                                    root.slashClosed = true;
+                                    event.accepted = true;
+                                } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.slashShown && slashPopup.currentIndex >= 0 && !(event.modifiers & Qt.ShiftModifier)) {
+                                    slashPopup.pick();
+                                    event.accepted = true;
+                                } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
                                     root.send();
                                     event.accepted = true;
                                 } else if ((event.matches(StandardKey.Paste) || (Qt.platform.os === "linux" && event.key === Qt.Key_V && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier))) && ChatClipboard.hasImage()) {

@@ -60,3 +60,16 @@ the picture is roost's 16-pixel icon, the paths and the ids are rewritten.
 typed_image_real.updates.ndjson is captured from that record by capture.py
 (the `typed_image_real` case reads the .jsonl as it is) with the adapter, like
 the others.
+
+file_tools_real.jsonl is captured from a real session of Claude Code 2.1.346
+(no adapter, so no `.updates.ndjson`), anonymized: paths are
+/home/user/project and /home/user, everything else is verbatim, the
+timestamps are the real ones. Its 18 records are a Bash call that makes
+out/chart.csv and names it in its result (0-1), a Bash `cp icon.png
+out/shot.png` (2-3), a Write of notes.md that fails and the EnterWorktree
+results that follow (4-7), the Write that succeeds (8-9), a Read of an image
+that is not there (10-11), a Read of notes.md (12-13), a Glob `**/*.md`
+(14-15) and a Grep with a persisted large output (16-17). It is read by
+session_files_test and claude_chat_reader_test, which put the files of the
+records in a temp cwd with mtimes between the timestamps of a call and of its
+result. There is no real record of a successful Read of an image.

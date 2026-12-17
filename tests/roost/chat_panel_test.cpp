@@ -933,6 +933,73 @@ private:
                                  TIMEOUT_MS);
     }
 
+    // The answer of claude.chat.commands for the commands `names`, each with
+    // the description "About <name>".
+    static QJsonObject CommandsAnswer(const QStringList& names) {
+        QJsonArray commands;
+        for (const QString& name : names) {
+            commands.append(
+                QJsonObject{{"name", name}, {"description", "About " + name}});
+        }
+        return Result(QJsonObject{{"commands", commands}});
+    }
+
+    // The same names as the slash commands the panel keeps.
+    static QStringList SlashCommandNames(const QVariantList& commands) {
+        QStringList names;
+        for (const QVariant& command : commands) {
+            names.append(command.toMap().value("name").toString());
+        }
+        return names;
+    }
+
+    QObject* SlashPopup() {
+        return Panel() == nullptr
+                   ? nullptr
+                   : Panel()->findChild<QObject*>("chatSlashSuggestions");
+    }
+
+    bool SlashOpened() {
+        QObject* popup = SlashPopup();
+        return popup != nullptr && popup->property("opened").toBool();
+    }
+
+    // The names the list offers now.
+    QStringList SlashShown() {
+        QObject* popup = SlashPopup();
+        return popup == nullptr
+                   ? QStringList()
+                   : SlashCommandNames(popup->property("model").toList());
+    }
+
+    // The panel has the answer of the backend with `count` commands.
+    bool SlashAnswered(qsizetype count) {
+        return Panel() != nullptr &&
+               Panel()->property("slashCommands").toList().size() == count;
+    }
+
+    // The chat of the first session, the focus in the input, the backend
+    // answering the commands with `names`.
+    void BootSlash(const QStringList& names) {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())},
+              {"columns", Result(QJsonValue())},
+              {"commands", CommandsAnswer(names)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    static QStringList SlashNames() {
+        return {"Review", "compact", "doctor",
+                "config", "cost",    "reload-plugins"};
+    }
+
+    QString InputText() { return In("chatInput")->property("text").toString(); }
+
 private slots:
     // The window reads its own config and socket from the environment: the
     // case's directory, never the user's.
@@ -7103,6 +7170,340 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             In("chatInput")->property("text").toString(),
             QString("> Run:\n>\n> ```sh\n> make check\n> ```\n\n"), TIMEOUT_MS);
+    }
+
+    void SlashAtTheStartOfTheInputListsTheCommandsOfTheSession() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        QCOMPARE(SlashShown(), SlashNames());
+        QCOMPARE(Calls("commands").size(), 1);
+        QCOMPARE(Calls("commands").first().value("args").toObject(),
+                 (QJsonObject{{"session", ONE}}));
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("suggestionDetail").size(),
+                                  SlashNames().size(), TIMEOUT_MS);
+        QCOMPARE(ItemsNamed("suggestionDetail").first()->property("text"),
+                 QVariant("About Review"));
+        // The rows show the slash; the descriptions start at one x.
+        QStringList shown;
+        for (const QQuickItem* name : ItemsNamed("suggestionName")) {
+            shown.append(name->property("text").toString());
+        }
+        QStringList want;
+        for (const QString& name : SlashNames()) {
+            want.append("/" + name);
+        }
+        shown.sort();
+        want.sort();
+        QCOMPARE(shown, want);
+        const QList<QQuickItem*> details = ItemsNamed("suggestionDetail");
+        for (const QQuickItem* detail : details) {
+            QCOMPARE(detail->mapToScene(QPointF(0, 0)).x(),
+                     details.first()->mapToScene(QPointF(0, 0)).x());
+        }
+    }
+
+    void TheNameTypedFiltersPrefixMatchesBeforeSubsequenceOnes() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashAnswered(SlashNames().size()),
+                                 TIMEOUT_MS);
+        // "doctor" holds c, o in order but does not begin with them, so it
+        // comes after config and cost, which it precedes in the backend's list.
+        Type("co");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashShown(), (QStringList{"compact", "config", "cost", "doctor"}),
+            TIMEOUT_MS);
+        Type("m");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(), (QStringList{"compact"}),
+                                  TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(In("chatInput"), "clear"));
+        // Capitals match too.
+        Type("/RE");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(),
+                                  (QStringList{"Review", "reload-plugins"}),
+                                  TIMEOUT_MS);
+    }
+
+    void TheListIsHiddenByASpaceByNoMatchAndByLeavingTheSlash() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/co");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        Type(" ");
+        QTRY_VERIFY_WITH_TIMEOUT(!SlashOpened(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Backspace);
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        Type("zz");
+        QTRY_VERIFY_WITH_TIMEOUT(!SlashOpened(), TIMEOUT_MS);
+        QVERIFY(SlashShown().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(In("chatInput"), "clear"));
+        Type("a/");
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("a/"), TIMEOUT_MS);
+        QVERIFY(!SlashOpened());
+    }
+
+    void DownThenEnterInsertsTheCommandAndDoesNotSend() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/co");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown().size(), 4, TIMEOUT_MS);
+        // No row is chosen yet; Down chooses the first.
+        QCOMPARE(SlashPopup()->property("currentIndex").toInt(), -1);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashPopup()->property("currentIndex").toInt(), 0, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("/compact "),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!SlashOpened(), TIMEOUT_MS);
+        QVERIFY(In("chatInput")->hasActiveFocus());
+        Barrier();
+        QVERIFY(Calls("send").isEmpty());
+        // The text is a message now: Enter sends it.
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+    }
+
+    void TabInsertsTheChosenCommandAndUpGoesBack() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/co");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown().size(), 4, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTest::keyClick(Window(), Qt::Key_Up);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashPopup()->property("currentIndex").toInt(), 1, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("/config "), TIMEOUT_MS);
+        QVERIFY(In("chatInput")->hasActiveFocus());
+    }
+
+    void TabWithNoRowChosenLeavesTheInputAsBefore() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/co");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatInput")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QCOMPARE(InputText(), QString("/co"));
+    }
+
+    void EscClosesOnlyTheListUntilTheNextEdit() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/co");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!SlashOpened(), TIMEOUT_MS);
+        QCOMPARE(InputText(), QString("/co"));
+        QVERIFY(In("chatInput")->hasActiveFocus());
+        Barrier();
+        QVERIFY(!SlashOpened());
+        Type("m");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+    }
+
+    void EnterWithNoRowChosenSendsTheText() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/co");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("send").first().value("args").toObject().value("text"),
+                 QJsonValue("/co"));
+    }
+
+    void AClickOnARowInsertsTheCommand() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/co");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown().size(), 4, TIMEOUT_MS);
+        QQuickItem* list = nullptr;
+        QQuickItem* row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (list = ItemsNamed("suggestionList").value(0),
+             list != nullptr &&
+                 QMetaObject::invokeMethod(list, "itemAtIndex",
+                                           Q_RETURN_ARG(QQuickItem*, row),
+                                           Q_ARG(int, 1)) &&
+                 row != nullptr && row->height() > 0),
+            TIMEOUT_MS);
+        const QPointF center =
+            row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          center.toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("/config "), TIMEOUT_MS);
+        Barrier();
+        QVERIFY(Calls("send").isEmpty());
+    }
+
+    void EachNewSlashAsksTheBackendAgainButNotEachKey() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashAnswered(SlashNames().size()),
+                                 TIMEOUT_MS);
+        Type("co");
+        Barrier();
+        QCOMPARE(Calls("commands").size(), 1);
+        // The built-ins arrived at the backend after the first answer.
+        QStringList more = SlashNames();
+        more.append("model");
+        Answers({{"commands", CommandsAnswer(more)}});
+        QVERIFY(QMetaObject::invokeMethod(In("chatInput"), "clear"));
+        Type("/mo");
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("commands").size(), 2, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(), (QStringList{"model"}),
+                                  TIMEOUT_MS);
+    }
+
+    void AnotherSessionShowsItsOwnCommandsForTheSlashThatIsTyped() {
+        BootSlash(SlashNames());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(), SlashNames(), TIMEOUT_MS);
+        Answers({{"open", Result(Snapshot(Messages(10, 3), "idle"))},
+                 {"close", Result(QJsonValue())},
+                 {"commands", CommandsAnswer({"only-here", "other"})}});
+        Select(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open").size(), 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Model() != nullptr && Model()->property("loaded").toBool(),
+            TIMEOUT_MS);
+        // The input still begins with the slash: the list is the new one's,
+        // asked after the chat was open, without a new slash.
+        QCOMPARE(InputText(), QString("/"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashShown(), (QStringList{"only-here", "other"}), TIMEOUT_MS);
+    }
+
+    void ALongListScrollsToKeepTheChosenRowInView() {
+        QStringList names;
+        for (int number = 0; number < 30; ++number) {
+            names.append(
+                QStringLiteral("cmd%1").arg(number, 2, 10, QChar('0')));
+        }
+        BootSlash(names);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown().size(), 30, TIMEOUT_MS);
+        QQuickItem* list = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((list = ItemsNamed("suggestionList").value(0),
+                                  list != nullptr && list->height() > 0),
+                                 TIMEOUT_MS);
+        // Fewer than all the rows are in the list's height.
+        QVERIFY(list->property("contentHeight").toDouble() >
+                list->height() + 1);
+        QCOMPARE(list->property("contentY").toDouble(), 0.0);
+        for (int step = 0; step < 20; ++step) {
+            QTest::keyClick(Window(), Qt::Key_Down);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashPopup()->property("currentIndex").toInt(), 19, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                QQuickItem* row = nullptr;
+                if (!QMetaObject::invokeMethod(list, "itemAtIndex",
+                                               Q_RETURN_ARG(QQuickItem*, row),
+                                               Q_ARG(int, 19)) ||
+                    row == nullptr) {
+                    return false;
+                }
+                const qreal top = list->property("contentY").toDouble();
+                return top > 0 && row->y() >= top - 0.5 &&
+                       row->y() + row->height() <= top + list->height() + 0.5;
+            }(),
+            TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("/cmd19 "), TIMEOUT_MS);
+    }
+
+    void TheSlashListIsDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    // The list over the input with a row chosen, for a person to look at
+    // (ROOST_TEST_SNAPSHOTS names the directory).
+    void TheSlashListIsDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+            QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+            QFile file(Dir_->filePath("config/settings.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QJsonDocument(QJsonObject{{"theme", "test"}}).toJson());
+            file.close();
+        }
+        QJsonArray commands;
+        for (const auto& [name, text] :
+             {std::pair{"compact", "Clear history but keep a summary"},
+              std::pair{"config", "Open the settings"},
+              std::pair{"cost", "Show the token usage of the session"},
+              std::pair{"review",
+                        "Review a pull request for correctness, "
+                        "style and tests, line by line, and say "
+                        "what to change before it is merged"},
+              std::pair{"plugin:deploy:staging", "Deploy"}}) {
+            commands.append(QJsonObject{{"name", name}, {"description", text}});
+        }
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"columns", Result(QJsonValue())},
+              {"commands", Result(QJsonObject{{"commands", commands}})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        Type("/");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown().size(), 5, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashPopup()->property("currentIndex").toInt(), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("suggestionDetail").size(), 5,
+                                  TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(
+            Window(), QStringLiteral("slash-%1").arg(dark ? "dark" : "light")));
     }
 };
 

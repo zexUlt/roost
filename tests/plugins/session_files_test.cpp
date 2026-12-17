@@ -1,0 +1,467 @@
+// The files of a session (design.md §7, "Файлы сессии"): the paths that the
+// tool calls of its transcript name, kept if the file is there, under the cwd
+// and not older than the record. The records are those of
+// tests/fixtures/claude_acp/file_tools_real.jsonl, a real session of Claude
+// Code 2.1.346 (see the README there; the indexes below are of its lines),
+// with /home/user/project put at the cwd of the test and the files made with
+// mtimes between the timestamps of a call and of its result. A case that the
+// real session has no record for says so and names the real record that it
+// changes. The plan cases use plan_mode_real.jsonl, a captured session too.
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+
+#include <algorithm>
+#include <memory>
+
+#include "claude/backend/files_sessions.hpp"
+#include "claude/backend/session_files.hpp"
+
+using namespace roost::claude;
+
+namespace {
+
+QDateTime Time(int year) { return QDateTime(QDate(year, 1, 1), QTime(0, 0)); }
+
+using Replacements = QList<std::pair<QByteArray, QByteArray>>;
+
+}  // namespace
+
+class SessionFilesTest : public QObject {
+    Q_OBJECT
+
+private:
+    QString Cwd() const { return Root_->path() + "/project"; }
+    QString Elsewhere() const { return Root_->path() + "/elsewhere"; }
+    // The config dir of Claude Code of the test; its plans/ is the folder of
+    // the plans.
+    QString Config() const { return Root_->path() + "/config"; }
+    QString Plans() const { return Config() + "/plans"; }
+
+    void Make(const QString& path, const QDateTime& mtime = {}) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+        // Unflushed, the close would set the time over again.
+        QVERIFY(file.flush());
+        if (mtime.isValid()) {
+            QVERIFY(file.setFileTime(mtime, QFileDevice::FileModificationTime));
+        }
+    }
+
+    // The lines of file_tools_real.jsonl, with the cwd of the test.
+    QList<QByteArray> Lines() const {
+        QFile file(
+            QStringLiteral(FIXTURES_DIR "/claude_acp/file_tools_real.jsonl"));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QByteArray text = file.readAll();
+        text.replace("/home/user/project", Cwd().toUtf8());
+        QList<QByteArray> lines = text.split('\n');
+        lines.removeAll({});
+        return lines;
+    }
+
+    static QDateTime StampOf(const QByteArray& line) {
+        return QDateTime::fromString(QJsonDocument::fromJson(line)
+                                         .object()
+                                         .value("timestamp")
+                                         .toString(),
+                                     Qt::ISODateWithMs);
+    }
+
+    // The time between the records `call` and `result`: where a tool that
+    // ran between them writes its file.
+    QDateTime Between(int call, int result) const {
+        const QList<QByteArray> lines = Lines();
+        const QDateTime from = StampOf(lines.at(call));
+        const QDateTime to = StampOf(lines.at(result));
+        return from.addMSecs(from.msecsTo(to) / 2);
+    }
+
+    // The records first..last of the fixture, `changes` applied to their text.
+    void Feed(SessionFiles& files, int first, int last,
+              const Replacements& changes = {}) {
+        const QList<QByteArray> lines = Lines();
+        QVERIFY(lines.size() == 18);
+        for (int i = first; i <= last; ++i) {
+            QByteArray line = lines.at(i);
+            for (const auto& [from, to] : changes) {
+                line.replace(from, to);
+            }
+            files.Feed(line);
+        }
+    }
+
+    // Record `index` with the command of its Bash call changed.
+    QByteArray WithCommand(int index, const QString& command) const {
+        QJsonObject record =
+            QJsonDocument::fromJson(Lines().at(index)).object();
+        QJsonObject message = record.value("message").toObject();
+        QJsonArray content = message.value("content").toArray();
+        QJsonObject block = content.at(0).toObject();
+        QJsonObject input = block.value("input").toObject();
+        input.insert("command", command);
+        block.insert("input", input);
+        content.replace(0, block);
+        message.insert("content", content);
+        record.insert("message", message);
+        return QJsonDocument(record).toJson(QJsonDocument::Compact);
+    }
+
+    // Record `index` with the timestamp of record `like`: a record of the
+    // same shape at a later time.
+    QByteArray Restamped(const QByteArray& line, int like) const {
+        QJsonObject record = QJsonDocument::fromJson(line).object();
+        record.insert("timestamp", QJsonDocument::fromJson(Lines().at(like))
+                                       .object()
+                                       .value("timestamp"));
+        return QJsonDocument(record).toJson(QJsonDocument::Compact);
+    }
+
+    // `count` names that no file has, in a Bash command of record 2 put at
+    // the time of record `like`.
+    QByteArray ManyNames(int count, int like, const QString& prefix) const {
+        QString command;
+        for (int i = 0; i < count; ++i) {
+            command += QStringLiteral(" %1%2.png").arg(prefix).arg(i);
+        }
+        return Restamped(WithCommand(2, command), like);
+    }
+
+    // plan_mode_real.jsonl with the plans folder of the session put at `plans`.
+    void FeedPlan(SessionFiles& files, const QString& plans) {
+        QFile file(
+            QStringLiteral(FIXTURES_DIR "/claude_acp/plan_mode_real.jsonl"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray text = file.readAll();
+        text.replace("/home/user/.claude/plans", plans.toUtf8());
+        text.replace("/home/user/project", Cwd().toUtf8());
+        for (const QByteArray& line : text.split('\n')) {
+            if (!line.isEmpty()) {
+                files.Feed(line);
+            }
+        }
+    }
+
+    QStringList Names(const std::vector<SessionFile>& list) const {
+        QStringList names;
+        for (const SessionFile& file : list) {
+            names.append(file.Path.mid(QDir(Cwd()).canonicalPath().size() + 1));
+        }
+        names.sort();
+        return names;
+    }
+
+    std::unique_ptr<QTemporaryDir> Root_;
+
+private slots:
+    void init() {
+        Root_ = std::make_unique<QTemporaryDir>();
+        QVERIFY(Root_->isValid());
+    }
+
+    void cleanup() { qunsetenv("CLAUDE_CONFIG_DIR"); }
+
+    // The whole real session: the CSV that a Bash command redirects to and its
+    // result names, the copy, the Write of a document. icon.png, the source of
+    // the copy, was there long before; the Read, Glob and Grep results name
+    // files that are there, and none is listed.
+    void TheFilesOfTheRealSessionAreListed() {
+        Make(Cwd() + "/out/chart.csv", Between(0, 1));
+        Make(Cwd() + "/out/shot.png", Between(2, 3));
+        Make(Cwd() + "/notes.md", Between(8, 9));
+        Make(Cwd() + "/icon.png", Time(2020));
+        Make(Cwd() + "/docs/design/04-protocol.md");
+        Make(Cwd() + "/.claude/rules/docs.md");
+        SessionFiles files;
+        Feed(files, 0, 17);
+        QCOMPARE(Names(files.List(Cwd())),
+                 (QStringList{"notes.md", "out/chart.csv", "out/shot.png"}));
+    }
+
+    // The CSV is written between the call (0) and its result (1), so the
+    // mtime is older than the record of the result. Here the call does not
+    // name the file (record 0 with its command changed; the real one names
+    // out/chart.csv itself), only the result does.
+    void AFileOnlyTheResultNamesIsListed() {
+        Make(Cwd() + "/out/chart.csv", Between(0, 1));
+        SessionFiles files;
+        files.Feed(WithCommand(0, "mkdir -p out && make-chart"));
+        Feed(files, 1, 1);
+        QCOMPARE(Names(files.List(Cwd())), (QStringList{"out/chart.csv"}));
+    }
+
+    void ReadGlobAndGrepAreIgnored() {
+        Make(Cwd() + "/notes.md");
+        Make(Cwd() + "/icon.png");
+        Make(Cwd() + "/docs/design/04-protocol.md");
+        Make(Cwd() + "/.claude/rules/docs.md");
+        Make(Cwd() + "/samples/session-stats/README.en.md");
+        SessionFiles files;
+        // Read (failed), Read, Glob and Grep, with their results.
+        Feed(files, 10, 17);
+        QVERIFY(files.List(Cwd()).empty());
+    }
+
+    void AFileOlderThanTheRecordIsRejected() {
+        Make(Cwd() + "/icon.png", Time(2020));
+        Make(Cwd() + "/out/shot.png", Between(2, 3));
+        SessionFiles files;
+        Feed(files, 2, 3);
+        QCOMPARE(Names(files.List(Cwd())), (QStringList{"out/shot.png"}));
+    }
+
+    // The Write of notes.md (8-9) with its path changed: no real record has a
+    // path out of the cwd.
+    void APathOutsideTheCwdIsRejected() {
+        const QByteArray inside = Cwd().toUtf8() + "/notes.md";
+        Make(Elsewhere() + "/notes.md");
+        Make(Elsewhere() + "/secret.md");
+        QVERIFY(QDir().mkpath(Cwd()));
+        SessionFiles absolute;
+        Feed(absolute, 8, 9, {{inside, Elsewhere().toUtf8() + "/notes.md"}});
+        QVERIFY(absolute.List(Cwd()).empty());
+        SessionFiles dots;
+        Feed(dots, 8, 9, {{inside, Cwd().toUtf8() + "/../elsewhere/notes.md"}});
+        QVERIFY(dots.List(Cwd()).empty());
+        // The real records, with a symlink to a file out of the cwd.
+        QVERIFY(QFile::link(Elsewhere() + "/secret.md", Cwd() + "/notes.md"));
+        SessionFiles link;
+        Feed(link, 8, 9);
+        QVERIFY(link.List(Cwd()).empty());
+    }
+
+    void ADeletedFileDropsOut() {
+        Make(Cwd() + "/notes.md", Between(8, 9));
+        SessionFiles files;
+        Feed(files, 8, 9);
+        QCOMPARE(files.List(Cwd()).size(), 1U);
+        QVERIFY(QFile::remove(Cwd() + "/notes.md"));
+        QVERIFY(files.List(Cwd()).empty());
+    }
+
+    // The records of a real plan mode session (Claude Code 2.1.346,
+    // plan_mode_real.jsonl): the `plan_mode` attachment, the Write of the
+    // plan, its result and ExitPlanMode name the one plan file.
+    void APlanOfThePlansFolderIsListedAsAPlan() {
+        Make(Plans() + "/plan-how-to-add-vectorized-cook.md");
+        SessionFiles files;
+        FeedPlan(files, Plans());
+        const std::vector<SessionFile> list = files.List(Cwd(), Config());
+        QCOMPARE(list.size(), 1U);
+        QVERIFY(list[0].Plan);
+        QCOMPARE(QFileInfo(list[0].Path).fileName(),
+                 "plan-how-to-add-vectorized-cook.md");
+    }
+
+    // Only the attachment: the file comes later, and the list finds it.
+    void TheAttachmentAloneNamesThePlan() {
+        SessionFiles files;
+        QFile file(
+            QStringLiteral(FIXTURES_DIR "/claude_acp/plan_mode_real.jsonl"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray first = file.readAll().split('\n').first();
+        first.replace("/home/user/.claude", Config().toUtf8());
+        files.Feed(first);
+        QVERIFY(files.List(Cwd(), Config()).empty());
+        Make(Plans() + "/plan-how-to-add-vectorized-cook.md");
+        QCOMPARE(files.List(Cwd(), Config()).size(), 1U);
+    }
+
+    void APlanOutsideThePlansFolderIsRejected() {
+        // The same records, with the plan in a folder that is not the plans.
+        Make(Elsewhere() + "/plans/plan-how-to-add-vectorized-cook.md");
+        Make(Plans() + "/plan-how-to-add-vectorized-cook.md");
+        SessionFiles files;
+        FeedPlan(files, Elsewhere() + "/plans");
+        QVERIFY(files.List(Cwd(), Config()).empty());
+        // Nor is a plan taken with no config dir given.
+        SessionFiles inPlans;
+        FeedPlan(inPlans, Plans());
+        QVERIFY(inPlans.List(Cwd()).empty());
+    }
+
+    // A cwd that holds the config dir (a session in $HOME): of it, only the
+    // plan is listed, not a file that a call names. The Write of notes.md
+    // (8-9) with its path changed to the files of the config dir.
+    void TheConfigDirHoldsNothingButPlans() {
+        const QString home = Root_->path();
+        const QByteArray notes = Cwd().toUtf8() + "/notes.md";
+        Make(Config() + "/.credentials.json");
+        Make(Config() + "/settings.json");
+        Make(Config() + "/projects/p/transcript.json");
+        Make(Plans() + "/plan-how-to-add-vectorized-cook.md");
+        Make(Cwd() + "/notes.md", Between(8, 9));
+        // Without CLAUDE_CONFIG_DIR, Claude Code keeps .claude.json in $HOME,
+        // next to the config dir (the cwd here).
+        Make(home + "/.claude.json");
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        SessionFiles files;
+        Feed(files, 8, 9, {{notes, home.toUtf8() + "/.claude.json"}});
+        for (const char* name : {"/.credentials.json", "/settings.json",
+                                 "/projects/p/transcript.json"}) {
+            Feed(files, 8, 9, {{notes, Config().toUtf8() + name}});
+        }
+        Feed(files, 8, 9);
+        FeedPlan(files, Plans());
+        QStringList paths;
+        for (const SessionFile& file : files.List(home, Config())) {
+            paths.append(file.Path.mid(QDir(home).canonicalPath().size() + 1));
+        }
+        paths.sort();
+        QCOMPARE(paths,
+                 (QStringList{"config/plans/plan-how-to-add-vectorized-cook.md",
+                              "project/notes.md"}));
+    }
+
+    // The Write of notes.md (8-9), then a later Bash result that lists more
+    // names than List checks: a new Write of notes.md brings it back.
+    void AFileWrittenAgainIsCheckedAmongManyNames() {
+        Make(Cwd() + "/notes.md", Between(8, 9));
+        SessionFiles files;
+        Feed(files, 8, 9);
+        files.Feed(ManyNames(SessionFiles::MAX_CHECKED + 1, 16, "o"));
+        QVERIFY(files.List(Cwd()).empty());
+        files.Feed(Restamped(Lines().at(8), 17));
+        QCOMPARE(Names(files.List(Cwd())), (QStringList{"notes.md"}));
+    }
+
+    // The same when the names are evicted, not left unchecked: a file that
+    // is written again is not among the oldest quarter.
+    void AFileWrittenAgainSurvivesTheEviction() {
+        Make(Cwd() + "/notes.md", Between(8, 9));
+        SessionFiles files;
+        Feed(files, 8, 9);
+        files.Feed(ManyNames(SessionFiles::MAX_NAMES - 10, 16, "o"));
+        files.Feed(Restamped(Lines().at(8), 17));
+        files.Feed(ManyNames(50, 17, "p"));
+        QCOMPARE(Names(files.List(Cwd())), (QStringList{"notes.md"}));
+    }
+
+    // The Bash call of record 0 with a command of 205 names.
+    void TheListIsNewestFirstAndCapped() {
+        QString command;
+        for (int i = 0; i < 205; ++i) {
+            const QString name = QStringLiteral("img/%1.png").arg(i);
+            Make(Cwd() + "/" + name, Time(2027).addSecs(i));
+            command += " " + name;
+        }
+        SessionFiles files;
+        files.Feed(WithCommand(0, command));
+        const std::vector<SessionFile> list = files.List(Cwd());
+        QCOMPARE(list.size(), SessionFiles::MAX_FILES);
+        QVERIFY(list.front().Path.endsWith("/img/204.png"));
+        QVERIFY(list.back().Path.endsWith("/img/5.png"));
+        QVERIFY(std::ranges::is_sorted(
+            list, [](const SessionFile& a, const SessionFile& b) {
+                return a.Mtime > b.Mtime;
+            }));
+    }
+
+    // A call of record 0 that names more files than the session keeps names,
+    // then the real copy (2-3), which comes later: the oldest are dropped, and
+    // the copy still shows.
+    void TheOldestNamesGiveWayToNewOnes() {
+        QString command;
+        for (int i = 0; i < SessionFiles::MAX_NAMES + 100; ++i) {
+            command += QStringLiteral(" n%1.png").arg(i);
+        }
+        Make(Cwd() + "/out/shot.png", Between(2, 3));
+        SessionFiles files;
+        files.Feed(WithCommand(0, command));
+        Feed(files, 2, 3);
+        QCOMPARE(Names(files.List(Cwd())), (QStringList{"out/shot.png"}));
+    }
+
+    void ALineWithNoExtensionOrNoTimestampIsSkipped() {
+        Make(Cwd() + "/out/chart.csv");
+        SessionFiles files;
+        files.Feed("not json .png");
+        // Record 0 with no timestamp.
+        QJsonObject record = QJsonDocument::fromJson(Lines().at(0)).object();
+        record.remove("timestamp");
+        files.Feed(QJsonDocument(record).toJson(QJsonDocument::Compact));
+        QVERIFY(files.List(Cwd()).empty());
+    }
+
+    // The changes of a busy session (every 30 ms, for as long as the test
+    // waits) do not hold back the check of another: a change of s3's
+    // transcript is published within the debounce, whatever s2 does.
+    void ABusySessionDoesNotStarveAnother() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        qputenv("CLAUDE_CONFIG_DIR", Config().toUtf8());
+        const QString folder =
+            Config() + "/projects/" + MungedDirectory(Cwd()) + "/";
+        const QString s2 =
+            folder + "00000000-0000-4000-8000-000000000002.jsonl";
+        const QString s3 =
+            folder + "00000000-0000-4000-8000-000000000003.jsonl";
+        for (const QString& path : {s2, s3}) {
+            Make(path);
+        }
+        QList<std::pair<QString, QJsonObject>> published;
+        FilesSessions sessions([&](const QString& name, const QJsonObject& p) {
+            published.append({name, p});
+        });
+        std::vector<Session> listing;
+        for (const char* id : {"s2", "s3"}) {
+            Session session;
+            session.Id = id;
+            session.WorkingDirectory = Cwd();
+            session.TranscriptId =
+                QFileInfo(id == QByteArray("s2") ? s2 : s3).completeBaseName();
+            listing.push_back(session);
+        }
+        sessions.OnListing(listing);
+        QVERIFY(sessions.Open("s2").has_value());
+        QVERIFY(sessions.Open("s3").has_value());
+        Make(Cwd() + "/out/chart.csv", Between(0, 1));
+        QFile file(s3);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        for (const QByteArray& line : Lines().mid(0, 2)) {
+            file.write(line + '\n');
+        }
+        QVERIFY(file.flush());
+        QTimer busy;
+        connect(&busy, &QTimer::timeout, this, [&] { sessions.OnChanged(s2); });
+        busy.start(30);
+        sessions.OnChanged(s3);
+        QTRY_VERIFY_WITH_TIMEOUT(!published.isEmpty(), 10'000);
+        QCOMPARE(published.first().first, "claude.files.s3.changed");
+    }
+
+    // Not above projects/ of the config dir, which holds more than the
+    // transcripts of a session whose transcript is not there yet.
+    void TheWatcherStaysInProjects() {
+        QVERIFY(QDir().mkpath(Config()));
+        QVERIFY(QDir().mkpath(Cwd()));
+        qputenv("CLAUDE_CONFIG_DIR", Config().toUtf8());
+        FilesSessions sessions([](const QString&, const QJsonObject&) {});
+        Session session;
+        session.Id = "s1";
+        session.WorkingDirectory = Cwd();
+        session.TranscriptId = "00000000-0000-4000-8000-000000000001";
+        sessions.OnListing({session});
+        QVERIFY(sessions.Open("s1").has_value());
+        QVERIFY(sessions.Watched().isEmpty());
+        // With projects/, its folder for the cwd is the nearest one that is
+        // there.
+        QVERIFY(QDir().mkpath(Config() + "/projects"));
+        sessions.OnListing({session});
+        QCOMPARE(sessions.Watched(), QStringList{Config() + "/projects"});
+    }
+};
+
+QTEST_MAIN(SessionFilesTest)
+#include "session_files_test.moc"

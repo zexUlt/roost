@@ -22,6 +22,7 @@
 #include "claude/backend/chat_runtime.hpp"
 #include "claude/backend/chat_sessions.hpp"
 #include "claude/backend/claude_run.hpp"
+#include "claude/backend/files_sessions.hpp"
 #include "common/child_lifeline.hpp"
 #include "common/json_rpc.hpp"
 
@@ -187,6 +188,8 @@ private:
     void PollSoon();
     QFuture<jsonrpc::Result> RunCommand(const QJsonObject& params);
     // claude.chat.setup, .open and .close, after the document is read.
+    QFuture<jsonrpc::Result> RunFilesCommand(const QString& id,
+                                             const QJsonValue& args);
     QFuture<jsonrpc::Result> RunChatCommand(const QString& id,
                                             const QJsonValue& args);
     // A future that is settled by the reply that `start` is given, now or
@@ -280,6 +283,8 @@ private:
     ChatRuntime Chat_;
     // The chats of the open sessions: files, reads, events.
     ChatSessions Sessions_;
+    // The files of the sessions that have a client.
+    FilesSessions Files_;
     // The first chat command subscribes to store.changed and reads the
     // document; the backend that nobody opens a chat in does neither.
     bool DocumentRequested_ = false;

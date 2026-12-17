@@ -72,6 +72,8 @@ constexpr QLatin1StringView CHAT_ANSWER{"claude.chat.answer"};
 constexpr QLatin1StringView CHAT_DIALOG_PLUGIN{"claude.chat.dialogPlugin"};
 constexpr QLatin1StringView CHAT_COLUMNS{"claude.chat.columns"};
 constexpr QLatin1StringView CHAT_COMMANDS{"claude.chat.commands"};
+constexpr QLatin1StringView FILES_OPEN{"claude.files.open"};
+constexpr QLatin1StringView FILES_CLOSE{"claude.files.close"};
 
 constexpr std::array<CommandSpec, 4> COMMANDS{{
     {QLatin1StringView("claude.stop"), QLatin1StringView("stop"), true,
@@ -227,7 +229,12 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
                                PollSoon();
                            }
                        }},
-          Options_.Reading) {
+          Options_.Reading),
+      Files_([this](const QString& name, const QJsonObject& payload) {
+          Notify(QStringLiteral("bus.publish"),
+                 {{QStringLiteral("name"), name},
+                  {QStringLiteral("payload"), payload}});
+      }) {
     connect(&Chat_, &ChatRuntime::Changed, this,
             [this](const QJsonObject& runtime) {
                 Notify(QStringLiteral("bus.publish"),
@@ -527,6 +534,26 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
     });
 }
 
+QFuture<jsonrpc::Result> Adapter::RunFilesCommand(const QString& id,
+                                                  const QJsonValue& args) {
+    const QString session =
+        args.toObject().value(QStringLiteral("session")).toString();
+    if (!args.isObject() || !IsSessionId(session)) {
+        return jsonrpc::Ready(InvalidParams(
+            QStringLiteral("%1 takes {session}: a session id").arg(id)));
+    }
+    if (id == FILES_CLOSE) {
+        Files_.Close(session);
+        return jsonrpc::Ready(QJsonValue());
+    }
+    return WhenPolled([=, this]() -> jsonrpc::Result {
+        if (!*Last_) {
+            return Failed(Last_->error());
+        }
+        return Files_.Open(session);
+    });
+}
+
 QFuture<jsonrpc::Result> Adapter::Async(
     std::function<void(ChatSessions::Reply)> start) {
     auto promise = std::make_shared<QPromise<jsonrpc::Result>>();
@@ -663,6 +690,9 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
     const QString id = params.value(QStringLiteral("command")).toString();
     if (id == NEW_SESSION) {
         return StartSession(params.value(QStringLiteral("args")));
+    }
+    if (id == FILES_OPEN || id == FILES_CLOSE) {
+        return RunFilesCommand(id, params.value(QStringLiteral("args")));
     }
     if (id == CHAT_SETUP || id == CHAT_RUNTIME || id == CHAT_OPEN ||
         id == CHAT_CLOSE || id == CHAT_HISTORY || id == CHAT_SEND ||
@@ -1065,6 +1095,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         Known_ = std::move(known);
         Last_ = std::move(listing->Sessions);
         Sessions_.OnListing(**Last_, PollRun_);
+        Files_.OnListing(**Last_);
     }
     std::vector<Waiting> waiting = std::exchange(Waiting_, {});
     for (Waiting& one : waiting) {

@@ -147,8 +147,10 @@ public:
     // The request of the `PermissionRequest` hook of the roost plugin
     // (chat_dialogs.hpp) for the chat whose transcript id is its `session_id`.
     // `reply` gets {hookSpecificOutput} once the person answers on the card,
-    // or null when the request is not for an open chat, a newer dialog of the
-    // chat replaces it, or the dialog closes in the terminal first.
+    // or null when a newer dialog of the session replaces it, the dialog
+    // closes in the terminal first, the session leaves the listing, or the
+    // chat closes. A session whose chat is not open holds the request until
+    // the chat opens.
     void Dialog(const QJsonObject& request, Reply reply);
     // The window of the model that the `Stop` hook of the plugin reports for
     // the chats of transcript `session_id` (status line, design.md §7);
@@ -167,6 +169,7 @@ public:
 
 private:
     struct Chat;
+    struct Held;
 
     // The chat of the session if it has an open; a warm one is not.
     Chat* FindOpen(const QString& id) const;
@@ -211,6 +214,12 @@ private:
     // The pending dialog ends with no decision: the helper exits with no
     // output and the dialog goes on in the terminal.
     void EndDialog(Chat& chat);
+    // The same for a request that waits for its chat to open (`Held_`).
+    void EndHeld(const QString& transcript);
+    // The held request of the transcript of `chat` becomes its dialog.
+    void AdoptHeld(Chat& chat);
+    // Applies a listing to the held requests.
+    void ApplyListingToHeld(unsigned long long run);
     // Sends the requests of `session.send` one after the other; the reply is
     // that of the first failure or of the last.
     void SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
@@ -243,6 +252,9 @@ private:
     // Sessions with a send under way: its pastes and the text go together.
     std::set<QString> Sending_;
     std::map<QString, std::unique_ptr<Chat>> Chats_;
+    // The requests of the PermissionRequest hook of sessions with no open
+    // chat, by transcript id.
+    std::map<QString, std::unique_ptr<Held>> Held_;
     // The last skill listing seen in a transcript, by the cwd of its session.
     std::map<QString, std::vector<SlashCommand>> SkillsByCwd_;
     // The warm chats, the oldest closed first.
