@@ -138,9 +138,8 @@ private:
     // layout once, and what it keeps is what the window shows.
     void RunWritesOnce(const QString& instance, const QString& command) {
         Focus(instance);
-        QVERIFY(Api_->Commands().HasLocal(command));
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run(command);
+        RunLayoutCommand(command);
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         // The write is the one this command made, not a later one: the
         // document is the layout of the window, and nothing follows.
@@ -301,7 +300,7 @@ private:
     // waits for the one write of the layout it makes.
     void RunHere(const QString& command) {
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run(command);
+        RunLayoutCommand(command);
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
@@ -747,7 +746,7 @@ private slots:
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
         // The next edit that works clears the reason.
-        Api_->Commands().Run("layout.splitRight");
+        SplitFocused(true);
         QTRY_VERIFY_WITH_TIMEOUT(!HasProblem("nothing to undo"), TIMEOUT_MS);
     }
 
@@ -893,7 +892,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
 
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        for (const QString command : {"layout.splitRight", "layout.reset"}) {
+        for (const QString command : {"layout.rotate", "layout.reset"}) {
             auto answer = Api_->Commands().Run(command);
             QVERIFY(answer.isFinished());
             const rpc::Result result = answer.result();

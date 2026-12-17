@@ -953,8 +953,6 @@ Item {
             return;
         }
         const actions = {
-            "layout.splitRight": "splitRight",
-            "layout.splitDown": "splitDown",
             // Declared by the manifest of the plugin `chat`.
             "chat.open": "openChat",
             "layout.intoTabs": "intoTabs",

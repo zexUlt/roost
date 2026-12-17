@@ -1029,7 +1029,7 @@ private slots:
         const roost::testing::Announcements announced;
         Slot(LIST)->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(Slot(LIST)->hasActiveFocus(), TIMEOUT_MS);
-        Api_->Commands().Run("layout.splitRight", QJsonObject{{"panel", LIST}});
+        SplitFocused(true, LIST);
         // The window makes its slots again: the new list is found by its
         // instance id.
         QQuickItem* second = nullptr;

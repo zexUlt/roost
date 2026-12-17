@@ -165,9 +165,8 @@ private:
     void RunWritesOnce(const QString& instance, const QString& command,
                        const QJsonValue& args = QJsonValue::Undefined) {
         Focus(instance);
-        QVERIFY(Api_->Commands().HasLocal(command));
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run(command, args);
+        RunLayoutCommand(command, args);
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         // No second write follows.
         QTest::qWait(200);
@@ -178,8 +177,7 @@ private:
     // Runs the command with the keyboard in `instance`, and waits for nothing.
     void RunLocal(const QString& instance, const QString& command) {
         Focus(instance);
-        QVERIFY(Api_->Commands().HasLocal(command));
-        Api_->Commands().Run(command);
+        RunLayoutCommand(command);
     }
 
     bool HasProblem(const QString& part) {
@@ -1123,7 +1121,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!SlotByInstance("terminal")->hasActiveFocus(),
                                  TIMEOUT_MS);
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run("layout.splitDown");
+        SplitFocused(false);
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         QCOMPARE(Instances(Shell_->CurrentLayout().Root),
                  (QStringList{"list", "terminal", "terminal-2"}));
@@ -1337,7 +1335,7 @@ private slots:
         const Layout before = Shell_->CurrentLayout();
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         for (const QString command :
-             {"layout.splitRight", "layout.close", "layout.reset"}) {
+             {"layout.rotate", "layout.close", "layout.reset"}) {
             QVERIFY(Api_->Commands().HasLocal(command));
             auto answer = Api_->Commands().Run(command);
             QVERIFY(answer.isFinished());
@@ -1393,7 +1391,7 @@ private slots:
         QVERIFY(Popup("linkEditor")->property("visible").toBool());
         const Layout before = Shell_->CurrentLayout();
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        VerifyRefused("layout.splitRight");
+        VerifyRefused("layout.rotate");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -1420,7 +1418,7 @@ private slots:
         const Layout before = Shell_->CurrentLayout();
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         VerifyRefused("layout.focusNext");
-        VerifyRefused("layout.splitRight");
+        VerifyRefused("layout.rotate");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -1557,7 +1555,7 @@ private slots:
         QVERIFY(menu->property("visible").toBool());
         const Layout before = Shell_->CurrentLayout();
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        VerifyRefused("layout.splitRight");
+        VerifyRefused("layout.rotate");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -1754,7 +1752,7 @@ private slots:
             }
         }
         Focus("terminal-2");
-        Api_->Commands().Run("layout.splitDown");
+        SplitFocused(false);
         QTRY_VERIFY_WITH_TIMEOUT(HasProblem("not saved"), TIMEOUT_MS);
         // The window has the edit.
         QCOMPARE(Instances(Shell_->CurrentLayout().Root),
@@ -1764,7 +1762,7 @@ private slots:
         QVERIFY(QFile::setPermissions(config, open));
         Focus("terminal-3");
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run("layout.splitRight");
+        SplitFocused(true);
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!HasProblem("not saved"), TIMEOUT_MS);
         QCOMPARE(StoredLayout(), LayoutToJson(Shell_->CurrentLayout()));
@@ -1800,7 +1798,10 @@ private slots:
                 TIMEOUT_MS);
         };
         menuOn("list");
-        QVERIFY(Root()->findChild<QQuickItem*>("menuSplitRight")->isEnabled());
+        QVERIFY(Root()
+                    ->findChild<QObject*>("menuSplitWith")
+                    ->property("enabled")
+                    .toBool());
         QVERIFY(!Root()->findChild<QQuickItem*>("menuEditLinks")->isEnabled());
     }
 
@@ -1857,7 +1858,7 @@ private slots:
         QCOMPARE(SlotCount(), 1);
         QCOMPARE(StoredLayout(), LayoutToJson(Shell_->CurrentLayout()));
         // The next edit that works clears the reason.
-        Api_->Commands().Run("layout.splitRight");
+        SplitFocused(true);
         QTRY_VERIFY_WITH_TIMEOUT(!HasProblem("last panel"), TIMEOUT_MS);
     }
 
@@ -1914,7 +1915,10 @@ private slots:
         const auto item = [this](const char* name) {
             return Root()->findChild<QQuickItem*>(name);
         };
-        QVERIFY(item("menuSplitRight")->isEnabled());
+        QVERIFY(Root()
+                    ->findChild<QObject*>("menuSplitWith")
+                    ->property("enabled")
+                    .toBool());
         QVERIFY(item("menuClose")->isEnabled());
         // In a split, not in tabs: "into tabs" yes, "out of tabs" no.
         QVERIFY(item("menuIntoTabs")->isEnabled());
@@ -1972,11 +1976,9 @@ private slots:
                     nullptr &&
                 !marked("menuSplitWith_probe.gauge_down"),
             TIMEOUT_MS);
-        QVERIFY(QMetaObject::invokeMethod(
-            Root()->findChild<QObject*>("menuSplitWith"), "close"));
 
         // The item is clicked in the window: one write.
-        QQuickItem* down = item("menuSplitDown");
+        QQuickItem* down = item("menuSplitWith_terminal.view_down");
         const QPoint itemAt =
             down->mapToScene(QPointF(down->width() / 2, down->height() / 2))
                 .toPoint();

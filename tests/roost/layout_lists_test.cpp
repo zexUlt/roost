@@ -847,8 +847,7 @@ private slots:
 
         // A list split in later is not collapsed.
         Focus("terminal");
-        Api_->Commands().Run("layout.splitDown",
-                             QJsonObject{{"panel", "sessions.list"}});
+        SplitFocused(false, "sessions.list");
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("sessions.list-2") != nullptr,
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown("sessions.list-2"), TIMEOUT_MS);
@@ -911,7 +910,7 @@ private slots:
         QCOMPARE(StoredLayout(), (QJsonObject{{"bottomPanel", state}}));
 
         Focus("list");
-        Api_->Commands().Run("layout.splitDown");
+        SplitFocused(false);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr,
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(StoredLayout().contains("root"), TIMEOUT_MS);
@@ -941,7 +940,7 @@ private slots:
         QCOMPARE(StoredLayout().value("listsHidden"), QJsonValue(true));
 
         Focus("list");
-        Api_->Commands().Run("layout.splitDown");
+        SplitFocused(false);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr,
                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list-2"), TIMEOUT_MS);

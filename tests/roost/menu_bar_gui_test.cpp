@@ -52,7 +52,7 @@ namespace {
 
 // Virtual key codes of the keyboard (kVK_ANSI_*, kVK_Delete of Carbon's
 // Events.h): the physical keys, whatever the layout.
-constexpr quint16 MAC_D = 0x02;
+constexpr quint16 MAC_B = 0x0B;
 constexpr quint16 MAC_Z = 0x06;
 constexpr quint16 MAC_RIGHT_BRACKET = 0x1E;
 constexpr quint16 MAC_COMMA = 0x2B;
@@ -271,7 +271,7 @@ private:
                                                 &api::CommandService::Started);
         QTRY_VERIFY_WITH_TIMEOUT(State().Key, TIMEOUT_MS);
         QTRY_VERIFY2_WITH_TIMEOUT(
-            Find(u"Window"_s, u"Split Right"_s).has_value(),
+            Find(u"Window"_s, u"Close Panel"_s).has_value(),
             qPrintable(Describe(NativeMenuItems(u"Window"_s))), TIMEOUT_MS);
     }
 
@@ -430,19 +430,10 @@ private slots:
         // Key-downs of auto-repeat after the first: the key held.
         QTest::addColumn<int>("repeats");
         QTest::addColumn<int>("runs");
-        const QString splitDown = u"layout.splitDown"_s;
         const QString undo = u"layout.undo"_s;
         const QString nextTab = u"layout.nextTab"_s;
         const QString deleteToLineStart = u"terminal.deleteToLineStart"_s;
         const QString archive = u"sessions.archive"_s;
-        // Shift: Qt's check of the key equivalent misses the letter in upper
-        // case, AppKit would run the item itself.
-        QTest::newRow("Cmd+Shift+D") << splitDown << splitDown << MAC_D
-                                     << CMD_SHIFT << false << false << 0 << 1;
-        // No `repeat` in the table: the held key runs the command once.
-        QTest::newRow("Cmd+Shift+D held")
-            << splitDown << splitDown << MAC_D << CMD_SHIFT << false << false
-            << 2 << 1;
         // Option: the typed character is Ω.
         QTest::newRow("Cmd+Alt+Z")
             << undo << undo << MAC_Z << CMD_OPTION << false << false << 0 << 1;
@@ -464,9 +455,6 @@ private slots:
             << false << 2 << 1;
         // A dialog holds the keys of the table: the command is refused, and
         // the item does not run it either.
-        QTest::newRow("Cmd+Shift+D under a dialog")
-            << splitDown << splitDown << MAC_D << CMD_SHIFT << false << true
-            << 0 << 0;
         QTest::newRow("Cmd+Alt+Z under a dialog")
             << undo << undo << MAC_Z << CMD_OPTION << false << true << 0 << 0;
         QTest::newRow("Cmd+Shift+] held under a dialog")
@@ -504,7 +492,7 @@ private slots:
             // repeat would find the item enabled.
             for (int edit = 1; edit <= 2; ++edit) {
                 const qsizetype panels = LiveSlots().size();
-                Api_->Commands().Run(u"layout.splitRight"_s);
+                SplitFocused(true);
                 QTRY_VERIFY_WITH_TIMEOUT(LiveSlots().size() > panels,
                                          TIMEOUT_MS);
             }
@@ -757,8 +745,7 @@ private slots:
             quint64 Modifiers;
         };
         const QList<Row> rows{
-            {u"Window"_s, u"Split Right"_s, u"d"_s, NS_COMMAND},
-            {u"Window"_s, u"Split Down"_s, u"d"_s, NS_SHIFT | NS_COMMAND},
+            {u"Window"_s, u"Close Panel"_s, u"w"_s, NS_COMMAND},
             {u"Window"_s, u"Show Next Tab"_s, u"]"_s, NS_SHIFT | NS_COMMAND},
             {u"Window"_s, u"Minimize"_s, u"m"_s, NS_COMMAND},
             {u"Edit"_s, u"Undo Layout Change"_s, u"z"_s,
@@ -815,11 +802,11 @@ private slots:
             TIMEOUT_MS);
     }
 
-    // On the Russian layout the physical D with ⌘ types a Cyrillic letter;
-    // the table binds the key by its place, so ⌘D splits once through the
-    // table, and the item Split Right, whose key equivalent is "d", does not
-    // run.
-    void CmdDSplitsOnceOnARussianLayout() {
+    // On the Russian layout the physical B with ⌘ types a Cyrillic letter;
+    // the table binds the key by its place, so ⌘B toggles the lists once
+    // through the table, and the item Show or Hide Lists, whose key
+    // equivalent is "b", does not run.
+    void CmdBTogglesOnceOnARussianLayout() {
         Open();
         if (QTest::currentTestFailed()) {
             return;
@@ -827,15 +814,16 @@ private slots:
         const ScopedInputSource russian(RUSSIAN);
         QVERIFY2(russian.Error().isEmpty(), qPrintable(russian.Error()));
         QTRY_COMPARE_WITH_TIMEOUT(CurrentInputSource(), RUSSIAN, TIMEOUT_MS);
-        const std::unique_ptr<QSignalSpy> fired = Fired(u"layout.splitRight"_s);
+        const std::unique_ptr<QSignalSpy> fired =
+            Fired(u"layout.toggleLists"_s);
         QVERIFY(fired != nullptr && fired->isValid());
-        QVERIFY(Keyboard_->Press(MAC_D, CMD));
-        qInfo("the key-down of Cmd+D: characters ignoring modifiers \"%s\"",
+        QVERIFY(Keyboard_->Press(MAC_B, CMD));
+        qInfo("the key-down of Cmd+B: characters ignoring modifiers \"%s\"",
               qPrintable(Keyboard_->LastCharactersIgnoringModifiers()));
         // The press is the one the case is about: a Cyrillic letter.
-        QCOMPARE(Keyboard_->LastCharactersIgnoringModifiers(), u"в"_s);
+        QCOMPARE(Keyboard_->LastCharactersIgnoringModifiers(), u"и"_s);
         WAIT_FOR_EFFECTS();
-        QCOMPARE(Ran(u"layout.splitRight"_s), 1);
+        QCOMPARE(Ran(u"layout.toggleLists"_s), 1);
         QCOMPARE(fired->count(), 0);
     }
 };

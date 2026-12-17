@@ -56,9 +56,8 @@ private:
     // layout once, and what it keeps is what the window shows.
     void RunWritesOnce(const QString& instance, const QString& command) {
         Focus(instance);
-        QVERIFY(Api_->Commands().HasLocal(command));
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run(command);
+        RunLayoutCommand(command);
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);

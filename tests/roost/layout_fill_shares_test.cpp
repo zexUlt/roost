@@ -1,9 +1,9 @@
 // Children of a split that are all "fill" share the room equally, as a user
-// sees it: the second terminal made by "Split right" or "Split down" is as big
-// as the first, not a 40 px strip. A drag of the divider between two of them
-// is kept in the layout document and comes back after a restart, the divider
-// is grabbed a few pixels beside its line, and the shares follow the size of
-// the window. The real window against a real roostd, the menu by mouse.
+// sees it: the second terminal made by "Split with…" to the right or down is as
+// big as the first, not a 40 px strip. A drag of the divider between two of
+// them is kept in the layout document and comes back after a restart, the
+// divider is grabbed a few pixels beside its line, and the shares follow the
+// size of the window. The real window against a real roostd, the menu by mouse.
 
 #include <QDir>
 #include <QJsonArray>
@@ -33,6 +33,18 @@ private:
             }
         }
         return count;
+    }
+
+    // Splits the panel as Split with… does (the type of the new one named), and
+    // waits for the one write. The menu is no part of what this test is about.
+    void SplitInstance(const QString& instance, bool right) {
+        QQuickItem* slot = SlotByInstance(instance);
+        QVERIFY(slot != nullptr);
+        slot->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(slot->hasActiveFocus(), TIMEOUT_MS);
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        SplitFocused(right, "terminal.view");
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
     }
 
     // A right click in the middle of the panel opens its menu; a left click
@@ -121,13 +133,14 @@ private:
         return StoredLayout().value("root").toObject().value("sizes").toArray();
     }
 
-    // Split right on the terminal from the default layout; both terminals up.
+    // Split with… to the right on the terminal from the default layout; both
+    // terminals up.
     void SplitTerminalRight() {
         BootDefault();
         if (QTest::currentTestFailed()) {
             return;
         }
-        ClickInMenu("terminal", "menuSplitRight");
+        SplitInstance("terminal", true);
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -167,7 +180,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        ClickInMenu("terminal", "menuSplitDown");
+        SplitInstance("terminal", false);
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -247,7 +260,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        ClickInMenu("terminal-2", "menuSplitRight");
+        SplitInstance("terminal-2", true);
         if (QTest::currentTestFailed()) {
             return;
         }

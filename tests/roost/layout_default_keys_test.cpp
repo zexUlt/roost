@@ -1,5 +1,5 @@
-// The default keys of the layout commands of the plugin `shell`: split right
-// and down, close, move and hide the lists (16-keymap.md, "Таблица"). Each key
+// The default keys of the layout commands of the plugin `shell`: close, undo,
+// move and hide the lists (16-keymap.md, "Таблица"). Each key
 // is a real press (QTest::keyClick) in the real window over a real roostd, and
 // what it did is compared with the pure edit of the same name on the layout
 // that was there. The keys are those of the platform the test is built for:
@@ -34,25 +34,18 @@ LayoutKnownPanels Known() {
     };
 }
 
-// The keys as the manifest of `shell` has them. macOS: Cmd+D, Cmd+Shift+D,
-// Cmd+W, Cmd+Shift+Alt+arrows, Cmd+B. Elsewhere: Ctrl+Shift+D, Ctrl+Shift+E,
-// Ctrl+Shift+W, and nothing for the move and the lists.
+// The keys as the manifest of `shell` has them. macOS: Cmd+W, Cmd+Alt+Z,
+// Cmd+Shift+Alt+arrows, Cmd+B. Elsewhere: Ctrl+Shift+W, Ctrl+Shift+Z, and
+// nothing for the move and the lists.
 #ifdef Q_OS_MACOS
-constexpr Qt::KeyboardModifiers SPLIT_RIGHT = Qt::ControlModifier;
-constexpr Qt::KeyboardModifiers SPLIT_DOWN =
-    Qt::ControlModifier | Qt::ShiftModifier;
-constexpr Qt::Key SPLIT_DOWN_KEY = Qt::Key_D;
+constexpr Qt::KeyboardModifiers UNDO = Qt::ControlModifier | Qt::AltModifier;
 constexpr Qt::KeyboardModifiers CLOSE = Qt::ControlModifier;
 constexpr Qt::KeyboardModifiers MOVE =
     Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier;
 constexpr Qt::KeyboardModifiers LISTS = Qt::ControlModifier;
 constexpr bool HAS_MOVE_AND_LISTS_KEYS = true;
 #else
-constexpr Qt::KeyboardModifiers SPLIT_RIGHT =
-    Qt::ControlModifier | Qt::ShiftModifier;
-constexpr Qt::KeyboardModifiers SPLIT_DOWN =
-    Qt::ControlModifier | Qt::ShiftModifier;
-constexpr Qt::Key SPLIT_DOWN_KEY = Qt::Key_E;
+constexpr Qt::KeyboardModifiers UNDO = Qt::ControlModifier | Qt::ShiftModifier;
 constexpr Qt::KeyboardModifiers CLOSE = Qt::ControlModifier | Qt::ShiftModifier;
 constexpr Qt::KeyboardModifiers MOVE =
     Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier;
@@ -113,31 +106,6 @@ private slots:
         Home_.reset();
     }
 
-    void TheSplitKeysSplitTheFocusedPanelRightAndDown() {
-        Boot2();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        Focus("terminal");
-        const Layout start = Shell_->CurrentLayout();
-        const Layout right =
-            SplitPanel(start, "terminal", true, QString(), Known()).Tree;
-        QVERIFY(right != start);
-        Press(Qt::Key_D, SPLIT_RIGHT);
-        ExpectLayout(right);
-
-        // The panel that was split keeps the keyboard; the next split is its.
-        QTRY_VERIFY_WITH_TIMEOUT(
-            SlotByInstance("terminal-2") != nullptr &&
-                SlotByInstance("terminal")->hasActiveFocus(),
-            TIMEOUT_MS);
-        const Layout down =
-            SplitPanel(right, "terminal", false, QString(), Known()).Tree;
-        QVERIFY(down != right);
-        Press(SPLIT_DOWN_KEY, SPLIT_DOWN);
-        ExpectLayout(down);
-    }
-
     void TheCloseKeyClosesTheFocusedPanelAndKeepsTheLastOne() {
         Boot2();
         if (QTest::currentTestFailed()) {
@@ -154,14 +122,13 @@ private slots:
                 SlotByInstance("terminal")->hasActiveFocus(),
             TIMEOUT_MS);
 
-        // The last panel stays: the press does nothing, and the split key that
-        // follows it acts on the same panel (the barrier: the keys are handled
-        // in order, so the close is over when the split shows).
+        // The last panel stays: the press does nothing, and the undo key that
+        // follows it takes back the one close that was made (the barrier: the
+        // keys are handled in order, so the second close is over when the
+        // undo shows).
         Press(Qt::Key_W, CLOSE);
-        const Layout split =
-            SplitPanel(closed, "terminal", true, QString(), Known()).Tree;
-        Press(Qt::Key_D, SPLIT_RIGHT);
-        ExpectLayout(split);
+        Press(Qt::Key_Z, UNDO);
+        ExpectLayout(start);
     }
 
     void TheMoveKeysMoveThePanelOnMacAndDoNothingOnLinux() {
@@ -184,12 +151,11 @@ private slots:
             ExpectLayout(back);
             return;
         }
-        // Linux has no move key: the layout is what it was when the split that
+        // Linux has no move key: the layout is what it was when the close that
         // follows is done.
-        const Layout split =
-            SplitPanel(start, "terminal", true, QString(), Known()).Tree;
-        Press(Qt::Key_D, SPLIT_RIGHT);
-        ExpectLayout(split);
+        const Layout closed = ClosePanel(start, "terminal").Tree;
+        Press(Qt::Key_W, CLOSE);
+        ExpectLayout(closed);
     }
 
     void TheListsKeyHidesAndShowsTheListsOnMacAndDoesNothingOnLinux() {
@@ -213,10 +179,9 @@ private slots:
             return;
         }
         // Linux has no such key (Ctrl+Shift+B is the program's).
-        const Layout split =
-            SplitPanel(start, "terminal", true, QString(), Known()).Tree;
-        Press(Qt::Key_D, SPLIT_RIGHT);
-        ExpectLayout(split);
+        const Layout closed = ClosePanel(start, "terminal").Tree;
+        Press(Qt::Key_W, CLOSE);
+        ExpectLayout(closed);
     }
 };
 
