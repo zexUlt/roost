@@ -359,13 +359,19 @@ private slots:
         const qint64 first = Holds().first();
         QVERIFY(IsRunning(first));
 #ifdef Q_OS_MACOS
-        QCOMPARE(Lines("hold.args"),
-                 (QStringList{QStringLiteral("caffeinate -i -w %1")
-                                  .arg(Roostd_->ProcessId())}));
+        // The fake writes its pid first and its arguments after: the pid
+        // being there does not mean the arguments are.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Lines("hold.args"),
+            (QStringList{QStringLiteral("caffeinate -i -w %1")
+                             .arg(Roostd_->ProcessId())}),
+            TIMEOUT_MS);
 #else
-        QCOMPARE(Lines("hold.args"),
-                 (QStringList{"systemd-inhibit --what=sleep "
-                              "--why=roost: sessions working sleep infinity"}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Lines("hold.args"),
+            (QStringList{"systemd-inhibit --what=sleep "
+                         "--why=roost: sessions working sleep infinity"}),
+            TIMEOUT_MS);
 #endif
 
         // A second session works, the first stops: one hold goes on.
