@@ -58,9 +58,20 @@ void CloseAllBut(int keep) {
     CloseAllBut(lifeline);
     pollfd watched{lifeline, POLLIN, 0};
     for (;;) {
-        // EOF first: the command may exit on its own EOF before the watchdog
-        // looks, and its children in the group are still to be killed.
-        if (::poll(&watched, 1, WATCH_POLL_MS) > 0) {
+        // The parent is read before the poll, not after: a watchdog stopped
+        // between the two could find the command gone for a close that came
+        // after the poll, and leave without the kill (#944). EOF first: the
+        // command may exit on its own EOF before the watchdog looks, and its
+        // children in the group are still to be killed.
+        const bool orphan = ::getppid() != command;
+        const int ready = ::poll(&watched, 1, orphan ? 0 : WATCH_POLL_MS);
+        if (ready < 0 && errno == EINTR) {
+            continue;
+        }
+        if (ChildLifeline::AFTER_POLL != nullptr) {
+            ChildLifeline::AFTER_POLL();
+        }
+        if (ready > 0) {
             char goodbye;
             const ssize_t got = ::read(lifeline, &goodbye, 1);
             if (got < 0 && errno == EINTR) {
@@ -79,7 +90,7 @@ void CloseAllBut(int keep) {
         }
         // The command is gone and the watchdog was handed to init: nothing
         // left to guard.
-        if (::getppid() != command) {
+        if (orphan) {
             break;
         }
     }
