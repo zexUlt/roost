@@ -36,10 +36,17 @@ QJsonObject NewSessionParams(const QString& cwd) {
 
 QString ErrorText(const QJsonObject& response, const QString& fallback) {
     const QJsonValue error = response.value(Key("error"));
-    if (error.isObject()) {
-        return error.toObject().value(Key("message")).toString(fallback);
+    if (!error.isObject()) {
+        return fallback;
     }
-    return fallback;
+    const QJsonObject object = error.toObject();
+    if (object.value(Key("message")).isString()) {
+        return object.value(Key("message")).toString();
+    }
+    return object.contains(Key("code"))
+               ? QStringLiteral("error code %1")
+                     .arg(object.value(Key("code")).toInt())
+               : fallback;
 }
 
 }  // namespace
@@ -75,6 +82,8 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
         const QString reason = QStringLiteral("no answer in %1 ms")
                                    .arg(Options_.RequestTimeout.count());
         if (NewPending_) {
+            // Before the stop: it clears the once-per-process line.
+            LogFirstFailure(reason);
             // The adapter may be making the session still, with a Claude Code
             // process, and a second `session/new` would make another. The
             // kill takes the process group, so what it made goes too.
@@ -86,6 +95,9 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
         Failed(reason);
     });
     connect(&Reader_, &AcpReader::Answered, this, &QuotaWatcher::Poll);
+    // No `sessionRead`, a silent `initialize`, a crash before the answer.
+    connect(&Reader_, &AcpReader::Failed, this,
+            [this](const QString& problem, bool) { LogFirstFailure(problem); });
     connect(&Reader_, &AcpReader::Exited, this,
             [this](bool unexpected) { Reset(unexpected); });
     // The kill that follows takes the Claude Code process with it (one group);
@@ -194,6 +206,7 @@ void QuotaWatcher::OnStatus(const QJsonObject& response) {
     const RateLimits limits = ParseQuotaStatus(result, Options_.Now());
     SetLimits(limits);
     if (!limits.Empty()) {
+        Empties_ = 0;
         PollTimer_.start(Options_.Poll);
         return;
     }
@@ -212,17 +225,22 @@ void QuotaWatcher::OnStatus(const QJsonObject& response) {
             : hasPlan       ? "the `plan` pool has no usable meters"
                             : "there is no `plan` pool");
     }
-    // `pools: []` is what the adapter says while its read of the usage fails
-    // or is not done yet: soon again. A pool list without usable plan windows
-    // (an account with no plan): the session stays, and the question is asked
-    // rarely.
-    PollTimer_.start(pools.isEmpty() ? Options_.Poll : Options_.BackoffMax);
+    // The adapter builds the pools from a turn's `rate_limit_event` (roost
+    // sends no prompt) or its read of the usage, so an account with no plan
+    // answers `pools: []` for good, and a failed read the same for a while:
+    // soon again at first, then rarely.
+    PollTimer_.start(
+        QuotaBackoff(Options_.Poll, Options_.BackoffMax, Empties_++));
 }
 
-void QuotaWatcher::Failed(const QString& reason) {
+void QuotaWatcher::LogFirstFailure(const QString& reason) {
     if (!std::exchange(LoggedFailed_, true)) {
         qInfo("claude-quota: the first failure: %s", qUtf8Printable(reason));
     }
+}
+
+void QuotaWatcher::Failed(const QString& reason) {
+    LogFirstFailure(reason);
     SetLimits({});
     if (!Session_.isEmpty()) {
         Reader_.Request(Key("session/close"), {{Key("sessionId"), Session_}},
@@ -236,6 +254,7 @@ void QuotaWatcher::Failed(const QString& reason) {
 void QuotaWatcher::Reset(bool unexpected) {
     LoggedNoWindows_ = false;
     LoggedFailed_ = false;
+    Empties_ = 0;
     PollTimer_.stop();
     RequestTimer_.stop();
     RestartTimer_.stop();

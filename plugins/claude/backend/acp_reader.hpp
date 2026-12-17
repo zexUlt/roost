@@ -86,7 +86,7 @@ public:
         // The prefix of the lines of the adapter in the log.
         const char* LogName = "claude-acp";
         // The lines of the adapter's stderr go to the log at Info (each
-        // distinct line once per process), not Debug.
+        // distinct line once, at most 64 per process), not Debug.
         bool StderrAsInfo = false;
     };
 
@@ -169,6 +169,8 @@ private:
     void SendRead();
     void Write(const QJsonObject& message);
     void OnOutput();
+    // Reads the stderr; `last`: the process ended, so no line is still coming.
+    void OnStderr(bool last);
     void OnLine(const QByteArray& line);
     void OnInitialized(const QJsonObject& response);
     void OnReadResponse(const QJsonObject& response);
@@ -192,8 +194,12 @@ private:
     QByteArray Buffer_;
     QString Version_;
     QString LastStderr_;
-    // The lines already logged (StderrAsInfo), bounded.
+    // The end of the stderr read so far, which has no newline yet.
+    QByteArray StderrPartial_;
+    // The lines already logged (StderrAsInfo): at most MAX_SEEN_STDERR, then
+    // StderrCapped_ and no more.
     QSet<QString> SeenStderr_;
+    bool StderrCapped_ = false;
     qint64 NextId_ = 1;
     qint64 InitializeId_ = 0;
     qint64 ReadId_ = 0;

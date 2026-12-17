@@ -143,7 +143,9 @@ void AcpReader::StartProcess() {
     }
     Version_ = start->Version;
     LastStderr_.clear();
+    StderrPartial_.clear();
     SeenStderr_.clear();
+    StderrCapped_ = false;
     Process_ = std::make_unique<QProcess>();
     Lifeline_ = std::make_unique<plugin::ChildLifeline>();
     Process_->setProgram(start->Program);
@@ -155,27 +157,8 @@ void AcpReader::StartProcess() {
         QProcess::UnixProcessFlag::ResetSignalHandlers);
     connect(Process_.get(), &QProcess::readyReadStandardOutput, this,
             &AcpReader::OnOutput);
-    connect(Process_.get(), &QProcess::readyReadStandardError, this, [this] {
-        const QList<QByteArray> lines =
-            Process_->readAllStandardError().split('\n');
-        for (const QByteArray& raw : lines) {
-            const QString line = QString::fromUtf8(raw).trimmed();
-            if (!line.isEmpty()) {
-                LastStderr_ = line;
-                if (Options_.StderrAsInfo) {
-                    if (SeenStderr_.size() >= MAX_SEEN_STDERR) {
-                        SeenStderr_.clear();
-                    }
-                    if (!SeenStderr_.contains(line)) {
-                        SeenStderr_.insert(line);
-                        qInfo("%s: %s", Options_.LogName, qUtf8Printable(line));
-                    }
-                    continue;
-                }
-                qDebug("%s: %s", Options_.LogName, qUtf8Printable(line));
-            }
-        }
-    });
+    connect(Process_.get(), &QProcess::readyReadStandardError, this,
+            [this] { OnStderr(false); });
     connect(Process_.get(), &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError error) {
                 if (error == QProcess::FailedToStart) {
@@ -215,6 +198,33 @@ void AcpReader::StartProcess() {
               QJsonObject{{Key("session"),
                            QJsonObject{{Key("cursors"), QJsonObject{}}}}}}}},
     });
+}
+
+void AcpReader::OnStderr(bool last) {
+    // A chunk may end inside a line: the rest of it waits for its newline (or
+    // for the end of the process).
+    StderrPartial_.append(Process_->readAllStandardError());
+    QList<QByteArray> lines = StderrPartial_.split('\n');
+    StderrPartial_ = last ? QByteArray() : lines.takeLast();
+    for (const QByteArray& raw : lines) {
+        const QString line = QString::fromUtf8(raw).trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        LastStderr_ = line;
+        if (!Options_.StderrAsInfo) {
+            qDebug("%s: %s", Options_.LogName, qUtf8Printable(line));
+        } else if (!StderrCapped_ && !SeenStderr_.contains(line)) {
+            if (SeenStderr_.size() >= MAX_SEEN_STDERR) {
+                StderrCapped_ = true;
+                qInfo("%s: further stderr lines of this process are not logged",
+                      Options_.LogName);
+            } else {
+                SeenStderr_.insert(line);
+                qInfo("%s: %s", Options_.LogName, qUtf8Printable(line));
+            }
+        }
+    }
 }
 
 void AcpReader::SendRead() {
@@ -440,12 +450,8 @@ void AcpReader::OnExited(const QString& how) {
         return;
     }
     // What the adapter wrote last is the reason, if it wrote anything.
-    const QString tail = QString::fromUtf8(Process_->readAllStandardError())
-                             .trimmed()
-                             .split(u'\n')
-                             .last()
-                             .trimmed();
-    const QString last = tail.isEmpty() ? LastStderr_ : tail;
+    OnStderr(true);
+    const QString& last = LastStderr_;
     const QString problem =
         last.isEmpty() ? QStringLiteral("Claude ACP adapter: %1").arg(how)
                        : last;
