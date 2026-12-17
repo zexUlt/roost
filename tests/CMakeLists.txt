@@ -1372,6 +1372,19 @@ target_compile_definitions(layout_tabs_menu_test PRIVATE
 add_dependencies(layout_tabs_menu_test roostd fake_tui claude-adapter
     sessions_qml)
 
+# The close button of a panel: shown on hover and focus, closes like the menu,
+# off on the last panel, no keyboard.
+roost_add_qt_test(layout_close_button_test roost/layout_close_button_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(layout_close_button_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+add_dependencies(layout_close_button_test roostd fake_tui claude-adapter
+    sessions_qml)
+
 # A panel that an edit names to take the keyboard waits while a popup holds
 # it, and takes it when the popup closes.
 roost_add_qt_test(layout_pending_focus_test roost/layout_pending_focus_test.cpp

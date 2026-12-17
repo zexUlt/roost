@@ -319,6 +319,34 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(TerminalItem()->hasActiveFocus(), TIMEOUT_MS);
     }
 
+    // The pointer on the terminal slot shows the close button of the layout
+    // (LayoutNode.qml); the button of the pull requests in the head ends before
+    // it, with room between them.
+    void TheCloseButtonOfTheLayoutIsBesideTheButton(QQuickItem* pulls) {
+        QQuickItem* const slot = Slot(TERMINAL);
+        QVERIFY(slot != nullptr && pulls != nullptr);
+        QQuickItem* close = nullptr;
+        for (QQuickItem* item : slot->parentItem()->childItems()) {
+            if (item->objectName() == QLatin1String("panelClose")) {
+                close = item;
+            }
+        }
+        QVERIFY(close != nullptr);
+        QTest::mouseMove(Window(), slot->mapToScene(QPointF(2, 2)).toPoint());
+        QTest::mouseMove(Window(), slot->mapToScene(QPointF(slot->width() / 2,
+                                                            slot->height() / 2))
+                                       .toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(close->isVisible(), TIMEOUT_MS);
+        const QRectF button = pulls->mapRectToScene(
+            QRectF(0, 0, pulls->width(), pulls->height()));
+        const QRectF cross = close->mapRectToScene(
+            QRectF(0, 0, close->width(), close->height()));
+        QVERIFY2(
+            button.right() < cross.left(),
+            qPrintable(
+                QStringLiteral("%1 %2").arg(button.right()).arg(cross.left())));
+    }
+
     void Click(QQuickItem* item) {
         QTest::mouseClick(
             Window(), Qt::LeftButton, Qt::NoModifier,
@@ -794,8 +822,46 @@ private slots:
                 ChatPullsButton()->mapToItem(head, QPointF(0, 0)).x() >= 0 &&
                 title->height() > 0,
             TIMEOUT_MS);
+        TheCloseButtonOfTheLayoutIsBesideTheButton(ChatPullsButton());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         QVERIFY(testing::SaveSnapshot(
             Window(), dark ? "dark" : (fontSize > 0 ? "large" : "light")));
+    }
+
+    void TheTerminalHeadHasTheButtonAndTheCloseButtonBesideIt_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    // The head of the terminal with the button of the pull requests and the
+    // close button of the layout shown, for a person to look at.
+    void TheTerminalHeadHasTheButtonAndTheCloseButtonBesideIt() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        const QFuture<rpc::Result> set = Api_->Store().Set(
+            QStringLiteral("settings"),
+            QJsonObject{{"theme", dark ? "test" : "default"}});
+        QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+        TheCloseButtonOfTheLayoutIsBesideTheButton(PullsButton());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(testing::SaveSnapshot(Window(), dark ? "dark" : "light"));
     }
 
     // The chat that was answered in the terminal is hidden; the key opens the

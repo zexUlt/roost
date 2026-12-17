@@ -498,6 +498,35 @@ private slots:
         QVERIFY(!In("artifactsFit")->isVisible());
     }
 
+    // The close button of the layout (LayoutNode.qml) is in the corner of the
+    // panel: the buttons of the viewer's head end before it.
+    void TheCloseButtonOfTheLayoutIsNotOverTheViewerHead() {
+        Boot(Files(Fixture({"page.html"})));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Shown("artifactsOpen") && Shown("artifactsReveal"), TIMEOUT_MS);
+        QQuickItem* close = nullptr;
+        for (QQuickItem* item :
+             SlotByInstance("artifacts")->parentItem()->childItems()) {
+            if (item->objectName() == QLatin1String("panelClose")) {
+                close = item;
+            }
+        }
+        QVERIFY(close != nullptr);
+        const auto rect = [](QQuickItem* item) {
+            return item->mapRectToScene(
+                QRectF(0, 0, item->width(), item->height()));
+        };
+        for (const char* name : {"artifactsOpen", "artifactsReveal"}) {
+            QQuickItem* const control = In(name);
+            QVERIFY2(control != nullptr, name);
+            QVERIFY2(!rect(close).intersects(rect(control)), name);
+        }
+    }
+
     // Open and Show in folder: the button and the command, the file and its
     // folder go to the system.
     void OpenAndRevealGoToTheSystem() {

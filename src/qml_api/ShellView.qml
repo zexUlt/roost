@@ -51,6 +51,9 @@ FocusScope {
     // The cells keep the inset of the terminal panel (20 px left, the card's
     // `cornerInset` right and bottom); else only `cornerInset` at the sides.
     property bool padded: false
+    // The room the head keeps at its right end (the close button of a layout
+    // panel); 0 where there is none.
+    property int closeReserve: 0
 
     readonly property bool running: shellId !== "" && deadText === ""
     readonly property bool dead: deadText !== ""
@@ -190,7 +193,7 @@ FocusScope {
         anchors.top: parent.top
         anchors.topMargin: 1
         anchors.leftMargin: view.horizontalPadding
-        anchors.rightMargin: view.horizontalPadding
+        anchors.rightMargin: view.horizontalPadding + view.closeReserve
         height: view.headerHeight
         spacing: Roost.theme.spaceSmall
 

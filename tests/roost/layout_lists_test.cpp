@@ -524,7 +524,7 @@ private slots:
         const qreal list2Width = SlotByInstance("list2")->width();
         const qreal terminalWidth = SlotByInstance("terminal")->width();
         QCOMPARE(listWidth, 320.0);
-        QCOMPARE(list2Width, 240.0);
+        QCOMPARE(list2Width, StoredOrLeast(240.0));
         QVERIFY(!ListsHiddenOfWindow());
 
         Toggle("terminal");
@@ -728,7 +728,8 @@ private slots:
         Window()->resize(Window()->width() + 400, Window()->height());
 
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), StoredOrLeast(240.0),
+                                  TIMEOUT_MS);
         const std::vector<LayoutSize> sizes = RootSizes();
 
         Toggle("terminal");
@@ -762,7 +763,8 @@ private slots:
         Toggle("terminal");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("list") && Shown("list2"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 240.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), StoredOrLeast(240.0),
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(Wide("terminal") - dragged) <= 1,
                                  TIMEOUT_MS);
         QVERIFY(Wide("terminal-2") >= 40);
@@ -772,11 +774,12 @@ private slots:
         QVERIFY(!StoredLayout().contains("listsHidden"));
     }
 
-    // The 230 the layout stores for the last list, or the least width it
-    // declares when that is more (it grows with the font).
-    double StoredOrLeast() {
+    // The width the layout stores for the second list (230 by default), or the
+    // least width it declares when that is more (it grows with the font, and
+    // with the room the close button of the panel takes in its head).
+    double StoredOrLeast(double stored = 230.0) {
         return std::max(
-            230.0,
+            stored,
             PanelByInstance("list2")->property("minimumWidth").toDouble());
     }
 

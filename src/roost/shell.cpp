@@ -1290,8 +1290,16 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
     if (action == QLatin1String("setLink")) {
         OpenLinkEditor(instance);
     }
-    if (edit.Refused.isEmpty()) {
-        FocusInstance(edit.Focus);
+    // A close of a panel that does not hold the keyboard (the button in its
+    // corner) names the panel that does: the rebuilt layout gives the keyboard
+    // back to it, not to the neighbour of the closed one. "-" says the keyboard
+    // is in no panel and stays there; a panel the close removed is not named.
+    const QString keep =
+        action == QLatin1String("close") ? text("keepKeyboard") : QString();
+    if (edit.Refused.isEmpty() && keep != QLatin1String("-")) {
+        FocusInstance(!keep.isEmpty() && FindLeaf(Layout_.Root, keep) != nullptr
+                          ? keep
+                          : edit.Focus);
     }
 }
 

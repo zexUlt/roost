@@ -600,7 +600,8 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.margins: Roost.theme.spaceSmall
                 Layout.leftMargin: Roost.theme.panelPadding
-                Layout.rightMargin: Roost.theme.panelPadding
+                // Before the close button of the layout, not under it.
+                Layout.rightMargin: Roost.theme.panelCloseReserve
                 spacing: Roost.theme.spaceSmall
 
                 Label {
