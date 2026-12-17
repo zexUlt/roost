@@ -45,17 +45,12 @@ constexpr Qt::KeyboardModifiers CLOSE_MODIFIERS = Qt::ControlModifier;
 constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS =
     Qt::ControlModifier | Qt::AltModifier;
 constexpr Qt::KeyboardModifiers PASTE_MODIFIERS = Qt::ControlModifier;
-constexpr Qt::KeyboardModifiers SPLIT_DOWN_MODIFIERS =
-    Qt::ControlModifier | Qt::ShiftModifier;
-constexpr Qt::Key SPLIT_DOWN_KEY = Qt::Key_D;
 #else
 constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 constexpr Qt::KeyboardModifiers CLOSE_MODIFIERS = TOGGLE_MODIFIERS;
 constexpr Qt::KeyboardModifiers FOCUS_MODIFIERS = TOGGLE_MODIFIERS;
 constexpr Qt::KeyboardModifiers PASTE_MODIFIERS = TOGGLE_MODIFIERS;
-constexpr Qt::KeyboardModifiers SPLIT_DOWN_MODIFIERS = TOGGLE_MODIFIERS;
-constexpr Qt::Key SPLIT_DOWN_KEY = Qt::Key_E;
 #endif
 
 }  // namespace
@@ -730,7 +725,7 @@ private slots:
         }
         BackToList();
         const int before = SlotCount();
-        Press(SPLIT_DOWN_KEY, SPLIT_DOWN_MODIFIERS);
+        SplitFocused(false);
         QTRY_VERIFY_WITH_TIMEOUT(SlotCount() > before, TIMEOUT_MS);
         ToggleByKey();
         WaitForShell();

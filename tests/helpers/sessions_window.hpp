@@ -223,15 +223,10 @@ public:
             Q_ARG(QVariant, args), Q_ARG(QVariant, QString())));
     }
 
-    // Runs a layout command of the window; the splits are no commands, so
-    // they go through SplitFocused.
+    // Runs a layout command of the window; the splits are no commands, see
+    // SplitFocused.
     void RunLayoutCommand(const QString& command,
                           const QJsonValue& args = QJsonValue::Undefined) {
-        if (command == "layout.splitRight" || command == "layout.splitDown") {
-            SplitFocused(command == "layout.splitRight",
-                         args.toObject().value("panel").toString());
-            return;
-        }
         QVERIFY(Api_->Commands().HasLocal(command));
         Api_->Commands().Run(command, args);
     }

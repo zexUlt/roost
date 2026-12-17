@@ -55,9 +55,19 @@ private:
     // Runs the command with the keyboard in `instance`; roostd writes the
     // layout once, and what it keeps is what the window shows.
     void RunWritesOnce(const QString& instance, const QString& command) {
+        WritesOnce(instance, [&] { RunLayoutCommand(command); });
+    }
+
+    // Splits `instance` with the keyboard in it; one write, as above.
+    void SplitWritesOnce(const QString& instance, bool right) {
+        WritesOnce(instance, [&] { SplitFocused(right); });
+    }
+
+    template <typename TAction>
+    void WritesOnce(const QString& instance, TAction action) {
         Focus(instance);
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        RunLayoutCommand(command);
+        action();
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
@@ -91,7 +101,7 @@ private:
     std::pair<Layout, Layout> SplitAndUndo() {
         WaitForLayout({{"list", "terminal"}});
         const Layout start = Shell_->CurrentLayout();
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         const Layout split = Shell_->CurrentLayout();
         RunWritesOnce("terminal", "layout.undo");
         return {start, split};
@@ -152,7 +162,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        RunWritesOnce("terminal", "layout.splitDown");
+        SplitWritesOnce("terminal", false);
         VerifyNothingToRedo("terminal");
     }
 
@@ -165,7 +175,7 @@ private slots:
         }
         WaitForLayout({{"list", "terminal"}});
         RunWritesOnce("terminal", "layout.toggleLists");
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         RunWritesOnce("terminal", "layout.undo");
         RunWritesOnce("terminal", "layout.reset");
         VerifyNothingToRedo("terminal");
@@ -204,8 +214,8 @@ private slots:
         WaitForLayout({{"list", "terminal"}});
         const Layout start = Shell_->CurrentLayout();
         // An edit to undo and one to redo.
-        RunWritesOnce("terminal", "layout.splitRight");
-        RunWritesOnce("terminal", "layout.splitDown");
+        SplitWritesOnce("terminal", true);
+        SplitWritesOnce("terminal", false);
         RunWritesOnce("terminal", "layout.undo");
         QTRY_VERIFY_WITH_TIMEOUT(Root()->property("canUndo").toBool() &&
                                      Root()->property("canRedo").toBool(),

@@ -137,9 +137,19 @@ private:
     // Runs the command with the keyboard in `instance`; roostd writes the
     // layout once, and what it keeps is what the window shows.
     void RunWritesOnce(const QString& instance, const QString& command) {
+        WritesOnce(instance, [&] { RunLayoutCommand(command); });
+    }
+
+    // Splits `instance` with the keyboard in it; one write, as above.
+    void SplitWritesOnce(const QString& instance, bool right) {
+        WritesOnce(instance, [&] { SplitFocused(right); });
+    }
+
+    template <typename TAction>
+    void WritesOnce(const QString& instance, TAction action) {
         Focus(instance);
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        RunLayoutCommand(command);
+        action();
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         // The write is the one this command made, not a later one: the
         // document is the layout of the window, and nothing follows.
@@ -449,7 +459,7 @@ private slots:
         }
         WaitForLayout({{"list", "terminal"}});
         const Layout start = Shell_->CurrentLayout();
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         QVERIFY(Shell_->CurrentLayout() != start);
@@ -474,7 +484,7 @@ private slots:
         }
         WaitForLayout({{"list", "terminal"}});
         const Layout start = Shell_->CurrentLayout();
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         Focus("list");
@@ -618,7 +628,9 @@ private slots:
             RunWritesOnce(instance, command);
             QVERIFY(Shell_->CurrentLayout() != before.back());
         };
-        edit("terminal", "layout.splitRight");
+        before.push_back(Shell_->CurrentLayout());
+        SplitWritesOnce("terminal", true);
+        QVERIFY(Shell_->CurrentLayout() != before.back());
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         edit("terminal-2", "layout.intoTabs");
@@ -705,7 +717,7 @@ private slots:
                                  TIMEOUT_MS);
 
         const Layout start = Shell_->CurrentLayout();
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         // The new panel stands to the right of the source, laid out.
         QTRY_VERIFY_WITH_TIMEOUT(
             SlotByInstance("terminal-2") != nullptr &&

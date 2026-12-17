@@ -54,6 +54,7 @@ namespace {
 // Events.h): the physical keys, whatever the layout.
 constexpr quint16 MAC_B = 0x0B;
 constexpr quint16 MAC_Z = 0x06;
+constexpr quint16 MAC_P = 0x23;
 constexpr quint16 MAC_RIGHT_BRACKET = 0x1E;
 constexpr quint16 MAC_COMMA = 0x2B;
 constexpr quint16 MAC_PERIOD = 0x2F;
@@ -430,10 +431,19 @@ private slots:
         // Key-downs of auto-repeat after the first: the key held.
         QTest::addColumn<int>("repeats");
         QTest::addColumn<int>("runs");
+        const QString palette = u"shell.palette"_s;
         const QString undo = u"layout.undo"_s;
         const QString nextTab = u"layout.nextTab"_s;
         const QString deleteToLineStart = u"terminal.deleteToLineStart"_s;
         const QString archive = u"sessions.archive"_s;
+        // Shift with a letter: Qt's check of the key equivalent misses the
+        // letter in upper case, AppKit would run the item itself.
+        QTest::newRow("Cmd+Shift+P") << palette << palette << MAC_P << CMD_SHIFT
+                                     << false << false << 0 << 1;
+        // No `repeat` in the table: the held key runs the command once.
+        QTest::newRow("Cmd+Shift+P held")
+            << palette << palette << MAC_P << CMD_SHIFT << false << false << 2
+            << 1;
         // Option: the typed character is Ω.
         QTest::newRow("Cmd+Alt+Z")
             << undo << undo << MAC_Z << CMD_OPTION << false << false << 0 << 1;
@@ -455,6 +465,9 @@ private slots:
             << false << 2 << 1;
         // A dialog holds the keys of the table: the command is refused, and
         // the item does not run it either.
+        QTest::newRow("Cmd+Shift+P under a dialog")
+            << palette << palette << MAC_P << CMD_SHIFT << false << true << 0
+            << 0;
         QTest::newRow("Cmd+Alt+Z under a dialog")
             << undo << undo << MAC_Z << CMD_OPTION << false << true << 0 << 0;
         QTest::newRow("Cmd+Shift+] held under a dialog")

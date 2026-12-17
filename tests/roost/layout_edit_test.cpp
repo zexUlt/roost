@@ -168,9 +168,14 @@ private:
     // layout the window shows.
     void RunWritesOnce(const QString& instance, const QString& command,
                        const QJsonValue& args = QJsonValue::Undefined) {
+        WritesOnce(instance, [&] { RunLayoutCommand(command, args); });
+    }
+
+    template <typename TAction>
+    void WritesOnce(const QString& instance, TAction action) {
         Focus(instance);
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        RunLayoutCommand(command, args);
+        action();
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         // No second write follows.
         QTest::qWait(200);
@@ -178,10 +183,31 @@ private:
         QCOMPARE(StoredLayout(), LayoutToJson(Shell_->CurrentLayout()));
     }
 
-    // Runs the command with the keyboard in `instance`, and waits for nothing.
-    void RunLocal(const QString& instance, const QString& command) {
+    // "Split with…" of the open panel menu is on and has the two items (right,
+    // down) of every panel type of the menu.
+    void VerifySplitWithIsFull() {
+        QObject* menu = Root()->findChild<QObject*>("panelMenu");
+        QObject* submenu = Root()->findChild<QObject*>("menuSplitWith");
+        QVERIFY(menu != nullptr && submenu != nullptr);
+        QVERIFY(submenu->property("enabled").toBool());
+        const int types = static_cast<int>(
+            menu->property("panelTypes").toStringList().size());
+        QVERIFY(types > 0);
+        QTRY_COMPARE_WITH_TIMEOUT(submenu->property("count").toInt(), types * 2,
+                                  TIMEOUT_MS);
+    }
+
+    // Splits `instance` with the keyboard in it, and checks the one write as
+    // RunWritesOnce does.
+    void SplitWritesOnce(const QString& instance, bool right,
+                         const QString& panel = QString()) {
+        WritesOnce(instance, [&] { SplitFocused(right, panel); });
+    }
+
+    // Splits `instance` with the keyboard in it, and waits for nothing.
+    void SplitLocal(const QString& instance, bool right) {
         Focus(instance);
-        RunLayoutCommand(command);
+        SplitFocused(right);
     }
 
     bool HasProblem(const QString& part) {
@@ -1094,7 +1120,7 @@ private slots:
         const QString id = IdIn("list", 1);
         OpenIdIn("list", "terminal", id);
 
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         Layout now = Shell_->CurrentLayout();
         QCOMPARE(Instances(now.Root),
                  (QStringList{"list", "terminal", "terminal-2"}));
@@ -1114,7 +1140,7 @@ private slots:
             QVariant(id));
         QCOMPARE(SlotCount(), 3);
 
-        RunWritesOnce("terminal-2", "layout.splitDown");
+        SplitWritesOnce("terminal-2", false);
         now = Shell_->CurrentLayout();
         QCOMPARE(Instances(now.Root),
                  (QStringList{"list", "terminal", "terminal-2", "terminal-3"}));
@@ -1152,7 +1178,7 @@ private slots:
             return;
         }
         WaitForLayout({{"list", "terminal"}});
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         // The source keeps the keyboard through the rebuild of the view.
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
                                  TIMEOUT_MS);
@@ -1192,8 +1218,7 @@ private slots:
             return;
         }
         WaitForLayout({{"list", "terminal"}});
-        RunWritesOnce("terminal", "layout.splitDown",
-                      QJsonObject{{"panel", "sessions.list"}});
+        SplitWritesOnce("terminal", false, "sessions.list");
         const Layout now = Shell_->CurrentLayout();
         QCOMPARE(Leaf(now, "sessions.list-2").Panel, QString("sessions.list"));
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("sessions.list-2") != nullptr,
@@ -1419,7 +1444,7 @@ private slots:
             !Popup("linkEditor")->property("visible").toBool(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
                                  TIMEOUT_MS);
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         QCOMPARE(Instances(Shell_->CurrentLayout().Root),
                  (QStringList{"list", "terminal", "terminal-2"}));
     }
@@ -1495,8 +1520,8 @@ private slots:
             return;
         }
         WaitForLayout({{"list", "terminal"}});
-        RunWritesOnce("terminal", "layout.splitRight");
-        RunWritesOnce("terminal-2", "layout.splitDown");
+        SplitWritesOnce("terminal", true);
+        SplitWritesOnce("terminal-2", false);
         RunWritesOnce("terminal-3", "layout.intoTabs");
         if (QTest::currentTestFailed()) {
             return;
@@ -1625,7 +1650,7 @@ private slots:
         QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
                                  TIMEOUT_MS);
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
     }
 
     // The box of an input is named for assistive technology by the label
@@ -1773,7 +1798,7 @@ private slots:
             return;
         }
         WaitForLayout({{"list", "terminal"}});
-        RunLocal("terminal", "layout.splitRight");
+        SplitLocal("terminal", true);
         // The edit is in the window, and the strip says it is not kept.
         QTRY_COMPARE_WITH_TIMEOUT(
             Instances(Shell_->CurrentLayout().Root),
@@ -1790,7 +1815,7 @@ private slots:
             return;
         }
         WaitForLayout({{"list", "terminal"}});
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         QVERIFY(Problems().isEmpty());
 
         // roostd cannot write into its config directory.
@@ -1854,10 +1879,7 @@ private slots:
                 TIMEOUT_MS);
         };
         menuOn("list");
-        QVERIFY(Root()
-                    ->findChild<QObject*>("menuSplitWith")
-                    ->property("enabled")
-                    .toBool());
+        VerifySplitWithIsFull();
         QVERIFY(!Root()->findChild<QQuickItem*>("menuEditLinks")->isEnabled());
     }
 
@@ -1971,10 +1993,7 @@ private slots:
         const auto item = [this](const char* name) {
             return Root()->findChild<QQuickItem*>(name);
         };
-        QVERIFY(Root()
-                    ->findChild<QObject*>("menuSplitWith")
-                    ->property("enabled")
-                    .toBool());
+        VerifySplitWithIsFull();
         QVERIFY(item("menuClose")->isEnabled());
         // In a split, not in tabs: "into tabs" yes, "out of tabs" no.
         QVERIFY(item("menuIntoTabs")->isEnabled());
@@ -2153,8 +2172,8 @@ private slots:
             return;
         }
         WaitForLayout({{"list", "terminal"}});
-        RunWritesOnce("terminal", "layout.splitRight");
-        RunWritesOnce("terminal-2", "layout.splitDown");
+        SplitWritesOnce("terminal", true);
+        SplitWritesOnce("terminal-2", false);
         RunWritesOnce("terminal-3", "layout.intoTabs");
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("terminal-3") != nullptr,
                                  TIMEOUT_MS);
