@@ -143,27 +143,26 @@ private:
 
     // The mark of the failing pull request in the row of ALPHA, the buttons
     // of the row and their cover: with and without the pointer on the row,
-    // none of them reaches the mark. `words` says whether the mark holds the
-    // state words.
-    void CheckTheMarkBesideTheButtons(bool words) {
+    // none of them reaches the mark. `shown` is the text of the mark, `full`
+    // the one a screen reader hears.
+    void CheckTheMarkBesideTheButtons(const QString& shown,
+                                      const QString& full) {
         QQuickItem* const mark = Mark(ALPHA);
         QVERIFY(mark != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
-        const QString shown = words ? "1 PR \u00b7 1 failing" : "1 PR";
-        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), shown,
-                                  TIMEOUT_MS);
         // "1 PR" alone is also the text before the checks are in: the
-        // colour is what tells the state arrived.
+        // colour is what tells the state arrived, so it is waited for first.
         QTRY_COMPARE_WITH_TIMEOUT(mark->property("color").value<QColor>(),
                                   Singleton_->theme()->stateFailed(),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), shown,
                                   TIMEOUT_MS);
         // The full text is what a screen reader hears, with or without words.
         QAccessibleInterface* const accessible =
             QAccessible::queryAccessibleInterface(mark);
         QVERIFY(accessible != nullptr);
         QTRY_COMPARE_WITH_TIMEOUT(accessible->text(QAccessible::Name),
-                                  "Pull requests 1 PR \u00b7 1 failing",
-                                  TIMEOUT_MS);
+                                  "Pull requests " + full, TIMEOUT_MS);
         QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(ALPHA)));
         QVERIFY(row != nullptr);
         const auto part = [&](const char* name) {
@@ -177,7 +176,12 @@ private:
                 const QRectF rect = SceneRect(part(name));
                 QVERIFY2(!rect.isEmpty(), name);
                 QVERIFY2(!rect.intersects(markRect), name);
+                QVERIFY2(rect.right() <= markRect.left(), name);
             }
+            // The mark stands at the right edge of the row, hovered or not.
+            const QQuickItem* const edge = row;
+            const qreal margin = edge->property("isUnread").toBool() ? 30 : 12;
+            QCOMPARE(markRect.right(), SceneRect(row).right() - margin);
         };
         // No pointer on the row: no buttons, and the mark stays where it is.
         QTest::mouseMove(Window(),
@@ -577,20 +581,27 @@ private slots:
     // stay right of it.
     void TheMarkKeepsItsWordsInAWideListAndTheButtonsStandBesideIt() {
         Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
-        CheckTheMarkBesideTheButtons(true);
+        CheckTheMarkBesideTheButtons("1 PR \u00b7 1 failing",
+                                     "1 PR \u00b7 1 failing");
     }
 
     // The list at its minimum width has no room for the words beside the
     // buttons: the mark drops them, its colour says the state, and the
     // buttons do not cover it.
     void TheMarkOfANarrowListIsTheCountInTheColourOfTheWorstState() {
-        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        // A hundred failing ones: the words are wide enough to leave the title
+        // under 60 px at the minimum width.
+        QJsonArray children;
+        for (int number = 100; number < 200; ++number) {
+            children.append(PutPull(number, "r", "OPEN", Failed()));
+        }
+        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
         QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
         Window()->resize(Window()->width() / 6, Window()->height());
         QTRY_COMPARE_WITH_TIMEOUT(
             PanelOf(LIST)->width(),
             PanelOf(LIST)->property("minimumWidth").toReal(), TIMEOUT_MS);
-        CheckTheMarkBesideTheButtons(false);
+        CheckTheMarkBesideTheButtons("100 PR", "100 PR \u00b7 100 failing");
     }
 
     void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {

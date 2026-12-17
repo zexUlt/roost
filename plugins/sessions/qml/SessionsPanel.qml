@@ -2725,15 +2725,10 @@ FocusScope {
             readonly property real textPadding: 6 // grid-exception: 18-style.md, row of the list
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
 
-            // The room the mark of the pull requests keeps for the buttons of
-            // the row, whether or not they are shown: the mark does not move
-            // on hover and the buttons never cover it. A title with no mark
-            // runs under the buttons instead.
-            readonly property real actionsRoom: row.pull !== null ? rowActions.width + 4 : 0
             // The mark drops its state words (the colour keeps the state) when
-            // the title would be left under 60 px beside the full mark and
-            // the buttons: a list at its narrow width.
-            readonly property bool pullShort: row.pull !== null && lines.width - fullPullText.advanceWidth - 8 - (rowActions.width + 4) < 60
+            // the title would be left under 60 px beside the full mark: a
+            // list at its narrow width.
+            readonly property bool pullShort: row.pull !== null && lines.width - fullPullText.advanceWidth - 8 < 60
             TextMetrics {
                 id: fullPullText
 
@@ -3009,7 +3004,7 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: Math.max(0, parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 + row.actionsRoom : 0))
+                    width: Math.max(0, parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 : 0))
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
@@ -3125,8 +3120,8 @@ FocusScope {
                 focusPolicy: Qt.NoFocus
                 visible: !row.isHeader && !row.isRenaming && row.pull !== null
                 anchors.right: parent.right
-                // 4 px from the buttons, read or unread.
-                anchors.rightMargin: (row.isUnread ? 30 : 12) + row.actionsRoom
+                // At the right edge of the row, hovered or not.
+                anchors.rightMargin: row.isUnread ? 30 : 12
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
                 minHeight: 0
                 // RoostButton binds the left and the right padding by name,
@@ -3166,13 +3161,15 @@ FocusScope {
 
             // Rename and delete of the row, shown only under the mouse: what
             // the commands of the list do for this session (the same field in
-            // the row, the same dialog), not for the row under the cursor. They take no focus: the list keeps the
-            // keyboard until the field or the dialog takes it.
+            // the row, the same dialog), not for the row under the cursor. They
+            // take no focus: the list keeps the keyboard until the field or the
+            // dialog takes it.
             // The buttons are no taller than the title line: they and their
             // cover never reach the second line.
             // The buttons lie over the right end of the title line, on the
             // colour of the row: a title under them is covered, not
-            // re-elided, so the row does not jump on hover.
+            // re-elided, so the row does not jump on hover. With a mark of
+            // pull requests they lie left of it, 4 px from it.
             Rectangle {
                 objectName: "sessionActionsCover"
                 visible: rowActions.visible
@@ -3197,7 +3194,7 @@ FocusScope {
                 objectName: "sessionActions"
                 visible: !row.isHeader && !row.isRenaming && rowHover.hovered
                 anchors.right: parent.right
-                anchors.rightMargin: row.isUnread ? 26 : 8
+                anchors.rightMargin: row.pull !== null ? (row.isUnread ? 30 : 12) + pullMark.implicitWidth + 4 : row.isUnread ? 26 : 8
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
 
                 RoostIconButton {
