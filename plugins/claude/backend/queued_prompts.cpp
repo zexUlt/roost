@@ -226,7 +226,8 @@ void QueuedPrompts::NoteKinds(QByteArrayView line) {
                                            "total_tokens_reminder",
                                            "task_status",
                                            "thinking_drop",
-                                           "read_truncation_notice"};
+                                           "read_truncation_notice",
+                                           "plan_mode"};
     // A record outside the chain starts with its type. shortcut: a record
     // with a parent has its type among many keys, which is not found without
     // a parse; only its attachment type is read, by the marker. Do it by a
