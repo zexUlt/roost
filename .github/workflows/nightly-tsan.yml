@@ -120,6 +120,7 @@ jobs:
         run: cmake --preset tsan-qt
 
       - name: Build
+        id: build
         run: cmake --build --preset tsan-qt
 
       - name: Compiler cache hits
@@ -150,10 +151,11 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
 
-      # After the build and the tests, whatever their result: actions/cache saves
-      # only when the whole job passes, and a night cut short would never keep it.
+      # Whatever the tests did, but only after a finished build: actions/cache
+      # saves only when the whole job passes, and a night cut short would never
+      # keep it; a half-built _deps must not be saved under the key.
       - name: Save libghostty-vt
-        if: ${{ always() && steps.ghostty.outputs.cache-hit != 'true' }}
+        if: ${{ always() && steps.build.outcome == 'success' && steps.ghostty.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |

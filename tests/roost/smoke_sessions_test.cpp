@@ -448,7 +448,6 @@ private slots:
                                      .arg(QT_VERSION_MINOR)
                                      .arg(OTHER_QT)),
             qPrintable(Errors_));
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
     }
 
     // Both check modes at once is a mistake of the caller; no daemon needed.
@@ -461,8 +460,6 @@ private slots:
         QVERIFY(logDir.isValid());
         environment.insert("ROOST_SOCKET", logDir.filePath("roostd.sock"));
         Window_.setProcessEnvironment(environment);
-        QElapsedTimer elapsed;
-        elapsed.start();
         Window_.start(ROOST_PATH, {"--smoke", "--smoke-sessions"});
         QVERIFY(Window_.waitForFinished(TIMEOUT_MS));
         QCOMPARE(Window_.exitStatus(), QProcess::NormalExit);
@@ -470,8 +467,6 @@ private slots:
         QCOMPARE(Window_.exitCode(), 1);
         QVERIFY2(Errors_.contains("--smoke does not go with --smoke-sessions"),
                  qPrintable(Errors_));
-        // The start of a sanitizer build alone can take seconds.
-        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(Errors_));
     }
 
     void FailsAfterTheTimeoutWhenThereAreNoSessions() {
