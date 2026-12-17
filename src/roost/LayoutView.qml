@@ -343,6 +343,37 @@ Item {
         info.canMoveDown = can(false, 1);
     }
 
+    // The working directory of the session `ref`, {agent, id}, in
+    // Roost.sessions; "" if it is not listed (the home directory).
+    function sessionDirectory(ref) {
+        if (!ref || Roost.sessions === null) {
+            return "";
+        }
+        for (let row = 0; row < Roost.sessions.rowCount(); ++row) {
+            const at = Roost.sessions.index(row, 0);
+            if (Roost.sessions.data(at, Qt.UserRole) === ref.agent && Roost.sessions.data(at, Qt.UserRole + 1) === ref.id) {
+                return Roost.sessions.data(at, Qt.UserRole + 3) ?? "";
+            }
+        }
+        return "";
+    }
+
+    // The directory that a shell split off the panel `instance` starts in: the
+    // directory of the session the panel shows (a terminal's `session`, a
+    // list's `selected`), or the one of a shell panel; "" without either.
+    function directoryOf(instance) {
+        const slot = view.slotOf(instance);
+        const panel = slot !== null ? slot.shownPanel : null;
+        if (panel === null) {
+            return "";
+        }
+        const ref = panel.session ?? panel.selected ?? null;
+        if (ref) {
+            return view.sessionDirectory(ref);
+        }
+        return typeof panel.cwd === "string" ? panel.cwd : "";
+    }
+
     // Asks the shell for the edit on `instance`, the target of the commands
     // if empty.
     function edit(action, args, instance) {
@@ -368,7 +399,13 @@ Item {
                 return;
             }
         }
-        view.layoutEdit(action, Object.assign({}, args, {
+        // "Split with… Shell" starts in the directory of the session of the
+        // panel that is split; the layout keeps it as the state of the new one.
+        const splitType = args?.panel || (view.slotOf(target)?.panelType ?? "");
+        const shellSplit = ["splitRight", "splitDown"].includes(action) && splitType === "terminal.shell";
+        view.layoutEdit(action, Object.assign({}, args, shellSplit ? {
+            cwd: view.directoryOf(target)
+        } : {}, {
             instance: target
         }));
     }

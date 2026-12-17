@@ -372,16 +372,7 @@ ApplicationWindow {
             const list = layoutView.listOfKeyboard();
             ref = list !== null && list.panel !== null ? (list.panel.selected ?? null) : null;
         }
-        if (!ref || Roost.sessions === null) {
-            return "";
-        }
-        for (let row = 0; row < Roost.sessions.rowCount(); ++row) {
-            const at = Roost.sessions.index(row, 0);
-            if (Roost.sessions.data(at, Qt.UserRole) === ref.agent && Roost.sessions.data(at, Qt.UserRole + 1) === ref.id) {
-                return Roost.sessions.data(at, Qt.UserRole + 3) ?? "";
-            }
-        }
-        return "";
+        return layoutView.sessionDirectory(ref);
     }
 
     // The panel type of the panel that has the keyboard, as KeyMatcher finds

@@ -1,0 +1,65 @@
+import QtQuick
+import Roost.Api
+
+// The panel terminal.shell: a plain shell in a slot of the layout (design.md
+// §6, "Оболочка в раскладке"). "Split with… Shell" makes it with the directory
+// of the session of the panel it was split from in `panelState.cwd`; the
+// layout keeps that directory and nothing else. The panel runs its own login
+// shell with `shell.spawn` in it as soon as roostd is connected: a window that
+// is restarted, or a roostd that is, starts a new shell in the same
+// directory. Closing the panel kills the shell. The head, the exit line and
+// Kill are the ShellView of Roost.Api, as in the shell area of the window.
+FocusScope {
+    id: root
+
+    // The state that the layout keeps for this panel (the shell writes it
+    // before the panel starts): `cwd`, the directory of the shell; none or ""
+    // is $HOME.
+    property var panelState: ({})
+
+    readonly property real minimumWidth: 200
+    readonly property real minimumHeight: view.headerHeight + 3 * view.lineHeight + 1
+
+    readonly property string cwd: panelState !== null && typeof panelState.cwd === "string" ? panelState.cwd : ""
+    // A shell is to be started: nothing runs, and nothing waits for Enter.
+    readonly property bool needsShell: Roost.connected && view.shellId === "" && !view.dead && !view.busy
+
+    // Not inside the change: the start sets `busy`, which `needsShell` reads.
+    function startIfNeeded() {
+        if (needsShell) {
+            view.start();
+        }
+    }
+
+    onNeedsShellChanged: Qt.callLater(startIfNeeded)
+
+    // The window calls this while the panel is still whole, before it takes
+    // it down (Roost.call from Component.onDestruction has no owner left):
+    // its shell goes with it.
+    function panelClosing() {
+        view.active = false;
+        view.release();
+    }
+
+    Component.onCompleted: {
+        // After the window has written `panelState`, which comes once the panel
+        // is made.
+        Qt.callLater(startIfNeeded);
+        if (Roost.commands !== null) {
+            // The item copies and pastes on the same keys by itself; with the
+            // table's key (terminal.shell in `when`) the panel with the
+            // keyboard runs the command and the others decline.
+            Roost.commands.registerCommand("terminal.copy", () => view.terminal.activeFocus ? view.terminal.copy() : Roost.commands.decline);
+            Roost.commands.registerCommand("terminal.paste", () => view.terminal.activeFocus ? view.terminal.pasteClipboard() : Roost.commands.decline);
+        }
+    }
+
+    ShellView {
+        id: view
+
+        anchors.fill: parent
+        focus: true
+        keepEnded: true
+        startDirectory: () => root.cwd
+    }
+}

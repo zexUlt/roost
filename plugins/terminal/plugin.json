@@ -34,6 +34,12 @@
         "qml": "qml/TerminalPanel.qml",
         "inputs": { "session": "SessionRef" },
         "outputs": {}
+      },
+      {
+        "id": "shell",
+        "qml": "qml/ShellPanel.qml",
+        "inputs": {},
+        "outputs": {}
       }
     ]
   }

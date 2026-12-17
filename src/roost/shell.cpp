@@ -174,6 +174,13 @@ QVariant NodeToVariant(const LayoutNode& node, const QSet<QString>& hidden) {
     return map;
 }
 
+// The state of a panel made by a split: the directory that LayoutView.qml
+// gives as `cwd` (the shell panel keeps it; a panel that does not read its
+// `panelState` ignores it).
+QJsonObject SplitState(const QString& cwd) {
+    return cwd.isEmpty() ? QJsonObject{} : QJsonObject{{"cwd", cwd}};
+}
+
 // A list that QML gave as a `var`, whichever way it arrives.
 QVariantList AsList(const QVariant& value) {
     if (value.metaType() == QMetaType::fromType<QJSValue>()) {
@@ -203,7 +210,7 @@ QJsonObject LayoutPatch(const Layout& layout) {
     QJsonObject patch = LayoutToJson(layout);
     QJsonObject root = patch.value("root").toObject();
     for (const char* key : {"split", "children", "sizes", "tabs", "active",
-                            "instance", "panel", "links"}) {
+                            "instance", "panel", "links", "state"}) {
         if (!root.contains(QLatin1String(key))) {
             root.insert(QLatin1String(key), QJsonValue::Null);
         }
@@ -649,6 +656,12 @@ void Shell::OnPanelTypesChanged() {
 }
 
 void Shell::OnPanelAboutToBeDestroyed(QQuickItem* panel) {
+    // A panel that keeps something outside the window (a shell of roostd) lets
+    // go of it now: its calls have an owner until the signal is over.
+    if (panel != nullptr &&
+        panel->metaObject()->indexOfMethod("panelClosing()") >= 0) {
+        QMetaObject::invokeMethod(panel, "panelClosing");
+    }
     for (Slot& slot : Slots_) {
         if (slot.ChatPanel == panel) {
             Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(nullptr));
@@ -718,6 +731,13 @@ void Shell::Fill(Slot& slot) {
         return;
     }
     slot.Panel = panel;
+    // What the layout keeps for the panel, before it starts: a panel with no
+    // property `panelState` has none.
+    if (const LayoutNode* leaf = FindLeaf(Layout_.Root, instance);
+        leaf != nullptr &&
+        panel->metaObject()->indexOfProperty("panelState") >= 0) {
+        panel->setProperty("panelState", leaf->State.toVariantMap());
+    }
     // Before the panel: the slot must know the chat when the link comes.
     MakeChat(slot);
     if (slot.Instance.isEmpty()) {
@@ -1217,7 +1237,7 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
         action == QLatin1String("splitDown")) {
         edit =
             SplitPanel(Layout_, instance, action == QLatin1String("splitRight"),
-                       text("panel"), known);
+                       text("panel"), known, SplitState(text("cwd")));
     } else if (action == QLatin1String("openChat")) {
         edit = OpenChat(Layout_, instance, known);
     } else if (action == QLatin1String("intoTabs")) {

@@ -205,6 +205,14 @@ std::optional<LayoutNode> ParseLeaf(const QJsonObject& object,
     if (panel.isString()) {
         node.Panel = panel.toString();
     }
+    const QJsonValue state = object.value("state");
+    if (state.isObject()) {
+        node.State = state.toObject();
+    } else if (!state.isUndefined()) {
+        problems.Add(path + QStringLiteral(".state"),
+                     QStringLiteral("must be an object; the state is "
+                                    "dropped"));
+    }
     const QJsonValue links = object.value("links");
     if (!links.isUndefined() && !links.isObject()) {
         problems.Add(path + QStringLiteral(".links"),
@@ -433,6 +441,9 @@ QJsonObject NodeToJson(const LayoutNode& node) {
             object.insert("instance", node.Instance);
             object.insert("panel", node.Panel);
             object.insert("links", links);
+            if (!node.State.isEmpty()) {
+                object.insert("state", node.State);
+            }
             break;
         }
     }

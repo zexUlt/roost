@@ -74,6 +74,10 @@ struct LayoutNode {
     QString Instance;
     QString Panel;
     QMap<QString, LayoutLink> Links;
+    // Leaf: what the panel keeps in the document, an object; the plugin gives
+    // it meaning (terminal.shell: `{cwd}`, the directory of its shell). Empty
+    // is not written.
+    QJsonObject State;
     // Leaf: why there is no panel (an unknown type); empty otherwise. Never
     // written.
     QString Error;

@@ -418,7 +418,8 @@ QString NewInstanceId(const Layout& layout, const QString& base) {
 
 LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
                       bool horizontal, const QString& panel,
-                      const LayoutKnownPanels& known) {
+                      const LayoutKnownPanels& known,
+                      const QJsonObject& state) {
     Path path;
     if (!PathTo(layout.Root, instance, path)) {
         return Refuse(
@@ -447,6 +448,7 @@ LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
     QString base = type == source.Panel ? source.Instance : type;
     base.remove(COUNTER_SUFFIX);
     added.Instance = NewInstanceId(layout, base);
+    added.State = state;
     if (type == QLatin1String(CHAT_PANEL) && type != source.Panel) {
         FeedLikeSource(added, source, known);
     }
