@@ -1379,12 +1379,15 @@ private slots:
         HoverRow(1);
         QVERIFY(ButtonsShown(0));
         QVERIFY(!ButtonsShown(2));
-        // The title ends before the first button.
+        // The buttons lie over the title line: they do not move the title.
         QQuickItem* const title = InRow(1, "sessionTitle");
         QQuickItem* const rename = InRow(1, "sessionRename");
         QVERIFY(title != nullptr && rename != nullptr);
-        QVERIFY(title->mapToScene(QPointF(title->width(), 0)).x() <=
-                rename->mapToScene(QPointF(0, 0)).x());
+        const qreal titleWidth = title->width();
+        LeaveTheList();
+        QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(1), TIMEOUT_MS);
+        QCOMPARE(title->width(), titleWidth);
+        HoverRow(1);
 
         LeaveTheList();
         QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(1), TIMEOUT_MS);
@@ -1412,7 +1415,17 @@ private slots:
         QVERIFY(!ButtonsShown(1));
         QCOMPARE(field->property("text").toString(), BETA_TITLE);
         QCOMPARE(field->property("selectedText").toString(), BETA_TITLE);
-        QCOMPARE(CursorId(), ALPHA);
+        // The cursor goes to the row that has the field.
+        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), BETA, TIMEOUT_MS);
+        // The frame of the field is in the row, with room right of it.
+        QQuickItem* const frame = InRow(1, "sessionRenameFrame");
+        QVERIFY(frame != nullptr && frame->isVisible());
+        QQuickItem* const row = RowItem(1);
+        QVERIFY(frame->mapToItem(row, QPointF(frame->width(), 0)).x() <=
+                row->width() - 8);
+        QVERIFY(frame->mapToItem(row, QPointF(0, 0)).y() >= 0);
+        QVERIFY(frame->mapToItem(row, QPointF(0, frame->height())).y() <=
+                row->height());
         Type("renamed");
         QTRY_COMPARE_WITH_TIMEOUT(field->property("text").toString(),
                                   QString("renamed"), TIMEOUT_MS);
@@ -1422,6 +1435,62 @@ private slots:
                                   QString("renamed"), TIMEOUT_MS);
         QCOMPARE(Role(ViewRow(0), "title").toString(), ALPHA_TITLE);
         QTRY_VERIFY_WITH_TIMEOUT(ListView()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // A button of another row ends the open edit and does its own work: the
+    // question of the row appears, with no error left over.
+    void TheDeleteButtonOfAnotherRowEndsTheOpenEdit() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        HoverRow(1);
+        ClickItem(InRow(1, "sessionRename"));
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            InRow(1, "sessionRenameInput")->hasActiveFocus(), TIMEOUT_MS);
+        HoverRow(0);
+        ClickItem(InRow(0, "sessionDelete"));
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QVERIFY2(TextOf("sessionsQuestionTitle")
+                     .startsWith("Delete \"" + ALPHA_TITLE + "\""),
+                 qPrintable(TextOf("sessionsQuestionTitle")));
+        QCOMPARE(PromptKind(), QString());
+        QVERIFY2(!Part("sessionsError")->isVisible(),
+                 qPrintable(TextOf("sessionsError")));
+        ClickItem(Part("sessionsQuestionCancel"));
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        Barrier();
+        QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
+    }
+
+    // The session is hidden by the tab: the rename shows the All tab, as the
+    // reveal of an archived or folded one does, and opens the field.
+    void RenameOfASessionHiddenByTheTabShowsItAndOpensTheField() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QVariantMap ref{{"agent", Role(ViewRow(0), "agent")},
+                              {"id", ALPHA}};
+        List()->setProperty("tab", "unread");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                int row = 0;
+                QMetaObject::invokeMethod(List(), "rowOf",
+                                          Q_RETURN_ARG(int, row),
+                                          Q_ARG(QVariant, ref));
+                return row < 0;
+            }(),
+            TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "openRename",
+                                          Q_ARG(QVariant, ref)));
+        QCOMPARE(TabNow(), QString("all"));
+        QCOMPARE(PromptKind(), QString("rename"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            InRow(0, "sessionRenameInput") != nullptr &&
+                InRow(0, "sessionRenameInput")->hasActiveFocus(),
+            TIMEOUT_MS);
     }
 
     // Esc and the loss of the focus put the title back; the keys of the list

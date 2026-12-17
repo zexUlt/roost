@@ -1081,6 +1081,10 @@ FocusScope {
             return;
         }
         dismissError();
+        // The ring and the buttons are on the row that has the field. First:
+        // a move of the cursor under an open field takes its focus.
+        sessionsList.setCursorRow(sessionsList.rowOf(ref));
+        syncCursor();
         promptKind = "rename";
         promptRef = ref;
         list.positionViewAtIndex(sessionsList.rowOf(ref), ListView.Contain);
@@ -2718,9 +2722,14 @@ FocusScope {
             // The room of a row above and below its text.
             readonly property real textPadding: 6 // grid-exception: 18-style.md, row of the list
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
-            // The room the title line gives to the buttons of the row, left of
-            // the dot of an unread session; the second line keeps its width.
-            readonly property real actionsRoom: rowActions.visible ? rowActions.width + 4 : 0
+
+            // The room the mark of the pull requests keeps for the buttons of
+            // the row, whether or not they are shown: the mark does not move
+            // on hover. A title with no mark runs under the buttons instead, and
+            // so does the mark when the title would be left less than
+            // 60 px (a list at its minimum width): the buttons then
+            // cover its right end on the cursor row and the row under the mouse.
+            readonly property real actionsRoom: row.pull !== null && lines.width - pullMark.implicitWidth - 8 - (rowActions.width + 4) >= 60 ? rowActions.width + 4 : 0
 
             width: ListView.view.width
             // What a screen reader says of the row: the words of its lines
@@ -2753,6 +2762,8 @@ FocusScope {
             // whether the cursor is on it or not; the cursor is the focused or
             // unfocused tone of the list; a row under the mouse is lighter.
             Rectangle {
+                id: rowBackground
+
                 objectName: "rowBackground"
                 anchors.fill: parent
                 radius: Roost.theme.radiusControl
@@ -2988,7 +2999,7 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: parent.width - row.actionsRoom - (pullMark.visible ? pullMark.implicitWidth + 8 : 0)
+                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 + row.actionsRoom : 0)
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
@@ -3011,10 +3022,22 @@ FocusScope {
                 }
             }
 
-            // The field of the title: where the title is, over the whole width
-            // of the text (the buttons and the mark of the pull requests are
-            // hidden). Enter saves (an empty name restores the title of the
+            // The field of the title: where the title is, in a frame (the
+            // buttons and the mark of the pull requests are hidden). Enter saves (an empty name restores the title of the
             // agent), Esc and the loss of the focus cancel.
+            Rectangle {
+                objectName: "sessionRenameFrame"
+                visible: row.isRenaming
+                x: renameInput.x - 4
+                y: renameInput.y - 2
+                width: renameInput.width + 8
+                height: renameInput.height + 4
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.inputBackground
+                border.width: renameInput.activeFocus ? Roost.theme.cursorRingWidth : 1
+                border.color: renameInput.activeFocus ? Roost.theme.focus : Roost.theme.controlBorder
+            }
+
             TextInput {
                 id: renameInput
 
@@ -3023,7 +3046,8 @@ FocusScope {
                 Accessible.name: "Name"
                 x: lines.x + titleText.x
                 y: lines.y + titleText.y
-                width: lines.width
+                // The frame is 4 px wider each side; the right edge keeps the room of the title.
+                width: lines.width - 8
                 height: titleText.height
                 verticalAlignment: TextInput.AlignVCenter
                 clip: true
@@ -3133,6 +3157,27 @@ FocusScope {
             // same field in the row, the same dialog), not for the row
             // under the cursor. They take no focus: the list keeps the
             // keyboard until the field or the dialog takes it.
+            // The buttons lie over the right end of the title line, on the
+            // colour of the row: a title under them is covered, not
+            // re-elided, so the row does not jump on hover.
+            Rectangle {
+                objectName: "sessionActionsCover"
+                visible: rowActions.visible
+                anchors.right: rowActions.right
+                anchors.rightMargin: -4
+                y: rowActions.y - 2
+                width: rowActions.width + 8
+                height: rowActions.height + 4
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.surface
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: rowBackground.color
+                }
+            }
+
             Row {
                 id: rowActions
 
@@ -3172,10 +3217,16 @@ FocusScope {
                     }
                     // Tabler Icons, icons/outline/trash.svg (THIRD_PARTY_LICENSES).
                     paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v3"/>'
-                    onClicked: root.askRemove({
-                        "agent": row.model.agent,
-                        "id": row.model.id
-                    })
+                    // An open edit or prompt ends first: the question is refused while one is open.
+                    onClicked: {
+                        if (root.promptKind !== "") {
+                            root.cancelPrompt();
+                        }
+                        root.askRemove({
+                            "agent": row.model.agent,
+                            "id": row.model.id
+                        });
+                    }
                 }
             }
 

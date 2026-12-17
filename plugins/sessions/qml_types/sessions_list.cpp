@@ -595,6 +595,7 @@ bool SessionsList::reveal(const QVariant& ref) {
     }
     edit([&] {
         bool changed = State_.SetQuery(QString());
+        changed |= State_.SetTab(ETab::All);
         changed |= State_.SetViewArchive(archived);
         if (State_.View().Folded.contains(*category)) {
             changed |= State_.ToggleFold(*category);
