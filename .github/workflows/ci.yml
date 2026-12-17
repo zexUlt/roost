@@ -92,6 +92,8 @@ jobs:
             trunk_only: true
     env:
       NEEDED: ${{ needs.changes.outputs.code != 'false' && !(matrix.trunk_only && github.event_name == 'pull_request') }}
+      # The key `ci` of the BLACKLIST files of tests/ (.claude/rules/tests.md).
+      QTEST_ENVIRONMENT: ci
     steps:
       # The release build plans the version of its beta from the tags
       # (tools/package_plan.sh): all the history. The string '0': a number 0
@@ -230,6 +232,7 @@ jobs:
       # anything the script cannot map (a file of no test, a library) runs
       # the whole suite.
       - name: Test
+        id: test
         if: env.NEEDED == 'true'
         run: |
           args=()
@@ -295,6 +298,7 @@ jobs:
       # and the pictures the tests take of the window go to the artifact
       # gui-screenshots.
       - name: GUI tests
+        id: gui
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && matrix.preset == 'dev' }}
         run: |
           ctest --preset dev -L '^gui$' --no-tests=error --output-on-failure \
@@ -331,6 +335,31 @@ jobs:
           name: gui-screenshots
           path: ${{ runner.temp }}/gui-screenshots
           if-no-files-found: warn
+          retention-days: 7
+
+      # No gdb on macOS, so a test that dies of a signal leaves no stack in the
+      # log. ReportCrash writes a report (.ips) of it a few seconds later; the
+      # step waits for one, prints the crashed thread of each report of our
+      # binaries (tools/macos_crash_summary.py) and keeps the files as the
+      # artifact crash-reports-<preset>. A test that ctest kills on its timeout leaves no
+      # report: SIGKILL is not a crash.
+      - name: Crash reports (macOS)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && (steps.test.outcome == 'failure' || steps.gui.outcome == 'failure') }}
+        run: |
+          reports="$HOME/Library/Logs/DiagnosticReports"
+          for _ in $(seq 20); do
+            compgen -G "$reports/*_test*.ips" >/dev/null && break
+            sleep 1
+          done
+          python3 -I tools/macos_crash_summary.py "$reports" "$RUNNER_TEMP/crash-reports"
+
+      - name: Upload the crash reports (macOS)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'macOS' && (steps.test.outcome == 'failure' || steps.gui.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-reports-${{ matrix.label || matrix.preset }}
+          path: ${{ runner.temp }}/crash-reports
+          if-no-files-found: ignore
           retention-days: 7
 
       # The beta: the macOS release build, packaged and checked like a release
@@ -809,6 +838,9 @@ jobs:
 
       - name: Naming gate catches a violation in each style
         run: tools/check_naming.sh
+
+      - name: Every quarantined test case links its issue and exists
+        run: tools/check_blacklists.sh
 
       - name: Plugin link gate catches each violation
         run: tools/check_plugin_links.sh

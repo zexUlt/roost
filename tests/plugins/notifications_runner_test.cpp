@@ -54,6 +54,98 @@ private:
             [this](const CommandResult& result) { Results_.push_back(result); };
     }
 
+    // The command ends on its own EOF while the watchdog is stopped, its child
+    // in the group has to die all the same. The watchdog is stopped by the
+    // test from outside (`afterPoll` false: it sits in poll) or by itself right
+    // after poll returned (`afterPoll` true: the window before it looks at
+    // its parent).
+    void CheckTheGroupDies(bool afterPoll) {
+        if (afterPoll) {
+            // Once: the forked watchdog has its own copy of the flag.
+            roost::plugin::ChildLifeline::AFTER_POLL = [] {
+                static bool stopped = false;
+                if (!stopped) {
+                    stopped = true;
+                    ::kill(::getpid(), SIGSTOP);
+                }
+            };
+        }
+        const auto resetHook = qScopeGuard(
+            [] { roost::plugin::ChildLifeline::AFTER_POLL = nullptr; });
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString pidPath = dir.filePath("sleep.pid");
+        roost::plugin::ChildLifeline lifeline;
+        QProcess command;
+        QVERIFY(lifeline.Arm(command).has_value());
+        command.start("/bin/sh", {"-c", "sleep 600 & echo $! > \"$1\"; wait",
+                                  "sh", pidPath});
+        QVERIFY(command.waitForStarted(TIMEOUT_MS));
+        const auto commandPid = static_cast<pid_t>(command.processId());
+        pid_t sleepPid = 0;
+        pid_t watchdog = 0;
+        const auto cleanup = qScopeGuard([&] {
+            for (const pid_t pid : {sleepPid, watchdog}) {
+                if (pid > 0) {
+                    ::kill(pid, SIGKILL);
+                }
+            }
+            ::kill(commandPid, SIGKILL);
+            command.waitForFinished(TIMEOUT_MS);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(pidPath).size() > 0, TIMEOUT_MS);
+        QFile pidFile(pidPath);
+        QVERIFY(pidFile.open(QIODevice::ReadOnly));
+        sleepPid = pidFile.readAll().trimmed().toInt();
+        QVERIFY(sleepPid > 0);
+
+        // The other child of the command is the watchdog.
+        QProcess pgrep;
+        pgrep.start("pgrep", {"-P", QString::number(commandPid)});
+        QVERIFY(pgrep.waitForFinished(TIMEOUT_MS));
+        for (const QByteArray& line :
+             pgrep.readAllStandardOutput().split('\n')) {
+            if (const pid_t pid = line.toInt(); pid > 0 && pid != sleepPid) {
+                watchdog = pid;
+            }
+        }
+        QVERIFY(watchdog > 0);
+
+        const auto states = [&] {
+            QProcess ps;
+            ps.start("ps", {"-o", "pid,ppid,pgid,stat,command", "-p",
+                            QString("%1,%2").arg(sleepPid).arg(watchdog)});
+            ps.waitForFinished(TIMEOUT_MS);
+            return QString::fromLocal8Bit(ps.readAllStandardOutput());
+        };
+        if (afterPoll) {
+            // The watchdog stops itself once the pipe has been polled.
+            QTRY_VERIFY2_WITH_TIMEOUT(
+                [&] {
+                    QProcess ps;
+                    ps.start("ps",
+                             {"-o", "stat=", "-p", QString::number(watchdog)});
+                    return ps.waitForFinished(TIMEOUT_MS) &&
+                           ps.readAllStandardOutput().startsWith('T');
+                }(),
+                qPrintable(states()), TIMEOUT_MS);
+        } else {
+            QCOMPARE(::kill(watchdog, SIGSTOP), 0);
+        }
+        lifeline.Close();
+        QCOMPARE(::kill(commandPid, SIGKILL), 0);
+        QVERIFY(command.waitForFinished(TIMEOUT_MS));
+        QCOMPARE(::kill(watchdog, SIGCONT), 0);
+        // The wait is on the state, not the time; when it runs out, the
+        // message says what the two processes were (a zombie, a stopped
+        // watchdog, a group that was not killed), which a bare "false" in CI
+        // does not (#944).
+        const auto gone = [&] {
+            return ::kill(sleepPid, 0) == -1 && errno == ESRCH;
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(gone(), qPrintable(states()), TIMEOUT_MS);
+    }
+
 private slots:
     void init() { Results_.clear(); }
 
@@ -203,65 +295,13 @@ private slots:
     // in the group has to die all the same. The watchdog is stopped until the
     // command is gone, which is the order of that race.
     void TheGroupDiesWhenTheCommandEndedBeforeTheWatchdogLooked() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString pidPath = dir.filePath("sleep.pid");
-        roost::plugin::ChildLifeline lifeline;
-        QProcess command;
-        QVERIFY(lifeline.Arm(command).has_value());
-        command.start("/bin/sh", {"-c", "sleep 600 & echo $! > \"$1\"; wait",
-                                  "sh", pidPath});
-        QVERIFY(command.waitForStarted(TIMEOUT_MS));
-        const auto commandPid = static_cast<pid_t>(command.processId());
-        pid_t sleepPid = 0;
-        pid_t watchdog = 0;
-        const auto cleanup = qScopeGuard([&] {
-            for (const pid_t pid : {sleepPid, watchdog}) {
-                if (pid > 0) {
-                    ::kill(pid, SIGKILL);
-                }
-            }
-            ::kill(commandPid, SIGKILL);
-            command.waitForFinished(TIMEOUT_MS);
-        });
-        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(pidPath).size() > 0, TIMEOUT_MS);
-        QFile pidFile(pidPath);
-        QVERIFY(pidFile.open(QIODevice::ReadOnly));
-        sleepPid = pidFile.readAll().trimmed().toInt();
-        QVERIFY(sleepPid > 0);
+        CheckTheGroupDies(false);
+    }
 
-        // The other child of the command is the watchdog.
-        QProcess pgrep;
-        pgrep.start("pgrep", {"-P", QString::number(commandPid)});
-        QVERIFY(pgrep.waitForFinished(TIMEOUT_MS));
-        for (const QByteArray& line :
-             pgrep.readAllStandardOutput().split('\n')) {
-            if (const pid_t pid = line.toInt(); pid > 0 && pid != sleepPid) {
-                watchdog = pid;
-            }
-        }
-        QVERIFY(watchdog > 0);
-
-        QCOMPARE(::kill(watchdog, SIGSTOP), 0);
-        lifeline.Close();
-        QCOMPARE(::kill(commandPid, SIGKILL), 0);
-        QVERIFY(command.waitForFinished(TIMEOUT_MS));
-        QCOMPARE(::kill(watchdog, SIGCONT), 0);
-        // The wait is on the state, not the time; when it runs out, the
-        // message says what the two processes were (a zombie, a stopped
-        // watchdog, a group that was not killed), which a bare "false" in CI
-        // does not (#944).
-        const auto gone = [&] {
-            return ::kill(sleepPid, 0) == -1 && errno == ESRCH;
-        };
-        const auto states = [&] {
-            QProcess ps;
-            ps.start("ps", {"-o", "pid,ppid,pgid,stat,command", "-p",
-                            QString("%1,%2").arg(sleepPid).arg(watchdog)});
-            ps.waitForFinished(TIMEOUT_MS);
-            return QString::fromLocal8Bit(ps.readAllStandardOutput());
-        };
-        QTRY_VERIFY2_WITH_TIMEOUT(gone(), qPrintable(states()), TIMEOUT_MS);
+    // The same, with the watchdog stopped between poll and the look at its
+    // parent: it must not take the gone command for nothing to guard (#944).
+    void TheGroupDiesWhenTheCommandEndedAfterThePollOfTheWatchdog() {
+        CheckTheGroupDies(true);
     }
 };
 

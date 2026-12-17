@@ -61,6 +61,11 @@ public:
     // False, with errno set, if the fork failed. Async-signal-safe calls only.
     static bool Guard(int readEnd, int writeEnd);
 
+    // Test seam: called by the watchdog right after poll(2) returned, to make
+    // that interleaving happen on demand. Set before Arm, inherited by the
+    // fork; async-signal-safe calls only.
+    inline static void (*AFTER_POLL)() = nullptr;
+
 private:
     int Read_ = -1;
     int Write_ = -1;
