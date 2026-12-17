@@ -699,6 +699,13 @@ FocusScope {
     property var dirCandidates: []
     property bool dirCandidatesTruncated: false
     property string dirAmbiguous: ""
+    // The suggestions under the field while the user types: the full text of
+    // each matching directory (with the trailing slash), how many Tab
+    // answers are still to come, and whether Esc closed the list (until the
+    // next edit of the text).
+    property var suggestions: []
+    property int tabPending: 0
+    property bool suggestClosed: false
     // The agent of the session under the cursor when the form opens: the default of `draftAgent`. The directory of the cursor goes
     // to `draftDirectory`.
     property var draftTarget: null
@@ -842,6 +849,9 @@ FocusScope {
             dirCandidates = [];
             dirCandidatesTruncated = false;
             dirAmbiguous = "";
+            suggestions = [];
+            suggestClosed = false;
+            tabPending = 0;
             sessionsList.probeDirectories(sessionsList.favorites);
             draftTarget = {
                 "agent": base.agent
@@ -920,6 +930,9 @@ FocusScope {
         dirCandidates = [];
         dirCandidatesTruncated = false;
         dirAmbiguous = "";
+        suggestions = [];
+        suggestClosed = false;
+        tabPending = 0;
     }
 
     // Up and Down in the field: the next (step 1) or previous (-1) favorite
@@ -939,20 +952,38 @@ FocusScope {
     // Tab in the field asks for the completion; `onDirectoryCompleted` acts on
     // the answer, which comes from another thread.
     function completeDirectory() {
+        tabPending += 1;
         sessionsList.completeDirectory(draftDirectory);
     }
 
-    // The answer for `typed`, if the field still holds it. A longer text
-    // replaces the field. With nothing to add: the first Tab does nothing, the
-    // second lists the candidates (as bash), the next one, with the text still
-    // the same and the list shown, moves the keyboard to Category; so does a
-    // Tab with no match at all or with the text naming the only directory. An
-    // incomplete answer (`truncated`: the directory is too big to be read
-    // whole) completes nothing and moves nothing: it lists what was found.
+    // The answer for `typed`, if the field still holds it. One answer serves
+    // every Tab that asked for this text (equal requests are one), so the Tab
+    // logic runs once for each, as long as the field still has the text and
+    // the keyboard.
     function directoryCompleted(typed, result) {
         if (!newOpen || typed !== draftDirectory || !newDirectoryField.activeFocus) {
             return;
         }
+        if (tabPending === 0) {
+            const base = typed.substring(0, typed.lastIndexOf("/") + 1);
+            suggestions = result.candidates.slice(0, 8).map(name => base + name + "/");
+            return;
+        }
+        while (tabPending > 0 && typed === draftDirectory && newDirectoryField.activeFocus) {
+            tabPending -= 1;
+            applyTabAnswer(typed, result);
+        }
+        tabPending = 0;
+    }
+
+    // What one Tab does with the answer. With nothing to add: the first Tab
+    // does nothing, the second lists the candidates (as bash), the next one,
+    // with the text still the same and the list shown, moves the keyboard to
+    // Category; so does a Tab with no match at all or with the text naming the
+    // only directory. An incomplete answer (`truncated`: the directory is too
+    // big to be read whole) completes nothing and moves nothing: it lists what
+    // was found.
+    function applyTabAnswer(typed, result) {
         const names = result.candidates;
         const listed = dirCandidates.length > 0 || dirCandidatesTruncated;
         if (result.truncated) {
@@ -965,6 +996,9 @@ FocusScope {
         } else if (result.text !== typed) {
             setDirectory(result.text);
             dirAmbiguous = names.length > 1 ? result.text : "";
+            // The rows are of the old text: drop them and ask for the new one.
+            suggestions = [];
+            suggestTimer.restart();
         } else if (names.length === 0 || names.length === 1 || listed) {
             newCategoryBox.forceActiveFocus(Qt.TabFocusReason);
         } else if (dirAmbiguous === typed) {
@@ -3328,13 +3362,29 @@ FocusScope {
                             root.dirCandidates = [];
                             root.dirCandidatesTruncated = false;
                             root.dirAmbiguous = "";
+                            root.suggestions = [];
+                            root.suggestClosed = false;
+                            root.tabPending = 0;
+                            suggestTimer.restart();
                         }
                         onAccepted: root.createFromForm()
                         // Tab completes the path as bash does; with nothing to
                         // complete it moves on to Category. The arrows pick a
                         // favorite directory.
                         Keys.onPressed: event => {
-                            if (event.key === Qt.Key_Tab) {
+                            const open = suggestPopup.visible;
+                            const plainTab = event.key === Qt.Key_Tab && (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0;
+                            if (open && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                                suggestPopup.move(event.key === Qt.Key_Down ? 1 : -1);
+                                event.accepted = true;
+                            } else if (open && suggestPopup.currentIndex >= 0 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || plainTab)) {
+                                suggestPopup.pick();
+                                event.accepted = true;
+                            } else if (open && event.key === Qt.Key_Escape) {
+                                root.suggestions = [];
+                                root.suggestClosed = true;
+                                event.accepted = true;
+                            } else if (event.key === Qt.Key_Tab) {
                                 // Plain Tab completes; with Ctrl, Alt or Meta it
                                 // does nothing (and is not the window's focus walk).
                                 if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0) {
@@ -3347,6 +3397,33 @@ FocusScope {
                             }
                         }
                         KeyNavigation.backtab: newModeBox
+
+                        // Asks for the directories to suggest once the typing pauses.
+                        Timer {
+                            id: suggestTimer
+
+                            objectName: "sessionsNewSuggestTimer"
+
+                            interval: 150
+                            onTriggered: {
+                                if (root.newOpen && newDirectoryField.activeFocus && root.draftDirectory !== "") {
+                                    sessionsList.completeDirectory(root.draftDirectory);
+                                }
+                            }
+                        }
+
+                        SuggestionPopup {
+                            id: suggestPopup
+
+                            objectName: "sessionsNewSuggestions"
+                            parent: newDirectoryField
+                            model: root.suggestions
+                            visible: root.newOpen && newDirectoryField.activeFocus && root.suggestions.length > 0 && !root.suggestClosed && root.dirCandidates.length === 0 && !root.dirCandidatesTruncated
+                            onPicked: text => {
+                                root.setDirectory(text);
+                                suggestTimer.restart();
+                            }
+                        }
                     }
 
                     // The directories that complete the typed component, after

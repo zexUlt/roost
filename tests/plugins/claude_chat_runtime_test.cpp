@@ -30,6 +30,7 @@
 #include <QPair>
 #include <QPointer>
 
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -54,7 +55,8 @@ public:
         Gate,
         // To an http address.
         Redirect,
-        // The body in small pieces, one a turn of the event loop.
+        // The body in pieces of 1% of it, the next one after the client
+        // reported the bytes of the last (Reported).
         Trickle
     };
 
@@ -82,6 +84,15 @@ public:
         Bodies_.insert(path, body);
     }
     void SetMode(EMode mode) { Mode_ = mode; }
+
+    // The client reported that it has received `bytes`: Trickle goes on.
+    void Reported(qint64 bytes) {
+        Reported_ = bytes;
+        if (Parked_.Socket) {
+            const auto parked = std::exchange(Parked_, {});
+            Trickle(parked.Socket, parked.Body, parked.At);
+        }
+    }
 
     void Release() {
         const auto held = std::exchange(Held_, {});
@@ -144,6 +155,7 @@ private:
                 socket->write("HTTP/1.1 200 OK\r\nContent-Length: " +
                               QByteArray::number(Bodies_.value(path).size()) +
                               "\r\nConnection: close\r\n\r\n");
+                Reported_ = 0;
                 Trickle(socket, Bodies_.value(path), 0);
                 break;
             case EMode::Redirect:
@@ -158,10 +170,11 @@ private:
 
     void Trickle(QPointer<QTcpSocket> socket, const QByteArray& body,
                  qsizetype at) {
-        // One piece per turn of the event loop, so the test sees the progress
-        // in between; the waiter must not sleep between turns (147 turns for
-        // the 1.2 MB archive).
-        constexpr qsizetype piece = 8192;
+        // A piece is over 1% of the archive, so each one moves the whole
+        // percent the client reports by; the next goes when the client has
+        // reported the percent of the bytes sent. The pace is the client's,
+        // not the clock's.
+        const qsizetype piece = body.size() / 100 + 1;
         if (!socket) {
             return;
         }
@@ -169,9 +182,13 @@ private:
             socket->disconnectFromHost();
             return;
         }
+        if (Reported_ * 100 / body.size() < at * 100 / body.size()) {
+            Parked_ = {socket, body, at};
+            return;
+        }
         socket->write(body.mid(at, piece));
         socket->flush();
-        QTimer::singleShot(0, this, [this, socket, body, at] {
+        QTimer::singleShot(0, this, [this, socket, body, at, piece] {
             Trickle(socket, body, at + piece);
         });
     }
@@ -186,6 +203,13 @@ private:
         socket->disconnectFromHost();
     }
 
+    struct ParkedTrickle {
+        QPointer<QTcpSocket> Socket;
+        QByteArray Body;
+        qsizetype At = 0;
+    };
+    ParkedTrickle Parked_;
+    qint64 Reported_ = 0;
     EMode Mode_ = EMode::Serve;
     QHash<QString, QByteArray> Bodies_;
     QHash<QTcpSocket*, QByteArray> Buffer_;
@@ -207,6 +231,8 @@ public:
     QJsonObject Document;
     // The payloads of claude.chat.runtime, in order.
     QList<QJsonObject> Runtimes;
+    // Called with each of them as it comes.
+    std::function<void(const QJsonObject&)> OnRuntime;
     // The store keeps its patches unanswered until ReleasePatches.
     bool HoldPatches = false;
     // bg-1 has a sessionId, so that an open of it reads, and the reading
@@ -310,8 +336,8 @@ public:
     }
     bool WaitForState(const QString& state) {
         // Not QTest::qWaitFor: it sleeps 10 ms between two turns of the loop,
-        // and the server of the progress test sends a piece a turn (147 turns,
-        // 1.5 s at the least, a lot more on a loaded runner).
+        // and the server of the progress test goes a piece per event of the
+        // backend (100 round trips).
         QTimer wake;
         wake.setInterval(100);
         wake.start();
@@ -391,6 +417,9 @@ private:
             const QJsonObject params = message.value("params").toObject();
             if (params.value("name").toString() == "claude.chat.runtime") {
                 Runtimes.append(params.value("payload").toObject());
+                if (OnRuntime) {
+                    OnRuntime(Runtimes.last());
+                }
             }
         }
     }
@@ -1089,6 +1118,9 @@ private slots:
         Pin(archive);
         Server_->SetMode(TestServer::EMode::Trickle);
         Backend backend;
+        backend.OnRuntime = [this](const QJsonObject& runtime) {
+            Server_->Reported(runtime.value("receivedBytes").toInteger());
+        };
         QVERIFY(StartBackend(backend));
         backend.Open();
         backend.Setup(true);
