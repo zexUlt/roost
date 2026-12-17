@@ -35,26 +35,17 @@ constexpr Qt::Key NEXT_KEY = Qt::Key_BraceRight;
 constexpr Qt::Key PREVIOUS_KEY = Qt::Key_BraceLeft;
 constexpr Qt::KeyboardModifiers TAB_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
-// Cmd+D, the split to the right: the barrier of a press that does nothing.
-constexpr Qt::Key BARRIER_KEY = Qt::Key_D;
+// Cmd+W, close the panel: the barrier of a press that does nothing.
+constexpr Qt::Key BARRIER_KEY = Qt::Key_W;
 constexpr Qt::KeyboardModifiers BARRIER_MODIFIERS = Qt::ControlModifier;
 #else
 constexpr Qt::Key NEXT_KEY = Qt::Key_PageDown;
 constexpr Qt::Key PREVIOUS_KEY = Qt::Key_PageUp;
 constexpr Qt::KeyboardModifiers TAB_MODIFIERS = Qt::ControlModifier;
-constexpr Qt::Key BARRIER_KEY = Qt::Key_D;
+constexpr Qt::Key BARRIER_KEY = Qt::Key_W;
 constexpr Qt::KeyboardModifiers BARRIER_MODIFIERS =
     Qt::ControlModifier | Qt::ShiftModifier;
 #endif
-
-LayoutKnownPanels Known() {
-    return {
-        {"sessions.list",
-         {.Inputs = {}, .Outputs = {{"selected", "SessionRef"}}}},
-        {"terminal.view",
-         {.Inputs = {{"session", "SessionRef"}}, .Outputs = {}}},
-    };
-}
 
 LayoutNode Leaf(const QString& instance, const QString& panel,
                 const QMap<QString, LayoutLink>& links = {}) {
@@ -281,12 +272,11 @@ private slots:
         const Layout start = Shell_->CurrentLayout();
         Press(NEXT_KEY, TAB_MODIFIERS);
         Press(PREVIOUS_KEY, TAB_MODIFIERS);
-        // The barrier: a split key that follows acts on the layout as it was,
+        // The barrier: a close key that follows acts on the layout as it was,
         // and nothing was reported before it.
-        const Layout split =
-            SplitPanel(start, "terminal", true, QString(), Known()).Tree;
+        const Layout closed = ClosePanel(start, "terminal").Tree;
         Press(BARRIER_KEY, BARRIER_MODIFIERS);
-        QTRY_COMPARE_WITH_TIMEOUT(Shell_->CurrentLayout(), split, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Shell_->CurrentLayout(), closed, TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
     }
 };

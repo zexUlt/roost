@@ -207,6 +207,30 @@ public:
     QObject* Root() { return Engine_->rootObjects().first(); }
     QQuickWindow* Window() { return qobject_cast<QQuickWindow*>(Root()); }
 
+    // The split of the panel with the keyboard (else the last that had it),
+    // as the panel menu asks LayoutView for it; `panel` is the type of the new
+    // one, empty for the same type. No command does it: Split with… is the
+    // one way in the window.
+    void SplitFocused(bool right, const QString& panel = QString()) {
+        QVariantMap args;
+        if (!panel.isEmpty()) {
+            args.insert("panel", panel);
+        }
+        QObject* view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "edit", Q_ARG(QVariant, right ? "splitRight" : "splitDown"),
+            Q_ARG(QVariant, args), Q_ARG(QVariant, QString())));
+    }
+
+    // Runs a layout command of the window; the splits are no commands, see
+    // SplitFocused.
+    void RunLayoutCommand(const QString& command,
+                          const QJsonValue& args = QJsonValue::Undefined) {
+        QVERIFY(Api_->Commands().HasLocal(command));
+        Api_->Commands().Run(command, args);
+    }
+
     // The slots of the layout the window shows. A layout that is replaced
     // leaves its slots in the tree of objects until the event loop deletes
     // them (a Loader drops the item with deleteLater, and its slots lose the

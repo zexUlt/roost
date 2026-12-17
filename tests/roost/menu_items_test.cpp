@@ -275,7 +275,7 @@ private slots:
         OpenRow(1);
         QVERIFY(!Enabled("layout.undo"));
         QVERIFY(!Enabled("layout.redo"));
-        Api_->Commands().Run("layout.splitRight");
+        SplitFocused(true);
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("layout.undo"), TIMEOUT_MS);
         QVERIFY(!Enabled("layout.redo"));
         Api_->Commands().Run("layout.undo");
@@ -285,7 +285,7 @@ private slots:
 
     // Copy and Paste are the terminal's and Search Sessions the list's: each
     // is disabled while the other panel has the keyboard. A command of the
-    // window (Split Right) is enabled in both.
+    // window (Rotate Split) is enabled in both.
     void AnItemOfAPanelIsDisabledInAnother() {
         FailOnWarnings();
         Boot();
@@ -297,12 +297,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("terminal.copy"), TIMEOUT_MS);
         QVERIFY(Enabled("terminal.paste"));
         QVERIFY(!Enabled("sessions.search"));
-        QVERIFY(Enabled("layout.splitRight"));
+        QVERIFY(Enabled("layout.rotate"));
         BackToList();
         QTRY_VERIFY_WITH_TIMEOUT(!Enabled("terminal.copy"), TIMEOUT_MS);
         QVERIFY(!Enabled("terminal.paste"));
         QVERIFY(Enabled("sessions.search"));
-        QVERIFY(Enabled("layout.splitRight"));
+        QVERIFY(Enabled("layout.rotate"));
     }
 
     // The title of a toggle is what it will do, and changes with the state.
@@ -428,7 +428,7 @@ private slots:
         QCOMPARE(ShownTitle(kept), ShownTitle(text));
         QCOMPARE(kept.section(u'\t', 1), text.section(u'\t', 1));
         for (const QString& other :
-             {u"Zoom"_s, u"Split Right\t⌘D"_s, u"Show Log"_s}) {
+             {u"Zoom"_s, u"Rotate Split"_s, u"Show Log"_s}) {
             QCOMPARE(NativeMenuBar::withoutRole(other), other);
         }
     }

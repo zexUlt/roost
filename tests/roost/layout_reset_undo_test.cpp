@@ -137,10 +137,19 @@ private:
     // Runs the command with the keyboard in `instance`; roostd writes the
     // layout once, and what it keeps is what the window shows.
     void RunWritesOnce(const QString& instance, const QString& command) {
+        WritesOnce(instance, [&] { RunLayoutCommand(command); });
+    }
+
+    // Splits `instance` with the keyboard in it; one write, as above.
+    void SplitWritesOnce(const QString& instance, bool right) {
+        WritesOnce(instance, [&] { SplitFocused(right); });
+    }
+
+    template <typename TAction>
+    void WritesOnce(const QString& instance, TAction action) {
         Focus(instance);
-        QVERIFY(Api_->Commands().HasLocal(command));
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run(command);
+        action();
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         // The write is the one this command made, not a later one: the
         // document is the layout of the window, and nothing follows.
@@ -301,7 +310,7 @@ private:
     // waits for the one write of the layout it makes.
     void RunHere(const QString& command) {
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        Api_->Commands().Run(command);
+        RunLayoutCommand(command);
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
@@ -450,7 +459,7 @@ private slots:
         }
         WaitForLayout({{"list", "terminal"}});
         const Layout start = Shell_->CurrentLayout();
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         QVERIFY(Shell_->CurrentLayout() != start);
@@ -475,7 +484,7 @@ private slots:
         }
         WaitForLayout({{"list", "terminal"}});
         const Layout start = Shell_->CurrentLayout();
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         Focus("list");
@@ -619,7 +628,9 @@ private slots:
             RunWritesOnce(instance, command);
             QVERIFY(Shell_->CurrentLayout() != before.back());
         };
-        edit("terminal", "layout.splitRight");
+        before.push_back(Shell_->CurrentLayout());
+        SplitWritesOnce("terminal", true);
+        QVERIFY(Shell_->CurrentLayout() != before.back());
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal-2") != nullptr,
                                  TIMEOUT_MS);
         edit("terminal-2", "layout.intoTabs");
@@ -706,7 +717,7 @@ private slots:
                                  TIMEOUT_MS);
 
         const Layout start = Shell_->CurrentLayout();
-        RunWritesOnce("terminal", "layout.splitRight");
+        SplitWritesOnce("terminal", true);
         // The new panel stands to the right of the source, laid out.
         QTRY_VERIFY_WITH_TIMEOUT(
             SlotByInstance("terminal-2") != nullptr &&
@@ -747,7 +758,7 @@ private slots:
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout(), DefaultLayout());
         // The next edit that works clears the reason.
-        Api_->Commands().Run("layout.splitRight");
+        SplitFocused(true);
         QTRY_VERIFY_WITH_TIMEOUT(!HasProblem("nothing to undo"), TIMEOUT_MS);
     }
 
@@ -893,7 +904,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
 
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        for (const QString command : {"layout.splitRight", "layout.reset"}) {
+        for (const QString command : {"layout.rotate", "layout.reset"}) {
             auto answer = Api_->Commands().Run(command);
             QVERIFY(answer.isFinished());
             const rpc::Result result = answer.result();

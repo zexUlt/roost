@@ -49,6 +49,18 @@ private:
             .arg(item->isVisible());
     }
 
+    // Splits the panel as Split with… does (the type of the new one named), and
+    // waits for the one write. The menu is no part of what this test is about.
+    void SplitInstance(const QString& instance, bool right) {
+        QQuickItem* slot = SlotByInstance(instance);
+        QVERIFY(slot != nullptr);
+        slot->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(slot->hasActiveFocus(), TIMEOUT_MS);
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        SplitFocused(right, "terminal.view");
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+    }
+
     // A right click in the middle of the panel opens its menu; a left click
     // on the item runs it. One write of the layout follows.
     void ClickInMenu(const QString& instance, const char* item) {
@@ -177,7 +189,7 @@ private:
         if (QTest::currentTestFailed()) {
             return;
         }
-        ClickInMenu("terminal", "menuSplitRight");
+        SplitInstance("terminal", true);
         if (QTest::currentTestFailed()) {
             return;
         }

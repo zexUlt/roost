@@ -45,18 +45,6 @@ RoostMenu {
 
     objectName: "panelMenu"
 
-    MenuRow {
-        objectName: "menuSplitRight"
-        text: "Split right"
-        onTriggered: root.run("splitRight", {})
-    }
-
-    MenuRow {
-        objectName: "menuSplitDown"
-        text: "Split down"
-        onTriggered: root.run("splitDown", {})
-    }
-
     RoostMenu {
         id: splitWith
 

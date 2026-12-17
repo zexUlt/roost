@@ -3742,7 +3742,7 @@ private slots:
     void TheUndoLineOfResetIsBroughtIntoView() {
         QStringList entries;
         for (const QString key : {"A", "B", "C", "D", "E", "F", "G", "H"}) {
-            entries.append(QString(R"({"command": "layout.splitRight", )"
+            entries.append(QString(R"({"command": "layout.rotate", )"
                                    R"("key": "Ctrl+Alt+%1"})")
                                .arg(key));
         }
@@ -3765,35 +3765,34 @@ private slots:
             return item->mapRectToScene(
                 QRectF(0, 0, item->width(), item->height()));
         };
-        QTRY_VERIFY_WITH_TIMEOUT(
-            KeyRow(*window, "layout.splitRight") != nullptr, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyRow(*window, "layout.rotate") != nullptr,
+                                 TIMEOUT_MS);
         // The row ends at the bottom edge of the view. The rows keep taking
         // their height while the layout settles, so the position is set again
         // at each try, and the click is made only when the row stands at the
         // edge, with a reset button that is on.
         const auto rowBottom = [&] {
-            return KeyRow(*window, "layout.splitRight")
+            return KeyRow(*window, "layout.rotate")
                 ->mapToItem(
                     flickable->property("contentItem").value<QQuickItem*>(),
-                    QPointF(0, KeyRow(*window, "layout.splitRight")->height()))
+                    QPointF(0, KeyRow(*window, "layout.rotate")->height()))
                 .y();
         };
         QTRY_VERIFY_WITH_TIMEOUT(
             [&] {
-                if (KeyRow(*window, "layout.splitRight") == nullptr) {
+                if (KeyRow(*window, "layout.rotate") == nullptr) {
                     return false;
                 }
                 flickable->setProperty(
                     "contentY", qMax(0.0, rowBottom() - flickable->height()));
-                return qAbs(sceneRect(KeyRow(*window, "layout.splitRight"))
+                return qAbs(sceneRect(KeyRow(*window, "layout.rotate"))
                                 .bottom() -
                             view().bottom()) <= 1 &&
                        !KeysWriting(*window) &&
-                       IsEnabled(*window, "layout.splitRight",
-                                 "resetKeysButton");
+                       IsEnabled(*window, "layout.rotate", "resetKeysButton");
             }(),
             TIMEOUT_MS);
-        ClickInRow(*window, "layout.splitRight", "resetKeysButton");
+        ClickInRow(*window, "layout.rotate", "resetKeysButton");
         QTRY_VERIFY_WITH_TIMEOUT(IsShown(*window, "keysUndoLine"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!KeysWriting(*window), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -3889,7 +3888,7 @@ private slots:
                 R"({"id": "shell", "name": "Shell", "version": "0.1.0", "api": "0",
                 "contributes": {"commands": [
                   {"id": "shell.palette", "title": "Command palette"},
-                  {"id": "layout.splitRight", "title": "Split right"},
+                  {"id": "layout.rotate", "title": "Rotate"},
                   {"id": "terminal.copy", "title": "Copy"},
                   {"id": "shell.about", "title": "About"},
                   {"id": "stray.thing", "title": "Stray"}]}})") ||
@@ -3974,7 +3973,7 @@ private slots:
         const QStringList order = PageOrder(*window);
         QCOMPARE(Under(order, "Window"),
                  (QStringList{"shell.palette", "shell.about", "stray.thing"}));
-        QCOMPARE(Under(order, "Layout"), QStringList{"layout.splitRight"});
+        QCOMPARE(Under(order, "Layout"), QStringList{"layout.rotate"});
     }
 
     // The commands of a plugin are under its name, or its id when it has no
@@ -4176,7 +4175,7 @@ private slots:
             return nullptr;
         };
         const auto addNow = [&] {
-            return ButtonOf(*window, "layout.splitRight", "addKeyButton");
+            return ButtonOf(*window, "layout.rotate", "addKeyButton");
         };
         const auto sceneRect = [](QQuickItem* item) {
             return item->mapRectToScene(
@@ -4215,7 +4214,7 @@ private slots:
         // higher by a field, and the row must still be taller than the view.
         for (const QString key : {"A", "B", "C", "D", "E", "F", "G", "H", "I",
                                   "J", "K", "L", "M", "N", "O", "P"}) {
-            entries.append(QString(R"({"command": "layout.splitRight", )"
+            entries.append(QString(R"({"command": "layout.rotate", )"
                                    R"("key": "Ctrl+Alt+%1"})")
                                .arg(key));
         }
@@ -4252,8 +4251,7 @@ private slots:
             return found;
         };
         const auto addNow = [&] {
-            return ButtonOf(*window, "layout.splitRight", "removeKeyButton",
-                            15);
+            return ButtonOf(*window, "layout.rotate", "removeKeyButton", 15);
         };
         QTRY_VERIFY_WITH_TIMEOUT(layoutNow() != nullptr && addNow() != nullptr,
                                  TIMEOUT_MS);

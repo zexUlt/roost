@@ -624,8 +624,7 @@ private slots:
             return;
         }
         FocusSlot(SLOT);
-        Api_->Commands().Run("layout.splitRight",
-                             QJsonObject{{"panel", CHAT_VIEW}});
+        SplitFocused(true, CHAT_VIEW);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
                                  TIMEOUT_MS);
         Select("fixchat", ONE);
@@ -741,8 +740,7 @@ private slots:
             return;
         }
         FocusSlot("list");
-        Api_->Commands().Run("layout.splitRight",
-                             QJsonObject{{"panel", CHAT_VIEW}});
+        SplitFocused(true, CHAT_VIEW);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
                                  TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -771,8 +769,7 @@ private slots:
         SetOpenInChat(true);
         WaitForTheChatSlot();
         FocusSlot("list");
-        Api_->Commands().Run("layout.splitRight",
-                             QJsonObject{{"panel", CHAT_VIEW}});
+        SplitFocused(true, CHAT_VIEW);
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
                                  TIMEOUT_MS);
         // The split hands the keyboard back to the list; it has landed before
@@ -854,8 +851,7 @@ private slots:
         Select("fixchat", ONE);
         QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
         FocusSlot(SLOT);
-        Api_->Commands().Run("layout.splitRight",
-                             QJsonObject{{"panel", "sessions.list"}});
+        SplitFocused(true, "sessions.list");
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("sessions.list-2") != nullptr,
                                  TIMEOUT_MS);
         FocusSlot("sessions.list-2");

@@ -37,7 +37,7 @@ namespace {
 // Virtual key codes of the keyboard (kVK_ANSI_*, kVK_Delete of Carbon's
 // Events.h).
 constexpr quint16 MAC_C = 0x08;
-constexpr quint16 MAC_D = 0x02;
+constexpr quint16 MAC_B = 0x0B;
 constexpr quint16 MAC_E = 0x0E;
 constexpr quint16 MAC_J = 0x26;
 constexpr quint16 MAC_SLASH = 0x2C;
@@ -124,8 +124,8 @@ private slots:
         QTest::addColumn<Qt::KeyboardModifiers>("modifiers");
         // Shift: the letter in upper case in the event, in lower case in the
         // item.
-        QTest::newRow("Cmd+Shift+D") << "layout.splitDown" << "Cmd+Shift+D"
-                                     << MAC_D << "D" << "D" << CMD_SHIFT;
+        QTest::newRow("Cmd+Shift+B") << "shell.reportBug" << "Cmd+Shift+B"
+                                     << MAC_B << "B" << "B" << CMD_SHIFT;
         // Option: the typed character is another (Ω), the key is Z.
         QTest::newRow("Cmd+Alt+Z") << "layout.undo" << "Cmd+Alt+Z" << MAC_Z
                                    << u"Ω"_s << "z" << CMD_OPTION;
@@ -178,19 +178,19 @@ private slots:
     // that keymap.json took from the table.
     void AKeyTheTableDoesNotBindKeepsItsItem() {
         FailOnWarnings();
-        QVERIFY(WriteKeymap(R"([{"mac": "Cmd+D", "command": null}])"));
+        QVERIFY(WriteKeymap(R"([{"mac": "Cmd+B", "command": null}])"));
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        QVERIFY(MacKeysOf("layout.splitRight").isEmpty());
+        QVERIFY(MacKeysOf("layout.toggleLists").isEmpty());
         QVERIFY(!Held({.KeyCode = MAC_Q,
                        .Characters = "q",
                        .Ignoring = "q",
                        .Modifiers = CMD}));
-        QVERIFY(!Held({.KeyCode = MAC_D,
-                       .Characters = "d",
-                       .Ignoring = "d",
+        QVERIFY(!Held({.KeyCode = MAC_B,
+                       .Characters = "b",
+                       .Ignoring = "b",
                        .Modifiers = CMD}));
         // A key the table has with other modifiers only.
         QVERIFY(!Held({.KeyCode = MAC_E,
@@ -218,7 +218,7 @@ private slots:
         QVERIFY(Held(cmdShiftJ));
     }
 
-    // On the Russian layout Cmd+D types в: the letter is named by its
+    // On the Russian layout Cmd+B types и: the letter is named by its
     // position, as the matcher names it, and the key is held; Cmd+Q there (й)
     // keeps the item "Quit".
     void ALetterOnTheRussianLayoutIsHeldByItsPosition() {
@@ -227,13 +227,13 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        QVERIFY(Held({.KeyCode = MAC_D,
-                      .Characters = u"в"_s,
-                      .Ignoring = u"в"_s,
+        QVERIFY(Held({.KeyCode = MAC_B,
+                      .Characters = u"и"_s,
+                      .Ignoring = u"и"_s,
                       .Modifiers = CMD}));
-        QVERIFY(Held({.KeyCode = MAC_D,
-                      .Characters = u"В"_s,
-                      .Ignoring = u"В"_s,
+        QVERIFY(Held({.KeyCode = MAC_B,
+                      .Characters = u"И"_s,
+                      .Ignoring = u"И"_s,
                       .Modifiers = CMD_SHIFT}));
         QVERIFY(!Held({.KeyCode = MAC_Q,
                        .Characters = u"й"_s,

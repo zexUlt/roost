@@ -54,7 +54,6 @@ namespace {
 #ifdef Q_OS_MACOS
 // Virtual key codes of the keyboard (kVK_ANSI_* of Carbon's Events.h).
 constexpr quint16 MAC_COMMA = 0x2B;
-constexpr quint16 MAC_D = 0x02;
 constexpr quint16 MAC_E = 0x0E;
 constexpr quint16 MAC_W = 0x0D;
 #endif
@@ -490,8 +489,8 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        QCOMPARE(ItemOf("layout.splitRight")->property("text").toString(),
-                 u"Split Right\t⌘D"_s);
+        QCOMPARE(ItemOf("layout.close")->property("text").toString(),
+                 u"Close Panel\t⌘W"_s);
         QCOMPARE(ItemOf("layout.nextTab")->property("text").toString(),
                  u"Show Next Tab\t⇧⌘]"_s);
         QCOMPARE(ItemOf("shell.focusList")->property("text").toString(),
@@ -570,8 +569,6 @@ private slots:
                               "layout.focusNext",
                               "layout.focusPrevious",
                               "-",
-                              "layout.splitRight",
-                              "layout.splitDown",
                               "layout.rotate",
                               "layout.swap",
                               "layout.close",
@@ -721,42 +718,42 @@ private slots:
         QCOMPARE(standIn->property("fired").toInt(), 0);
     }
 
-    // keymap.json moved the key of a split to the terminal alone: the item
-    // shows that key, and the key runs the split in the terminal, through the
+    // keymap.json moved the key of Close Panel to the terminal alone: the item
+    // shows that key, and the key runs the command in the terminal, through the
     // table; in the list, where the table has nothing on it, the item does
     // not run either.
     void AKeyMovedToAPanelIsNotRunByTheItemElsewhere() {
         FailOnWarnings();
         QVERIFY(WriteKeymap(
-            R"([{"mac": "Cmd+D", "command": null},
-                {"mac": "Cmd+E", "command": "layout.splitRight",
+            R"([{"mac": "Cmd+W", "command": null},
+                {"mac": "Cmd+E", "command": "layout.close",
                  "when": "terminal.view"}])"));
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
-        QTRY_COMPARE_WITH_TIMEOUT(KeysOf("layout.splitRight"),
+        QTRY_COMPARE_WITH_TIMEOUT(KeysOf("layout.close"),
                                   "Cmd+E (terminal.view)", TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
-            ItemOf("layout.splitRight")->property("text").toString(),
-            u"Split Right\t⌘E"_s, TIMEOUT_MS);
+            ItemOf("layout.close")->property("text").toString(),
+            u"Close Panel\t⌘E"_s, TIMEOUT_MS);
         QObject owner;
-        int splits = 0;
-        QVERIFY(Count("layout.splitRight", owner, splits));
+        int closes = 0;
+        QVERIFY(Count("layout.close", owner, closes));
         OpenRow(1);
         QVERIFY(Terminal()->hasActiveFocus());
         QCOMPARE(MenuPress(Qt::Key_E, Qt::ControlModifier, MAC_E),
                  EMenuPress::Window);
-        QTRY_COMPARE_WITH_TIMEOUT(splits, 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(closes, 1, TIMEOUT_MS);
         BackToList();
         QCOMPARE(MenuPress(Qt::Key_E, Qt::ControlModifier, MAC_E),
                  EMenuPress::Window);
         WAIT_FOR_EFFECTS();
-        QCOMPARE(splits, 1);
+        QCOMPARE(closes, 1);
     }
 
-    // A dialog holds the keys of the table while it is open: Cmd+D there
-    // neither splits through the table nor through the item.
+    // A dialog holds the keys of the table while it is open: Cmd+W there
+    // neither closes through the table nor through the item.
     void AKeyThatADialogHoldsIsNotRunByTheItem() {
         FailOnWarnings();
         Boot();
@@ -764,23 +761,23 @@ private slots:
             return;
         }
         QObject owner;
-        int splits = 0;
-        QVERIFY(Count("layout.splitRight", owner, splits));
+        int closes = 0;
+        QVERIFY(Count("layout.close", owner, closes));
         OpenRow(1);
         QVERIFY(Terminal()->hasActiveFocus());
-        QCOMPARE(MenuPress(Qt::Key_D, Qt::ControlModifier, MAC_D),
+        QCOMPARE(MenuPress(Qt::Key_W, Qt::ControlModifier, MAC_W),
                  EMenuPress::Window);
-        QTRY_COMPARE_WITH_TIMEOUT(splits, 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(closes, 1, TIMEOUT_MS);
         QVERIFY(QMetaObject::invokeMethod(Root(), "reportBug"));
         QObject* const dialog = Root()->findChild<QObject*>("bugReportDialog");
         QVERIFY(dialog != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("opened").toBool() &&
                                      !Terminal()->hasActiveFocus(),
                                  TIMEOUT_MS);
-        QCOMPARE(MenuPress(Qt::Key_D, Qt::ControlModifier, MAC_D),
+        QCOMPARE(MenuPress(Qt::Key_W, Qt::ControlModifier, MAC_W),
                  EMenuPress::Window);
         WAIT_FOR_EFFECTS();
-        QCOMPARE(splits, 1);
+        QCOMPARE(closes, 1);
         QVERIFY(dialog->property("visible").toBool());
     }
 
