@@ -51,7 +51,7 @@ Item {
         if (root.broken) {
             lines.push("Link does not work: " + root.slot.brokenLinks);
         }
-        return (root.hasInputs ? (lines.length > 0 ? lines.join("\n") : "Not linked") + "\nEdit links…" : "No inputs to link");
+        return (lines.length > 0 ? lines.join("\n") : "Not linked") + "\nEdit links…";
     }
     // The top of the title: the same with a subtitle and without, so that the
     // titles of neighbours stand on one baseline.
@@ -130,14 +130,13 @@ Item {
                 RoostIconButton {
                     objectName: "panelLinks"
                     x: 0
-                    visible: !root.narrow && (root.hasInputs || root.active)
-                    enabled: root.hasInputs
+                    visible: !root.narrow && root.hasInputs
                     focusPolicy: Qt.NoFocus
                     tip: root.linksTip
                     tint: root.broken ? Roost.theme.warning : null
                     key: {
                         Roost.keymapRevision;
-                        return root.hasInputs ? Roost.keyOf("layout.editLinks") : "";
+                        return Roost.keyOf("layout.editLinks");
                     }
                     // Tabler Icons, icons/outline/link.svg and link-off.svg (THIRD_PARTY_LICENSES).
                     paths: root.linked ? '<path d="M9 15l6 -6"/><path d="M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"/><path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"/>' : '<path d="M9 15l3 -3m2 -2l1 -1"/><path d="M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"/><path d="M3 3l18 18"/><path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"/>'

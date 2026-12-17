@@ -398,7 +398,9 @@ const LayoutNode* FindLeaf(const LayoutNode& node, const QString& instance) {
 bool IsShown(const Layout& layout, const QString& instance,
              const QSet<QString>& hidden) {
     Path path;
-    return PathTo(layout.Root, instance, path) &&
+    const LayoutNode* leaf = FindLeaf(layout.Root, instance);
+    return leaf != nullptr && !hidden.contains(leaf->Panel) &&
+           PathTo(layout.Root, instance, path) &&
            IsShownAt(layout.Root, path, hidden);
 }
 

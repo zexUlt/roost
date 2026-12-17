@@ -206,11 +206,11 @@ private:
     // Tells the window whether there is an edit to undo (`canUndo`) and one
     // to redo (`canRedo`).
     void PublishCanUndo();
-    // Gives the keyboard to the panel `instance` once its slot is there.
     // The panel of the keyboard after an edit: `keep` if it is shown, else
     // `fallback`.
     QString KeyboardAfterEdit(const QString& keep,
                               const QString& fallback) const;
+    // Gives the keyboard to the panel `instance` once its slot is there.
     void FocusInstance(const QString& instance);
     // The panel types that can be created, with their ports.
     LayoutKnownPanels KnownPanels() const;

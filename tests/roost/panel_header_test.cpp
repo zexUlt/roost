@@ -795,7 +795,8 @@ private slots:
         QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
                                  TIMEOUT_MS);
-        QVERIFY(SlotByInstance("list")->hasActiveFocus());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list")->hasActiveFocus(),
+                                 TIMEOUT_MS);
         QVERIFY(HoverOn("artifacts"));
         Click(button, Window());
         QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
@@ -912,6 +913,35 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Shell_->CurrentLayout() == before, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
         QVERIFY(!SlotByInstance("artifacts")->hasActiveFocus());
+    }
+
+    // Hide the lists, show them, put the keyboard in the list: Undo from the
+    // header menu brings the hiding back, and the list is not shown, so the
+    // keyboard goes to the panel of the header, not to the hidden list.
+    void UndoThatHidesTheListsDoesNotGiveItTheKeyboard() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        for (const bool hidden : {true, false}) {
+            QVERIFY(QMetaObject::invokeMethod(
+                view, "edit", Q_ARG(QVariant, QStringLiteral("toggleLists")),
+                Q_ARG(QVariant, QVariantMap{}),
+                Q_ARG(QVariant, QStringLiteral("list"))));
+            QTRY_COMPARE_WITH_TIMEOUT(Shell_->CurrentLayout().ListsHidden,
+                                      hidden, TIMEOUT_MS);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list")->isVisible(),
+                                 TIMEOUT_MS);
+        SlotByInstance("list")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        ChooseFromHeaderMenu({"menuUndo"});
+        QTRY_VERIFY_WITH_TIMEOUT(Shell_->CurrentLayout().ListsHidden,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("artifacts"), TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("list")->hasActiveFocus());
     }
 
     // The keyboard is in the shell next to the panel; "Move into tabs" shows

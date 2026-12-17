@@ -817,6 +817,8 @@ void Shell::UpdateLinks() {
         const LayoutNode* leaf = FindLeaf(Layout_.Root, dest.Instance);
         const auto info = Loader_.Info(dest.Type);
         QStringList problems;
+        // Why each dropped link does not work, shown in the header.
+        QStringList reasons;
         QVariantList links;
         QString linkInput;
         if (leaf != nullptr && info && dest.Panel) {
@@ -824,18 +826,24 @@ void Shell::UpdateLinks() {
                  ++it) {
                 const QString& input = it.key();
                 const Slot* source = SlotOf(it->From);
-                if (source == nullptr || source->Panel.isNull()) {
-                    continue;
-                }
-                const auto sourceInfo = Loader_.Info(source->Type);
+                const auto sourceInfo =
+                    source != nullptr && !source->Panel.isNull()
+                        ? Loader_.Info(source->Type)
+                        : std::nullopt;
                 if (!sourceInfo) {
+                    reasons.append(QStringLiteral("the source of input %1 is "
+                                                  "not there")
+                                       .arg(input));
                     continue;
                 }
                 if (!info->Inputs.contains(input)) {
-                    problems.append(
-                        QStringLiteral("link to input %2 is ignored: panel "
-                                       "%1 declares no input %2")
-                            .arg(dest.Type, input));
+                    const QString problem =
+                        QStringLiteral(
+                            "link to input %2 is ignored: panel "
+                            "%1 declares no input %2")
+                            .arg(dest.Type, input);
+                    problems.append(problem);
+                    reasons.append(problem);
                     continue;
                 }
                 const QString type = info->Inputs.value(input).toString();
@@ -846,6 +854,7 @@ void Shell::UpdateLinks() {
                                           source->Type, "output", problem);
                     if (output.isEmpty()) {
                         problems.append(problem);
+                        reasons.append(problem);
                         continue;
                     }
                 }
@@ -855,6 +864,9 @@ void Shell::UpdateLinks() {
                         qPrintable(input)) < 0 ||
                     source->Panel->metaObject()->indexOfProperty(
                         qPrintable(output)) < 0) {
+                    reasons.append(QStringLiteral("input %1 or its source "
+                                                  "output has no property")
+                                       .arg(input));
                     continue;
                 }
                 links.append(QVariantMap{
@@ -868,13 +880,7 @@ void Shell::UpdateLinks() {
             }
         }
         dest.LinkProblems = problems;
-        // A link that is set and does not work: the problem it has, or that
-        // its source is not there (a link to no panel has none).
-        QString broken = problems.join(QStringLiteral("; "));
-        if (broken.isEmpty() && leaf != nullptr && info && dest.Panel &&
-            links.size() < leaf->Links.size()) {
-            broken = QStringLiteral("its source is not there");
-        }
+        const QString broken = reasons.join(QStringLiteral("; "));
         if (dest.BrokenLinks != broken) {
             dest.BrokenLinks = broken;
             Write(dest, "brokenLinks", broken);
