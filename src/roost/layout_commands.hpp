@@ -42,6 +42,11 @@ const LayoutNode* FindLeaf(const LayoutNode& node, const QString& instance);
 // Empty for a tree with no leaf.
 QString FocusAfterWholeEdit(const Layout& layout, const QString& instance);
 
+// Whether the leaf is looked at: it is in the tree and every stack above it
+// shows its branch (`hidden` as for ShownTab).
+bool IsShown(const Layout& layout, const QString& instance,
+             const QSet<QString>& hidden);
+
 // The number of leaves in the tree.
 int CountLeaves(const LayoutNode& node);
 

@@ -239,12 +239,10 @@ private:
             TIMEOUT_MS);
     }
 
-    // A click on a row of a menu, at its left end: the menu may still grow
-    // wider to the right while its rows are measured.
-    // Chooses the row of a menu: `click()` of the item, which is what the press
-    // and release of a person do. A real press on a row of a menu that has
-    // just opened is lost in the offscreen window when it comes at once (the
-    // menu takes the pointer a moment later), and the rows do not say when.
+    // Chooses the row of a menu with `click()` of the item, not a real press:
+    // the submenu widens after it is reported settled and shifts left, so a
+    // press at the point where the row was misses it (the right-click menu does
+    // the same, before this header).
     static bool ChooseRow(QQuickItem* row) {
         return QMetaObject::invokeMethod(row, "click");
     }
@@ -895,6 +893,70 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Shell_->CurrentLayout() != before, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
         QVERIFY(!SlotByInstance("artifacts")->hasActiveFocus());
+    }
+
+    // Undo from the menu of the header leaves the keyboard where it was (in
+    // the list), not in the panel of the header.
+    void UndoOfTheHeaderMenuLeavesTheKeyboard() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        const Layout before = Shell_->CurrentLayout();
+        ChooseFromHeaderMenu({"menuRotate"});
+        QTRY_VERIFY_WITH_TIMEOUT(Shell_->CurrentLayout() != before, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        ChooseFromHeaderMenu({"menuUndo"});
+        QTRY_VERIFY_WITH_TIMEOUT(Shell_->CurrentLayout() == before, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("list"), TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("artifacts")->hasActiveFocus());
+    }
+
+    // The keyboard is in the shell next to the panel; "Move into tabs" shows
+    // the panel in the stack and hides the shell: the keyboard goes to a panel
+    // that is shown, not to the hidden page.
+    void TheKeyboardIsNotGivenToAPanelThatTheEditHides() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("shell")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("shell"), TIMEOUT_MS);
+        ChooseFromHeaderMenu({"menuIntoTabs"});
+        QTRY_VERIFY_WITH_TIMEOUT(KeyboardSettledIn("artifacts"), TIMEOUT_MS);
+        // The keyboard is in the page that is shown, not in the hidden one.
+        QVERIFY(SlotByInstance("artifacts")->isVisible());
+        QVERIFY(!SlotByInstance("shell")->isVisible());
+        QVERIFY(!SlotByInstance("shell")->hasActiveFocus());
+    }
+
+    // A link that is set and does not work (its source is not there) is
+    // `link` in the warning colour with the problem in the tip, not `link-off`.
+    void TheLinksButtonOfABrokenLinkIsLinkInTheWarningColour() {
+        Layout layout = ListShellArtifacts();
+        layout.Root.Children[2].Links.insert(
+            "session", {.From = "gone", .Output = "selected", .Problem = {}});
+        BootArtifacts(true, layout);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InHeader("artifacts", "panelLinks")
+                                     ->property("tip")
+                                     .toString()
+                                     .contains("Link does not work"),
+                                 TIMEOUT_MS);
+        QVERIFY(LinkShown(true));
+        QVERIFY(!InHeader("artifacts", "panelLinks")
+                     ->property("tip")
+                     .toString()
+                     .contains("Not linked"));
+        QCOMPARE(InHeader("artifacts", "panelLinksIcon")
+                     ->property("color")
+                     .value<QColor>(),
+                 QColor("#e0b36a"));
+        QVERIFY(SaveSnapshot(Window(), "links-broken"));
     }
 
     // The title is on one baseline with a subtitle and without it.

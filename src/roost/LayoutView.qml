@@ -1185,6 +1185,9 @@ Item {
         property string keep
 
         objectName: "splitMenu"
+        // The binding to the button of the header goes with the menu: a
+        // rebuild of the layout destroys the button.
+        onClosed: splitMenu.x = 0
         itemPrefix: "splitMenuItem_"
         panelTypes: view.panelTypes
         experimentalPanelTypes: view.experimentalPanelTypes

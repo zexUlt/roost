@@ -163,6 +163,7 @@ private:
         QStringList LinkProblems;
         // What the slot was last told about its links.
         QVariantList Links;
+        QString BrokenLinks;
         QString LinkInput;
         QString LinkOutput;
     };
@@ -206,6 +207,10 @@ private:
     // to redo (`canRedo`).
     void PublishCanUndo();
     // Gives the keyboard to the panel `instance` once its slot is there.
+    // The panel of the keyboard after an edit: `keep` if it is shown, else
+    // `fallback`.
+    QString KeyboardAfterEdit(const QString& keep,
+                              const QString& fallback) const;
     void FocusInstance(const QString& instance);
     // The panel types that can be created, with their ports.
     LayoutKnownPanels KnownPanels() const;

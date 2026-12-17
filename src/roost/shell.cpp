@@ -266,6 +266,7 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
                            .ChatPanel = {},
                            .LinkProblems = {},
                            .Links = {},
+                           .BrokenLinks = {},
                            .LinkInput = {},
                            .LinkOutput = {}});
         }
@@ -684,9 +685,11 @@ void Shell::OnPanelAboutToBeDestroyed(QQuickItem* panel) {
         slot.Panel.clear();
         slot.LinkProblems.clear();
         slot.Links.clear();
+        slot.BrokenLinks.clear();
         slot.LinkInput.clear();
         slot.LinkOutput.clear();
         Write(slot, "links", QVariantList());
+        Write(slot, "brokenLinks", QString());
         Write(slot, "linkInput", QString());
         Write(slot, "linkOutput", QString());
         Write(slot, "error", ErrorFor(slot.Type));
@@ -865,6 +868,17 @@ void Shell::UpdateLinks() {
             }
         }
         dest.LinkProblems = problems;
+        // A link that is set and does not work: the problem it has, or that
+        // its source is not there (a link to no panel has none).
+        QString broken = problems.join(QStringLiteral("; "));
+        if (broken.isEmpty() && leaf != nullptr && info && dest.Panel &&
+            links.size() < leaf->Links.size()) {
+            broken = QStringLiteral("its source is not there");
+        }
+        if (dest.BrokenLinks != broken) {
+            dest.BrokenLinks = broken;
+            Write(dest, "brokenLinks", broken);
+        }
         if (dest.Links != links) {
             dest.Links = links;
             Write(dest, "links", links);
@@ -897,6 +911,7 @@ void Shell::OnSlotCreated(const QVariant& value) {
     slot->Item = item;
     Write(*slot, "chatAgents", ChatAgents_);
     slot->Links.clear();
+    slot->BrokenLinks.clear();
     slot->LinkInput.clear();
     slot->LinkOutput.clear();
     if (slot->Panel) {
@@ -1070,6 +1085,7 @@ void Shell::ApplyLayout(Layout layout) {
                            .ChatPanel = {},
                            .LinkProblems = {},
                            .Links = {},
+                           .BrokenLinks = {},
                            .LinkInput = {},
                            .LinkOutput = {}});
         }
@@ -1209,7 +1225,11 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
         }
         PublishCanUndo();
         UpdateProblems();
-        FocusInstance(whole.Focus);
+        const QString keep =
+            map.value(QStringLiteral("keepKeyboard")).toString();
+        if (keep != QLatin1String("-")) {
+            FocusInstance(KeyboardAfterEdit(keep, whole.Focus));
+        }
         return;
     }
     if (instance.isEmpty()) {
@@ -1294,12 +1314,10 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
     // the panel that does: the rebuilt layout gives the keyboard back to it,
     // not to the edited panel or the neighbour of a closed one. "-" says the
     // keyboard is in no panel and stays there; a panel the edit removed is not
-    // named.
+    // named, nor one the edit left in a tab that is not shown.
     const QString keep = text("keepKeyboard");
     if (edit.Refused.isEmpty() && keep != QLatin1String("-")) {
-        FocusInstance(!keep.isEmpty() && FindLeaf(Layout_.Root, keep) != nullptr
-                          ? keep
-                          : edit.Focus);
+        FocusInstance(KeyboardAfterEdit(keep, edit.Focus));
     }
 }
 
@@ -1338,6 +1356,14 @@ void Shell::OnCommandFailed(const QString& command, const QString& message) {
     }();
     CommandProblem_ = QStringLiteral("%1 failed: %2").arg(title, message);
     UpdateProblems();
+}
+
+QString Shell::KeyboardAfterEdit(const QString& keep,
+                                 const QString& fallback) const {
+    return !keep.isEmpty() &&
+                   IsShown(Layout_, keep, HiddenTypes(Layout_, KnownPanels()))
+               ? keep
+               : fallback;
 }
 
 void Shell::FocusInstance(const QString& instance) {

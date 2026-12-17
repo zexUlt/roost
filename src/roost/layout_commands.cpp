@@ -395,6 +395,13 @@ const LayoutNode* FindLeaf(const LayoutNode& node, const QString& instance) {
     return nullptr;
 }
 
+bool IsShown(const Layout& layout, const QString& instance,
+             const QSet<QString>& hidden) {
+    Path path;
+    return PathTo(layout.Root, instance, path) &&
+           IsShownAt(layout.Root, path, hidden);
+}
+
 QString FocusAfterWholeEdit(const Layout& layout, const QString& instance) {
     if (!instance.isEmpty() && FindLeaf(layout.Root, instance) != nullptr) {
         return instance;

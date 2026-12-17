@@ -40,6 +40,9 @@ FocusScope {
     // The links that feed the inputs of this panel and work: [{input, from,
     // output}], `from` the instance id of the slot of the source panel.
     property var links: []
+    // Why a link that is set does not work, one line; empty when every link
+    // works or none is set.
+    property string brokenLinks: ""
     // The slot of an instance id, or null; given by the layout view.
     property var resolveSource: instance => null
 

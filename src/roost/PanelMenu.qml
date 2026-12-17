@@ -40,6 +40,7 @@ RoostMenu {
         root.instance = slot.instanceId;
         root.info = root.view.describe(root.instance);
         root.fromHeader = false;
+        root.x = 0;
         root.closePolicy = Popup.CloseOnEscape | Popup.CloseOnPressOutside;
         root.popup(slot, x, y);
     }
@@ -66,6 +67,8 @@ RoostMenu {
     }
 
     objectName: "panelMenu"
+    // The binding to the button of the header goes with the menu.
+    onClosed: root.x = 0
 
     SplitWithMenu {
         objectName: "menuSplitWith"

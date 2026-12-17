@@ -43,9 +43,14 @@ Item {
     readonly property real minimumWidth: root.fixedWidth + root.narrowButtonsWidth
     // The panel takes inputs (written by the layout node).
     readonly property bool hasInputs: root.slot.hasInputs
-    readonly property bool linked: root.slot.links.length > 0
+    readonly property bool broken: root.slot.brokenLinks !== ""
+    // A link is set, working or not: `link-off` is for none.
+    readonly property bool linked: root.slot.links.length > 0 || root.broken
     readonly property string linksTip: {
         const lines = root.slot.links.map(link => link.input + " ← " + link.from + "." + link.output);
+        if (root.broken) {
+            lines.push("Link does not work: " + root.slot.brokenLinks);
+        }
         return (root.hasInputs ? (lines.length > 0 ? lines.join("\n") : "Not linked") + "\nEdit links…" : "No inputs to link");
     }
     // The top of the title: the same with a subtitle and without, so that the
@@ -120,7 +125,8 @@ Item {
 
                 // Opens the editor of the links of this panel, as the item
                 // Edit links… of the menu. `link` when the panel is fed,
-                // `link-off` when it has inputs and no link: the shape says it.
+                // `link-off` when it has inputs and no link set, `link` in the warning
+                // colour when a link is set and does not work: the shape says it.
                 RoostIconButton {
                     objectName: "panelLinks"
                     x: 0
@@ -128,6 +134,7 @@ Item {
                     enabled: root.hasInputs
                     focusPolicy: Qt.NoFocus
                     tip: root.linksTip
+                    tint: root.broken ? Roost.theme.warning : null
                     key: {
                         Roost.keymapRevision;
                         return root.hasInputs ? Roost.keyOf("layout.editLinks") : "";

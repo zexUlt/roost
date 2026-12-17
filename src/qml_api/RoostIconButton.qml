@@ -12,6 +12,9 @@ RoostButton {
     // The inside of the 24 by 24 <svg> of a Tabler icon (see Icon).
     property string paths: ""
     property real iconSize: 16
+    // A colour that the picture takes while the button is on; null for the
+    // usual one.
+    property var tint: null
 
     variant: "quiet"
     // Grows with a picture that grows with the font.
@@ -25,7 +28,7 @@ RoostButton {
             objectName: control.objectName + "Icon"
             anchors.centerIn: parent
             size: control.iconSize
-            color: !control.enabled ? Roost.theme.textMuted : control.isPrimary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+            color: !control.enabled ? Roost.theme.textMuted : control.tint !== null ? control.tint : control.isPrimary ? Roost.theme.primaryText : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
             paths: control.paths
         }
     }
