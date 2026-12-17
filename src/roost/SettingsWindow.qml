@@ -858,15 +858,18 @@ ApplicationWindow {
                 done(err);
             }
             // The answer of a connection that went says nothing of the write
-            // that may have been stored: no error from it.
-            if (generation !== readGeneration) {
-                return;
+            // that may have been stored: it sets and announces no error, but a
+            // failure still drops what was picked and shows the document.
+            const stale = generation !== readGeneration;
+            if (!stale) {
+                error = err ? err.message : "";
             }
-            error = err ? err.message : "";
             if (err) {
-                // Heard at each failure, also one with the words of the one
-                // before.
-                settingsErrorLine.announce(err.message);
+                if (!stale) {
+                    // Heard at each failure, also one with the words of the
+                    // one before.
+                    settingsErrorLine.announce(err.message);
+                }
                 // The write did not happen: the fields show what is stored.
                 pendingFamily = undefined;
                 pendingUiFamily = undefined;

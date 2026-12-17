@@ -6774,6 +6774,44 @@ private slots:
             (QJsonValue(QJsonArray{"beta", "alpha"})));
     }
 
+    // A family picked while the write is open when roostd goes, and not stored:
+    // the answer of the old connection still drops the picked family, so the
+    // box shows what is stored, and no error.
+    void AFamilyNotStoredWhenRoostdWentIsNotShownAsSaved() {
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QQuickItem* box = window->Find("terminalFamilyBox");
+        QVERIFY(box != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            box->width() > 0 && box->height() > 0 &&
+                window->Object->property("documentKnown").toBool(),
+            TIMEOUT_MS);
+        const QString family = InstalledMonospaceFamilies().value(0);
+        if (family.isEmpty()) {
+            QSKIP("no monospace family");
+        }
+        const QVariant before = box->property("currentText");
+        QVERIFY(before.toString() != family);
+        const auto pid = static_cast<pid_t>(Daemon_->ProcessId());
+        QVERIFY(pid > 0);
+        const auto resume = qScopeGuard([pid] { ::kill(pid, SIGCONT); });
+        QCOMPARE(::kill(pid, SIGSTOP), 0);
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "commitFamily",
+                                          Q_ARG(QVariant, family)));
+        QCOMPARE(window->Object->property("pendingFamily").toString(), family);
+        QCOMPARE(::kill(pid, SIGKILL), 0);
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool() &&
+                !window->Object->property("pendingFamily").isValid(),
+            TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(box->property("currentText"), before,
+                                  TIMEOUT_MS);
+        QCOMPARE(window->Object->property("error").toString(), QString());
+        QVERIFY(!Document("settings").contains("terminalFont"));
+    }
+
     // roostd restarted with the window open: the window reads `plugins.list`
     // again at the new connection, so the note that the change waits for a
     // restart goes without the window being opened again.
