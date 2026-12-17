@@ -376,6 +376,47 @@ private:
         return terminal;
     }
 
+    // The item of the row of the session with the object name; null without
+    // one. The delegates are made by a view: findChild does not reach them.
+    QQuickItem* InRow(int session, const QString& name) {
+        QQuickItem* const row = RowItem(session);
+        for (QQuickItem* const item : ItemsNamed(name)) {
+            if (row != nullptr && row->isAncestorOf(item)) {
+                return item;
+            }
+        }
+        return nullptr;
+    }
+
+    bool ButtonsShown(int session) {
+        QQuickItem* const buttons = InRow(session, "sessionActions");
+        return buttons != nullptr && buttons->isVisible();
+    }
+
+    QPoint CentreOf(QQuickItem* item) {
+        return item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
+            .toPoint();
+    }
+
+    // The mouse over the row, then the wait until the row shows its buttons.
+    void HoverRow(int session) {
+        // A move to where the last one ended is no event for a new window.
+        LeaveTheList();
+        QTest::mouseMove(Window(), CentreOf(RowItem(session)));
+        QTRY_VERIFY_WITH_TIMEOUT(ButtonsShown(session), TIMEOUT_MS);
+    }
+
+    // The mouse right of the list (it is LIST_WIDTH wide): over no row.
+    void LeaveTheList() {
+        QTest::mouseMove(Window(), QPoint(LIST_WIDTH + 100, 100));
+    }
+
+    void ClickItem(QQuickItem* item) {
+        QVERIFY(item != nullptr);
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          CentreOf(item));
+    }
+
 private slots:
     void init() {
         ConnectedAfterPlugins_ = false;
@@ -1297,6 +1338,100 @@ private slots:
         WAIT_FOR_EFFECTS();
         QVERIFY(!Asking());
         QCOMPARE(Commands(), (QStringList{sent, "stop " + GAMMA}));
+    }
+
+    // The buttons of a row are on the row under the mouse and on the cursor
+    // row, and nowhere else.
+    void TheRowButtonsAreOnTheCursorRowAndTheRowUnderTheMouse() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        LeaveTheList();
+        QTRY_COMPARE_WITH_TIMEOUT(CursorId(), ALPHA, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ButtonsShown(0), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(1), TIMEOUT_MS);
+        QVERIFY(!ButtonsShown(2));
+
+        HoverRow(1);
+        QVERIFY(ButtonsShown(0));
+        QVERIFY(!ButtonsShown(2));
+        // The title ends before the first button.
+        QQuickItem* const title = InRow(1, "sessionTitle");
+        QQuickItem* const rename = InRow(1, "sessionRename");
+        QVERIFY(title != nullptr && rename != nullptr);
+        QVERIFY(title->mapToScene(QPointF(title->width(), 0)).x() <=
+                rename->mapToScene(QPointF(0, 0)).x());
+
+        LeaveTheList();
+        QTRY_VERIFY_WITH_TIMEOUT(!ButtonsShown(1), TIMEOUT_MS);
+        QVERIFY(ButtonsShown(0));
+    }
+
+    // The rename button opens the field of the footer for its own row, not for
+    // the row under the cursor, and the name lands.
+    void TheRenameButtonOpensTheFieldOfItsRow() {
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        HoverRow(1);
+        ClickItem(InRow(1, "sessionRename"));
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString("rename"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsPromptInput"),
+                                 TIMEOUT_MS);
+        QCOMPARE(TextOf("sessionsPromptInput"), BETA_TITLE);
+        QCOMPARE(CursorId(), ALPHA);
+        for (qsizetype i = TextOf("sessionsPromptInput").size(); i > 0; --i) {
+            Press(Qt::Key_Backspace);
+        }
+        for (const Qt::Key key : {Qt::Key_R, Qt::Key_E, Qt::Key_N, Qt::Key_A,
+                                  Qt::Key_M, Qt::Key_E, Qt::Key_D}) {
+            Press(key);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("sessionsPromptInput"),
+                                  QString("renamed"), TIMEOUT_MS);
+        Press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(PromptKind(), QString(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Role(ViewRow(1), "title").toString(),
+                                  QString("renamed"), TIMEOUT_MS);
+        QCOMPARE(Role(ViewRow(0), "title").toString(), ALPHA_TITLE);
+    }
+
+    // The delete button asks the question of the key, about its own row;
+    // Cancel sends nothing, Delete sends the one command of the agent.
+    void TheDeleteButtonAsksTheQuestionOfTheKey_data() {
+        QTest::addColumn<bool>("confirm");
+        QTest::newRow("cancel") << false;
+        QTest::newRow("delete") << true;
+    }
+
+    void TheDeleteButtonAsksTheQuestionOfTheKey() {
+        QFETCH(bool, confirm);
+        Start();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        HoverRow(1);
+        ClickItem(InRow(1, "sessionDelete"));
+        QTRY_VERIFY_WITH_TIMEOUT(Asking(), TIMEOUT_MS);
+        QVERIFY2(TextOf("sessionsQuestionTitle")
+                     .startsWith("Delete \"" + BETA_TITLE + "\""),
+                 qPrintable(TextOf("sessionsQuestionTitle")));
+        QCOMPARE(CursorId(), ALPHA);
+        QTRY_VERIFY_WITH_TIMEOUT(HasTheKeyboard("sessionsQuestionCancel"),
+                                 TIMEOUT_MS);
+        ClickItem(Part(confirm ? "sessionsQuestionButton"
+                               : "sessionsQuestionCancel"));
+        QTRY_VERIFY_WITH_TIMEOUT(!Asking(), TIMEOUT_MS);
+        if (confirm) {
+            QTRY_COMPARE_WITH_TIMEOUT(Commands(), QStringList{"rm " + BETA},
+                                      TIMEOUT_MS);
+        }
+        Barrier();
+        QCOMPARE(Commands(), confirm
+                                 ? QStringList({"rm " + BETA, "stop " + GAMMA})
+                                 : QStringList{"stop " + GAMMA});
     }
 };
 

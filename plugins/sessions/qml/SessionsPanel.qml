@@ -2698,6 +2698,9 @@ FocusScope {
             // The room of a row above and below its text.
             readonly property real textPadding: 6 // grid-exception: 18-style.md, row of the list
             readonly property real inset: Math.max(0, Math.min(15, (height - 12) / 2))
+            // The room the title line gives to the buttons of the row, left of
+            // the dot of an unread session; the second line keeps its width.
+            readonly property real actionsRoom: rowActions.visible ? rowActions.width + 4 : 0
 
             width: ListView.view.width
             // What a screen reader says of the row: the words of its lines
@@ -2965,7 +2968,7 @@ FocusScope {
 
                     objectName: "sessionTitle"
                     textFormat: Text.PlainText
-                    width: parent.width - (pullMark.visible ? pullMark.implicitWidth + 8 : 0)
+                    width: parent.width - row.actionsRoom - (pullMark.visible ? pullMark.implicitWidth + 8 : 0)
                     elide: Text.ElideRight
                     color: row.isOpen ? Roost.theme.accent : Roost.theme.text
                     font: row.isOpen ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
@@ -3002,7 +3005,7 @@ FocusScope {
                 focusPolicy: Qt.NoFocus
                 visible: !row.isHeader && row.pull !== null
                 anchors.right: parent.right
-                anchors.rightMargin: row.isUnread ? 26 : 12
+                anchors.rightMargin: (row.isUnread ? 26 : 12) + row.actionsRoom
                 y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
                 minHeight: 0
                 // RoostButton binds the left and the right padding by name,
@@ -3037,6 +3040,57 @@ FocusScope {
                 }
 
                 background: Item {}
+            }
+
+            // Rename and delete of the row, under the mouse and on the cursor
+            // row: what the commands of the list do for this session (the
+            // same field of the footer, the same dialog), not for the row
+            // under the cursor. They take no focus: the list keeps the
+            // keyboard until the field or the dialog takes it.
+            Row {
+                id: rowActions
+
+                objectName: "sessionActions"
+                visible: !row.isHeader && (rowHover.hovered || row.isCursor)
+                anchors.right: parent.right
+                anchors.rightMargin: row.isUnread ? 26 : 8
+                y: Math.round(lines.y + (titleText.implicitHeight - height) / 2)
+
+                RoostIconButton {
+                    objectName: "sessionRename"
+                    implicitWidth: 22
+                    iconSize: 14
+                    focusPolicy: Qt.NoFocus
+                    tip: "Rename"
+                    key: {
+                        Roost.keymapRevision;
+                        return Roost.keyOf("sessions.rename");
+                    }
+                    // Tabler Icons, icons/outline/pencil.svg (THIRD_PARTY_LICENSES).
+                    paths: '<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>'
+                    onClicked: root.openSessionPrompt("rename", {
+                        "agent": row.model.agent,
+                        "id": row.model.id
+                    })
+                }
+
+                RoostIconButton {
+                    objectName: "sessionDelete"
+                    implicitWidth: 22
+                    iconSize: 14
+                    focusPolicy: Qt.NoFocus
+                    tip: "Delete"
+                    key: {
+                        Roost.keymapRevision;
+                        return row.isHeader ? "" : Roost.keyOf(row.model.agent + ".remove");
+                    }
+                    // Tabler Icons, icons/outline/trash.svg (THIRD_PARTY_LICENSES).
+                    paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v3"/>'
+                    onClicked: root.askRemove({
+                        "agent": row.model.agent,
+                        "id": row.model.id
+                    })
+                }
             }
 
             TapHandler {
