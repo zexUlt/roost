@@ -441,6 +441,11 @@ private slots:
                     .toObject()
                     .value("state")
                     .isObject());
+        // A panel of another type takes no state from a split.
+        const LayoutEdit other = SplitPanel(ListAndTerminal(), "terminal", true,
+                                            "terminal.view", Known(), state);
+        QVERIFY2(other.Refused.isEmpty(), qPrintable(other.Refused));
+        QVERIFY(Leaf(other.Tree, "terminal-2").State.isEmpty());
         // No state, no key: the leaves of other types stay as they were.
         const LayoutEdit plain =
             SplitPanel(ListAndTerminal(), "terminal", true, {}, Known());

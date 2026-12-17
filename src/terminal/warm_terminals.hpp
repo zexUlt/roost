@@ -60,7 +60,9 @@ enum class EPaneStatus {
 // once, when it is shown again.
 //
 // What becomes of an entry:
-//   - hidden, the channel closes (evicted, exited, removed): dropped;
+//   - hidden, the channel closes (evicted, exited, removed): dropped; a
+//     hidden shell (agent "shell") that closes stays Ended with its reason,
+//     so that its panel shows the exit code when it is shown again;
 //   - shown, the channel closes: Ended, the last screen kept;
 //   - the open fails: dropped if hidden, Failed if shown;
 //   - the connection is lost: every hidden entry is dropped, a shown one is

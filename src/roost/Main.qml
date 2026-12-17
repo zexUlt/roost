@@ -367,7 +367,12 @@ ApplicationWindow {
         if (holder === null && layoutView.lastFocused !== "") {
             holder = layoutView.slotOf(layoutView.lastFocused);
         }
-        let ref = holder !== null && holder.shownPanel !== null ? (holder.shownPanel.session ?? holder.shownPanel.selected ?? null) : null;
+        const panel = holder !== null ? holder.shownPanel : null;
+        let ref = panel !== null ? (panel.session ?? panel.selected ?? null) : null;
+        // A shell panel starts the next one where it was started.
+        if (!ref && panel !== null && typeof panel.cwd === "string") {
+            return panel.cwd;
+        }
         if (!ref) {
             const list = layoutView.listOfKeyboard();
             ref = list !== null && list.panel !== null ? (list.panel.selected ?? null) : null;

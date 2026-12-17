@@ -320,7 +320,12 @@ void WarmTerminals::OnClosed(std::uint32_t channel, const QString& reason) {
     if (entry == nullptr) {
         return;
     }
-    if (!entry->Shown) {
+    // A shell that ends while its panel is hidden (another tab) keeps its end:
+    // roostd forgets it with the channel, and the panel shows the exit code
+    // when it is shown again. Other hidden sessions are dropped.
+    const bool keepEnd = !entry->Shown && entry->Key.Agent == "shell" &&
+                         entry->Status == EPaneStatus::Open;
+    if (!entry->Shown && !keepEnd) {
         Erase(entry);
         return;
     }

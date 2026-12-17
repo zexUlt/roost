@@ -321,7 +321,7 @@ private slots:
     void APressedFormButtonIsNotDrawnAsHovered() {
         QQmlComponent component(Engine_.get());
         component.setData(
-            "import QtQuick\nimport Roost.Shell\n"
+            "import QtQuick\nimport Roost.Api\n"
             "Item { x: 20; y: 20; width: 420; height: 60\n"
             "  Rectangle { anchors.fill: parent; color: \"white\" }\n"
             "  FormButton { objectName: \"pressPrimary\"; text: \"Primary\";"

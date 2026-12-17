@@ -158,6 +158,7 @@ QString InputType(const LayoutKnownPanels& known, const QString& panel,
 
 constexpr const char* SESSION_REF = "SessionRef";
 constexpr const char* CHAT_PANEL = "chat.view";
+constexpr const char* SHELL_PANEL = "terminal.shell";
 
 // The names of the ports of `declared` that have the type.
 QStringList PortsOfType(const QVariantMap& declared, const char* type) {
@@ -448,7 +449,10 @@ LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
     QString base = type == source.Panel ? source.Instance : type;
     base.remove(COUNTER_SUFFIX);
     added.Instance = NewInstanceId(layout, base);
-    added.State = state;
+    // Only the shell panel keeps a directory; any other type ignores a state.
+    if (type == QLatin1String(SHELL_PANEL)) {
+        added.State = state;
+    }
     if (type == QLatin1String(CHAT_PANEL) && type != source.Panel) {
         FeedLikeSource(added, source, known);
     }

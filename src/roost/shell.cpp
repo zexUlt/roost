@@ -656,12 +656,6 @@ void Shell::OnPanelTypesChanged() {
 }
 
 void Shell::OnPanelAboutToBeDestroyed(QQuickItem* panel) {
-    // A panel that keeps something outside the window (a shell of roostd) lets
-    // go of it now: its calls have an owner until the signal is over.
-    if (panel != nullptr &&
-        panel->metaObject()->indexOfMethod("panelClosing()") >= 0) {
-        QMetaObject::invokeMethod(panel, "panelClosing");
-    }
     for (Slot& slot : Slots_) {
         if (slot.ChatPanel == panel) {
             Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(nullptr));

@@ -293,6 +293,7 @@ private:
             plugins + "/sessions/qml/RoostSessions/" + SESSIONS_MODULE_FILE,
             plugins + "/shell/plugin.json",
             plugins + "/terminal/plugin.json",
+            plugins + "/terminal/qml/ShellPanel.qml",
             plugins + "/terminal/qml/TerminalPanel.qml",
             shellIntegration + "/bash/roost.bash",
             shellIntegration +

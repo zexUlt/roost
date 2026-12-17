@@ -33,12 +33,26 @@ FocusScope {
 
     onNeedsShellChanged: Qt.callLater(startIfNeeded)
 
-    // The window calls this while the panel is still whole, before it takes
-    // it down (Roost.call from Component.onDestruction has no owner left):
-    // its shell goes with it.
-    function panelClosing() {
+    // Set by the loader before it takes the panel down, while the owner of its
+    // calls is alive (Roost.call from Component.onDestruction has no owner
+    // left): the shell goes with the panel.
+    property bool unloading: false
+    onUnloadingChanged: if (unloading) {
         view.active = false;
         view.release();
+    }
+
+    // A hidden panel (another tab) has no session, so its item never says
+    // "disconnected": the shell of the old roostd is forgotten here, and a new
+    // one starts in the same directory when roostd is back.
+    Connections {
+        target: Roost
+
+        function onConnectedChanged() {
+            if (!Roost.connected) {
+                view.reset();
+            }
+        }
     }
 
     Component.onCompleted: {
@@ -60,6 +74,7 @@ FocusScope {
         anchors.fill: parent
         focus: true
         keepEnded: true
+        padded: true
         startDirectory: () => root.cwd
     }
 }

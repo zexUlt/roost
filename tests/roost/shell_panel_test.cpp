@@ -32,6 +32,23 @@ constexpr const char* SHELL_PANEL = "terminal.shell";
 constexpr const char* FIRST = "terminal.shell-2";
 constexpr const char* SECOND = "terminal.shell-3";
 
+// The nearest node of the stored layout with a "tabs" array, or an empty
+// object.
+QJsonObject TabsNodeOf(const QJsonObject& node) {
+    if (node.contains("tabs")) {
+        return node;
+    }
+    for (const char* key : {"children", "tabs"}) {
+        for (const QJsonValue& child : node.value(key).toArray()) {
+            const QJsonObject found = TabsNodeOf(child.toObject());
+            if (!found.isEmpty()) {
+                return found;
+            }
+        }
+    }
+    return {};
+}
+
 // The leaf of the stored layout with the instance id, or an empty object.
 QJsonObject LeafOf(const QJsonObject& node, const QString& instance) {
     if (node.value("instance").toString() == instance) {
@@ -174,6 +191,39 @@ private:
         }
         return static_cast<int>(
             listed.result()->toObject().value("shells").toArray().size());
+    }
+
+    // The shell panel FIRST has the keyboard and a tab of its own next to the
+    // terminal; `nextTab` shows the other one, then the shell is hidden.
+    void ShellIntoTabsAndAway() {
+        FocusSlot(FIRST);
+        Api_->Commands().Run("layout.intoTabs", QJsonObject{});
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(FIRST)->isVisible() &&
+                                     !SlotByInstance("terminal")->isVisible(),
+                                 TIMEOUT_MS);
+        Api_->Commands().Run("layout.nextTab", QJsonObject{});
+        QTRY_VERIFY_WITH_TIMEOUT(!SlotByInstance(FIRST)->isVisible() &&
+                                     SlotByInstance("terminal")->isVisible(),
+                                 TIMEOUT_MS);
+        // The edit's save must land before a caller stops roostd, or the save
+        // in flight warns "Remote closed" and fails the test (FailOnWarnings).
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [this] {
+                const QJsonObject tabs =
+                    TabsNodeOf(StoredLayout().value("root").toObject());
+                const int active = tabs.value("active").toInt(-1);
+                const QJsonArray children = tabs.value("tabs").toArray();
+                return active >= 0 && active < children.size() &&
+                       children.at(active).toObject().value("instance") ==
+                           QLatin1String("terminal");
+            }(),
+            TIMEOUT_MS);
+    }
+
+    void ShowShellTab() {
+        Api_->Commands().Run("layout.nextTab", QJsonObject{});
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(FIRST)->isVisible(),
+                                 TIMEOUT_MS);
     }
 
     std::optional<ScopedEnv> Home_;
@@ -362,6 +412,118 @@ private slots:
         }
         ExpectDirectory(FIRST, WorkDirectory());
         QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 1, TIMEOUT_MS);
+    }
+
+    // A new shell asked with the keyboard in a shell panel starts where that
+    // panel's shell was started, not in the directory of the chosen session of
+    // the list.
+    void TheNewShellOfAShellPanelTakesTheDirectoryOfThePanel() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SplitWithShell();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
+        WaitForShell(FIRST);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The list now chooses another session, in another directory.
+        FocusSlot("list");
+        OpenRow(1);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalOf("terminal") != nullptr &&
+                                     TerminalOf("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        FocusSlot(FIRST);
+        QVariant directory;
+        QVERIFY(QMetaObject::invokeMethod(Root(), "shellDirectory",
+                                          Q_RETURN_ARG(QVariant, directory)));
+        QCOMPARE(directory.toString(), WorkDirectory());
+    }
+
+    // The shell is on a tab that is hidden when roostd restarts: the panel
+    // gave its session back, so it never sees "disconnected"; shown again, it
+    // starts a new shell in the same directory, not the old id on the new
+    // daemon.
+    void AHiddenShellStartsANewShellAfterARestartOfRoostd() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SplitWithShell();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
+        WaitForShell(FIRST);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString before = ShellId(FIRST);
+        ShellIntoTabsAndAway();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        StopDaemon();
+        QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
+                                  QString("disconnected"), TIMEOUT_MS);
+        QVERIFY(StartDaemon());
+        QTRY_COMPARE_WITH_TIMEOUT(Root()->property("connection").toString(),
+                                  QString("connected"), 30000);
+        ShowShellTab();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !ShellId(FIRST).isEmpty() && ShellId(FIRST) != before, TIMEOUT_MS);
+        WaitForShell(FIRST);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!PanelByInstance(FIRST)
+                     ->findChild<QQuickItem*>("shellDeadBar")
+                     ->isVisible());
+        ExpectDirectory(FIRST, WorkDirectory());
+    }
+
+    // The program ends with a code while its tab is hidden: the exit line is
+    // there when the tab is shown.
+    void AShellThatExitsOnAHiddenTabShowsItsCode() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SplitWithShell();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
+        WaitForShell(FIRST);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The shell waits for a file, so the exit comes after the tab is
+        // hidden.
+        const QString gate = Dir_->filePath("gate");
+        TypeLine(FIRST, "exec sh -c 'while [ ! -e " + gate +
+                            " ]; do sleep 0.1; done; exit 3'");
+        ShellIntoTabsAndAway();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(WriteFile(gate, "go"));
+        QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 0, TIMEOUT_MS);
+        ShowShellTab();
+        QQuickItem* const panel = PanelByInstance(FIRST);
+        QQuickItem* const bar = panel->findChild<QQuickItem*>("shellDeadBar");
+        QQuickItem* const text = panel->findChild<QQuickItem*>("shellDeadText");
+        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
+        QCOMPARE(text->property("text").toString(),
+                 QString("The shell exited with code 3. Press Enter to start "
+                         "a new shell."));
     }
 
     // The window restarts on the same roostd: the layout has the panel and

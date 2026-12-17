@@ -48,6 +48,9 @@ FocusScope {
     property bool killing: false
     // The keyboard was on the terminal when Kill was asked.
     property bool keyboardBeforeKill: false
+    // The cells keep the inset of the terminal panel (20 px left, the card's
+    // `cornerInset` right and bottom); else only `cornerInset` at the sides.
+    property bool padded: false
 
     readonly property bool running: shellId !== "" && deadText === ""
     readonly property bool dead: deadText !== ""
@@ -214,6 +217,8 @@ FocusScope {
 
         RoostIconButton {
             objectName: "shellKill"
+            // Nothing is left to kill on the exit line of a shell that stays.
+            enabled: !(view.dead && view.keepEnded)
             Layout.preferredHeight: view.headerHeight
             implicitWidth: view.headerHeight + 8
             focusPolicy: Qt.NoFocus
@@ -231,9 +236,9 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: head.bottom
-        anchors.leftMargin: Roost.theme.cornerInset
+        anchors.leftMargin: view.padded ? 20 : Roost.theme.cornerInset
         anchors.rightMargin: Roost.theme.cornerInset
-        height: Math.max(0, view.height - 1 - view.headerHeight - (view.dead ? deadBar.height : 0))
+        height: Math.max(0, view.height - 1 - view.headerHeight - (view.dead ? deadBar.height : 0) - (view.padded ? Roost.theme.cornerInset : 0))
         focus: true
         font: Roost.theme.terminalFont
         session: view.shellId !== "" ? ({
@@ -270,17 +275,21 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: view.lineHeight + 2 * view.verticalPadding
+        height: Math.max(view.lineHeight, deadLabel.implicitHeight) + 2 * view.verticalPadding
         color: Roost.theme.problemsBackground
 
         Label {
+            id: deadLabel
+
             objectName: "shellDeadText"
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
             anchors.leftMargin: view.horizontalPadding
             anchors.rightMargin: view.horizontalPadding
-            verticalAlignment: Text.AlignVCenter
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            // A narrow panel wraps the line, so that the action is read.
+            wrapMode: Text.WordWrap
             text: view.deadText
             color: Roost.theme.problemsText
         }
