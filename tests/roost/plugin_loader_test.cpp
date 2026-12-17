@@ -507,6 +507,9 @@ private slots:
         row("outputs-not-an-object",
             QJsonObject{{"id", "p"}, {"qml", "good.qml"}, {"outputs", 1}},
             "a-bad.p", "\"outputs\" must be an object");
+        row("companion-not-a-boolean",
+            QJsonObject{{"id", "p"}, {"qml", "good.qml"}, {"companion", "yes"}},
+            "a-bad.p", "\"companion\" must be a boolean");
         row("file-missing", Panel("p", "missing.qml"), "a-bad.p",
             "does not exist");
         row("syntax-error", Panel("p", "syntax.qml"), "a-bad.p", "syntax.qml");

@@ -6482,6 +6482,12 @@ private slots:
         Click(*window, [&] { return PluginSwitch(*window, "beta"); });
         QTRY_VERIFY_WITH_TIMEOUT(RestartNote(*window).isEmpty(), TIMEOUT_MS);
         QVERIFY(RowNote(*window, "beta").isEmpty());
+        // The note goes by what the user wants (`pendingDisabled`), so it is
+        // empty before the write is answered: the next click waits for the
+        // document, or it lands on a write that is still out.
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("settings").value("plugins").toObject().value("disabled"),
+            QJsonValue(QJsonArray{"beta"}), TIMEOUT_MS);
 
         // Off again, and roostd restarted: it runs what the document says.
         Click(*window, [&] { return PluginSwitch(*window, "alpha"); });

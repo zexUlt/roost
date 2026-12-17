@@ -275,6 +275,11 @@ private:
             plugins + "/pulls/qml/RoostPulls/PullsPopup.qml",
             plugins + "/pulls/qml/RoostPulls/PullsFeed.qml",
             plugins + "/pulls/qml/RoostPulls/PullsButton.qml",
+            plugins + "/artifacts/plugin.json",
+            plugins + "/artifacts/qml/ArtifactsPanel.qml",
+            plugins + "/artifacts/qml/RoostArtifacts/qmldir",
+            plugins + "/artifacts/qml/RoostArtifacts/artifacts_qml.qmltypes",
+            plugins + "/artifacts/qml/RoostArtifacts/" + ARTIFACTS_MODULE_FILE,
             plugins + "/chat/plugin.json",
             plugins + "/chat/qml/AdapterDownload.js",
             plugins + "/chat/qml/ChatCodeBlocks.qml",
@@ -323,6 +328,8 @@ private:
                     SESSIONS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") + CHAT_MODULE_FILE,
+                QString("roost.app/Contents/PlugIns/roost/") +
+                    ARTIFACTS_MODULE_FILE,
                 QString("roost.app/Contents/PlugIns/roost/") +
                     NOTIFICATIONS_LIBRARY_FILE,
             });
@@ -457,6 +464,9 @@ private slots:
         const QString module = SessionsModuleDir() + "/" + SESSIONS_MODULE_FILE;
         const QString logsModule = LogsModuleDir() + "/" + LOGS_MODULE_FILE;
         const QString chatModule = ChatModuleDir() + "/" + CHAT_MODULE_FILE;
+        const QString artifactsModule = PluginsDir() +
+                                        "/artifacts/qml/RoostArtifacts/" +
+                                        ARTIFACTS_MODULE_FILE;
         if (!IS_MACOS) {
             QVERIFY(!QFileInfo(adapter).isSymLink());
             QVERIFY(!QFileInfo(codex).isSymLink());
@@ -466,6 +476,7 @@ private slots:
             QVERIFY(!QFileInfo(module).isSymLink());
             QVERIFY(!QFileInfo(logsModule).isSymLink());
             QVERIFY(!QFileInfo(chatModule).isSymLink());
+            QVERIFY(!QFileInfo(artifactsModule).isSymLink());
             return;
         }
         struct Link {
@@ -486,6 +497,8 @@ private slots:
              Path("roost.app/Contents/PlugIns/roost/") + LOGS_MODULE_FILE},
             {chatModule,
              Path("roost.app/Contents/PlugIns/roost/") + CHAT_MODULE_FILE},
+            {artifactsModule,
+             Path("roost.app/Contents/PlugIns/roost/") + ARTIFACTS_MODULE_FILE},
         };
         for (const Link& link : links) {
             QVERIFY2(QFileInfo(link.Path).isSymLink(), qPrintable(link.Path));
@@ -727,9 +740,9 @@ private slots:
                      qPrintable(directory));
         }
         ids.sort();
-        QCOMPARE(ids, (QStringList{"chat", "claude", "codex", "keepawake",
-                                   "logs", "notifications", "pulls", "sessions",
-                                   "shell", "terminal"}));
+        QCOMPARE(ids, (QStringList{"artifacts", "chat", "claude", "codex",
+                                   "keepawake", "logs", "notifications",
+                                   "pulls", "sessions", "shell", "terminal"}));
 
         // The adapter is started from its place in the plugin directory (on
         // macOS a symlink to the one in Contents/MacOS), runs the fake claude.

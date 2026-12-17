@@ -48,6 +48,8 @@
 //                    with "publish": {name, payload} publishes that event
 //                    first, as the real backend does (the event, then the
 //                    answer, on one pipe).
+//   fixchat.files.<verb>  the same for the files of a session, with files.calls
+//                    and files.json.
 // An agent method such as agent.listSessions {agent, ...} is answered as
 // agent.json in the working directory says, read anew for each request:
 //   {"<method>": {"<agent>": {"result": ...} | {"error": {...}} | "crash" |
@@ -175,8 +177,8 @@ void Delay(const QJsonObject& answer);
 // fixchat.chat.<verb>: recorded in chat.calls, answered from chat.json (after
 // its "delayMs" or "holdUntilFile", as for any answer).
 void AnswerChat(const QJsonValue& id, const QString& verb,
-                const QJsonValue& args) {
-    QFile calls("chat.calls");
+                const QJsonValue& args, const QString& stem = "chat") {
+    QFile calls(stem + ".calls");
     if (calls.open(QIODevice::WriteOnly | QIODevice::Append)) {
         calls.write(QJsonDocument(QJsonObject{{"verb", verb}, {"args", args}})
                         .toJson(QJsonDocument::Compact) +
@@ -185,7 +187,7 @@ void AnswerChat(const QJsonValue& id, const QString& verb,
         // as it has the answer.
         calls.close();
     }
-    QFile file("chat.json");
+    QFile file(stem + ".json");
     const QJsonObject answers =
         file.open(QIODevice::ReadOnly)
             ? QJsonDocument::fromJson(file.readAll()).object()
@@ -218,6 +220,9 @@ void Run(const QJsonValue& id, const QString& command, const QJsonValue& args,
         command.startsWith("fixchat2.chat.") ||
         command.startsWith("claude.chat.")) {
         AnswerChat(id, command.sliced(command.indexOf(".chat.") + 6), args);
+    } else if (command.startsWith("fixchat.files.")) {
+        AnswerChat(id, command.sliced(command.indexOf(".files.") + 7), args,
+                   "files");
     } else if (command == "fixture.echo") {
         // Absent args come back as null: a result cannot be absent.
         Answer(id, args.isUndefined() ? QJsonValue() : args);

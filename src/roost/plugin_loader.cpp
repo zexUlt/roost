@@ -204,7 +204,7 @@ std::optional<PluginLoader::PanelInfo> PluginLoader::Info(
         for (const PanelType& type : plugin->Panels) {
             if (type.Id == panelId && !type.Disabled) {
                 return PanelInfo{plugin->Id, type.Inputs, type.Outputs,
-                                 plugin->Experimental};
+                                 type.Companion, plugin->Experimental};
             }
         }
     }
@@ -820,6 +820,12 @@ void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
             return;
         }
     }
+    if (const QJsonValue companion = panel.value("companion");
+        !companion.isUndefined() && !companion.isBool()) {
+        AddProblem(plugin.Id, id,
+                   QStringLiteral("\"companion\" must be a boolean"));
+        return;
+    }
     const QString path = InsidePlugin(plugin.Directory, qml.toString());
     if (path.isEmpty()) {
         AddProblem(plugin.Id, id,
@@ -846,6 +852,7 @@ void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
     type.Id = id;
     type.Inputs = panel.value("inputs").toObject().toVariantMap();
     type.Outputs = panel.value("outputs").toObject().toVariantMap();
+    type.Companion = panel.value("companion").toBool();
     type.Component = std::move(component);
     plugin.Panels.push_back(std::move(type));
 }

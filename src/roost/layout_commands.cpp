@@ -453,7 +453,10 @@ LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
     if (type == QLatin1String(SHELL_PANEL)) {
         added.State = state;
     }
-    if (type == QLatin1String(CHAT_PANEL) && type != source.Panel) {
+    // Fed as the source is: a split keeps the panel on the session in view.
+    // Not a panel of the source's own type: two terminals on one session
+    // supersede each other, the new one would blank the source.
+    if (type != source.Panel) {
         FeedLikeSource(added, source, known);
     }
     if (!path.empty()) {
@@ -496,7 +499,7 @@ LayoutEdit OpenChat(const Layout& layout, const QString& instance,
             return link != nullptr && link->From == instance;
         };
         const auto fed = std::ranges::find_if(leaves, [&](const LayoutNode* l) {
-            return fedByIt(l) && l->Panel != QLatin1String(CHAT_PANEL);
+            return fedByIt(l) && !known.value(l->Panel).Companion;
         });
         const auto any = std::ranges::find_if(leaves, fedByIt);
         target = fed != leaves.end()   ? *fed
