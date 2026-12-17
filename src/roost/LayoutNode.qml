@@ -237,10 +237,11 @@ Item {
                 // Tabler Icons, icons/outline/x.svg (THIRD_PARTY_LICENSES).
                 paths: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
                 // A panel that does not hold the keyboard is closed without
-                // moving it: the user works elsewhere (in a panel; the shell
-                // area is not one, the keyboard goes to the neighbour).
+                // moving it: `keepKeyboard` is the panel of the keyboard that
+                // the rebuilt layout gives it back to, "-" if the keyboard is
+                // in no panel (the shell area, the top bar): it stays there.
                 onClicked: root.view.edit("close", {
-                    keepKeyboard: slot.activeFocus || root.view.bottomFocused ? "" : root.view.lastFocused
+                    keepKeyboard: slot.activeFocus ? "" : (root.view.bottomFocused || !root.view.keyboardInSlot() ? "-" : root.view.lastFocused)
                 }, slot.instanceId)
             }
         }

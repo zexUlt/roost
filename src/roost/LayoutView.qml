@@ -210,6 +210,15 @@ Item {
         }
     }
 
+    function keyboardInSlot() {
+        for (let item = view.Window.activeFocusItem; item !== null; item = item.parent) {
+            if (item.objectName === "panelSlot" || item.objectName === "shellPanel") {
+                return true;
+            }
+        }
+        return false;
+    }
+
     function slotOf(instance) {
         return view.slots[instance] ?? null;
     }

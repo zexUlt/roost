@@ -13,6 +13,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QQuickItem>
 #include <QSet>
 #include <QSignalSpy>
@@ -48,6 +49,15 @@ const QByteArray DARK_THEME = R"({
     "primaryText": "#ffffff", "terminalBackground": "#11161c",
     "terminalForeground": "#d6dde4"
 })";
+
+// The key of terminal.toggleShell: Cmd+T on macOS (Qt's Control), Ctrl+Shift+T
+// elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
 }  // namespace
 
 class LayoutCloseButtonTest : public LayoutWindow {
@@ -55,6 +65,7 @@ class LayoutCloseButtonTest : public LayoutWindow {
 
 private:
     std::optional<ScopedEnv> Home_;
+    std::optional<ScopedEnv> ZshDirectory_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
 
@@ -192,7 +203,16 @@ private slots:
     void init() {
         Prepare();
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));
+        // The login shell of a test reads these and nothing else: a prompt
+        // without the host and the user name (the pictures show it), and no
+        // wizard of a new zsh user.
+        for (const char* rc : {".zshrc", ".bash_profile", ".profile"}) {
+            QFile file(Dir_->filePath("home/") + rc);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("PS1='$ '\n");
+        }
         Home_.emplace("HOME", Dir_->filePath("home").toUtf8());
+        ZshDirectory_.emplace("ZDOTDIR", Dir_->filePath("home").toUtf8());
         Socket_.emplace("ROOST_SOCKET", SocketPath().toUtf8());
         Config_.emplace("ROOST_CONFIG", Dir_->filePath("config").toUtf8());
     }
@@ -201,6 +221,7 @@ private slots:
         Teardown();
         Config_.reset();
         Socket_.reset();
+        ZshDirectory_.reset();
         Home_.reset();
     }
 
@@ -429,6 +450,114 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             ScreenOf("terminal").contains(QStringLiteral("total=1")),
             TIMEOUT_MS);
+    }
+
+    // The shell area open with a prompt on screen and the keyboard in it.
+    QQuickItem* OpenShellArea() {
+        QTest::keyClick(Window(), Qt::Key_T, TOGGLE_MODIFIERS);
+        QQuickItem* const area = Root()->findChild<QQuickItem*>("shellArea");
+        if (area == nullptr) {
+            return nullptr;
+        }
+        const auto terminal = [&] {
+            return area->findChild<TerminalItem*>("shellTerminal");
+        };
+        const bool up = QTest::qWaitFor(
+            [&] {
+                TerminalItem* const item = terminal();
+                const auto* pane =
+                    item == nullptr ? nullptr : item->findChild<SessionPane*>();
+                return area->property("open").toBool() &&
+                       area->property("running").toBool() && item != nullptr &&
+                       item->hasActiveFocus() && pane != nullptr &&
+                       Screen(pane->Session()).contains("$");
+            },
+            TIMEOUT_MS);
+        return up ? area : nullptr;
+    }
+
+    void ACloseWithTheKeyboardInTheShellAreaLeavesItThere() {
+        BootLayout(ListsAndTerminal());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr,
+                                 TIMEOUT_MS);
+        OpenIn("list", "terminal", 0);
+        QQuickItem* const area = OpenShellArea();
+        QVERIFY(area != nullptr);
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        const auto inBottom = [view] {
+            return view->property("bottomFocused").toBool();
+        };
+        QVERIFY(inBottom());
+        const QString last = view->property("lastFocused").toString();
+        QVERIFY(HoverOn("list-2"));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          Center(ButtonOf("list-2")));
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        // The barrier: the panels of the new layout have their slots, the
+        // view has nothing pending and has no ring on the shell's neighbour.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("pendingFocus").toString().isEmpty(), TIMEOUT_MS);
+        TerminalItem* const shell =
+            area->findChild<TerminalItem*>("shellTerminal");
+        QVERIFY(shell != nullptr);
+        const bool shellHasKeyboard = shell->hasActiveFocus();
+        QVERIFY(shellHasKeyboard);
+        QVERIFY(inBottom());
+        QCOMPARE(view->property("lastFocused").toString(), last);
+        // A key goes to the shell.
+        QTest::keyClick(Window(), 'z');
+        QTest::keyClick(Window(), 'q');
+        const auto* pane = shell->findChild<SessionPane*>();
+        QVERIFY(pane != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Screen(pane->Session()).contains("$ zq"),
+                                 TIMEOUT_MS);
+        QVERIFY(shell->hasActiveFocus());
+    }
+
+    void ACloseWithTheKeyboardOnTheTopBarLeavesItThere() {
+        BootLayout(ListsAndTerminal());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr,
+                                 TIMEOUT_MS);
+        // The panel that is closed had the keyboard last, then it went to the
+        // button of the top bar.
+        SlotByInstance("list-2")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QQuickItem* const center =
+            Root()->findChild<QQuickItem*>("commandCenter");
+        QVERIFY(center != nullptr);
+        center->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(center->hasActiveFocus(), TIMEOUT_MS);
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QCOMPARE(view->property("lastFocused").toString(), QString("list-2"));
+        QVERIFY(HoverOn("list-2"));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          Center(ButtonOf("list-2")));
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        // Nothing waits for a panel that is gone, the keyboard is on the
+        // button, and the ring is on a panel that is there (one ring).
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("pendingFocus").toString().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SlotByInstance(view->property("lastFocused").toString()) != nullptr,
+            TIMEOUT_MS);
+        QVERIFY(center->hasActiveFocus());
+        int rings = 0;
+        for (const QQuickItem* ring :
+             Root()->findChildren<QQuickItem*>("panelCardRing")) {
+            rings += ring->isVisible() ? 1 : 0;
+        }
+        QCOMPARE(rings, 1);
     }
 
     void ACloseOfThePanelWithTheKeyboardMovesItToTheNeighbour() {
