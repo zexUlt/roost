@@ -145,9 +145,9 @@ private:
     // of the row and their cover: with and without the pointer on the row,
     // none of them reaches the mark. `shown` is the text of the mark, `full`
     // the one a screen reader hears.
-    void CheckTheMarkBesideTheButtons(const QString& shown,
-                                      const QString& full) {
-        QQuickItem* const mark = Mark(ALPHA);
+    void CheckTheMarkBesideTheButtons(const QString& shown, const QString& full,
+                                      const QString& id = ALPHA) {
+        QQuickItem* const mark = Mark(id);
         QVERIFY(mark != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(mark->isVisible(), TIMEOUT_MS);
         // "1 PR" alone is also the text before the checks are in: the
@@ -163,7 +163,7 @@ private:
         QVERIFY(accessible != nullptr);
         QTRY_COMPARE_WITH_TIMEOUT(accessible->text(QAccessible::Name),
                                   "Pull requests " + full, TIMEOUT_MS);
-        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(ALPHA)));
+        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(id)));
         QVERIFY(row != nullptr);
         const auto part = [&](const char* name) {
             return row->findChild<QQuickItem*>(name);
@@ -189,6 +189,9 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(!part("sessionActions")->isVisible(),
                                  TIMEOUT_MS);
         checkApart();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         const QRectF placed = SceneRect(mark);
         QTest::mouseMove(Window(), row->mapToScene(QPointF(row->width() / 2,
                                                            row->height() / 2))
@@ -197,6 +200,9 @@ private:
                                  TIMEOUT_MS);
         QVERIFY(part("sessionActionsCover")->isVisible());
         checkApart();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         QCOMPARE(SceneRect(mark), placed);
         QCOMPARE(mark->property("text").toString(), shown);
     }
@@ -349,14 +355,14 @@ private:
     }
 
     // The first session has these pull requests among its children.
-    bool Children(const QJsonArray& children) {
+    bool Children(const QJsonArray& children, const QString& id = ALPHA) {
         QFile fake(QStringLiteral(FAKE_GH_PATH));
         if (!fake.open(QIODevice::ReadOnly) ||
             !QDir().mkpath(Dir_->filePath("bin")) ||
             !WriteFile(Dir_->filePath("bin/gh"), fake.readAll(), true) ||
-            !QDir().mkpath(Dir_->filePath("jobs/" + ALPHA)) ||
+            !QDir().mkpath(Dir_->filePath("jobs/" + id)) ||
             !WriteFile(
-                Dir_->filePath("jobs/" + ALPHA + "/state.json"),
+                Dir_->filePath("jobs/" + id + "/state.json"),
                 QJsonDocument(QJsonObject{{"children", children}}).toJson())) {
             return false;
         }
@@ -587,21 +593,53 @@ private slots:
 
     // The list at its minimum width has no room for the words beside the
     // buttons: the mark drops them, its colour says the state, and the
-    // buttons do not cover it.
+    // buttons do not cover it. Whether the words fit depends on the font, so
+    // the case first proves from the real geometry that they cannot: the row
+    // is unread (the dot takes 14 px more) at the minimum width, and the
+    // mark's own text is measured.
     void TheMarkOfANarrowListIsTheCountInTheColourOfTheWorstState() {
-        // A hundred failing ones: the words are wide enough to leave the title
-        // under 60 px at the minimum width.
         QJsonArray children;
         for (int number = 100; number < 200; ++number) {
             children.append(PutPull(number, "r", "OPEN", Failed()));
         }
-        Boot(4, FAKE_CLAUDE, false, [&] { return Children(children); });
+        // BETA is unread (the fake claude says it waits): its dot takes 14 px
+        // more of the row.
+        Boot(4, FAKE_CLAUDE, false, [&] {
+            return QDir().mkpath(Dir_->filePath("config")) &&
+                   WriteFile(Dir_->filePath("config/sessions.json"),
+                             QJsonDocument(
+                                 QJsonObject{
+                                     {"version", 1},
+                                     {"unread", QJsonArray{"claude/" + BETA}}})
+                                 .toJson()) &&
+                   Children(children, BETA);
+        });
         QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
         Window()->resize(Window()->width() / 6, Window()->height());
         QTRY_COMPARE_WITH_TIMEOUT(
             PanelOf(LIST)->width(),
             PanelOf(LIST)->property("minimumWidth").toReal(), TIMEOUT_MS);
-        CheckTheMarkBesideTheButtons("100 PR", "100 PR \u00b7 100 failing");
+        QQuickItem* const mark = Mark(BETA);
+        QVERIFY(mark != nullptr);
+        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(BETA)));
+        QVERIFY(row != nullptr);
+        // The lines of the row stand 36 px from the left and 12 from the right
+        // (26 with the dot of an unread one); the short form is taken when
+        // less than 60 px of the title is left beside the full mark and 8 px.
+        const QString full = QStringLiteral("100 PR \u00b7 100 failing");
+        const auto titleRoom = [&] {
+            const qreal lines = row->width() - 36 -
+                                (row->property("isUnread").toBool() ? 26 : 12);
+            const QFontMetricsF metrics(mark->property("font").value<QFont>());
+            return lines - metrics.horizontalAdvance(full) - 8;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(row->property("isUnread").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY2(QTest::qWaitFor([&] { return titleRoom() < 60; }, TIMEOUT_MS),
+                 qPrintable("the full text fits: room for the title " +
+                            QString::number(titleRoom()) + " px, row " +
+                            QString::number(row->width()) + " px"));
+        CheckTheMarkBesideTheButtons("100 PR", full, BETA);
     }
 
     void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {
