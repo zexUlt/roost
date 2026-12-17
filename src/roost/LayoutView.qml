@@ -22,6 +22,10 @@ Item {
     readonly property bool listsHidden: view.tree !== null && view.tree.listsHidden === true
     // The panel types that are lists of sessions, as Shell works them out.
     property var listTypes: []
+    // The panel types that are not a terminal although they take a session
+    // (the chat, the artifacts): the keyboard of a list does not go there when
+    // a terminal is fed. Written by C++ from the key `companion`.
+    property var companionTypes: []
     // The ids of the agents that have a chat; written by the window.
     property var chatAgents: []
     // Instance id -> the session that the person asked to see in the terminal
@@ -487,7 +491,7 @@ Item {
     // person opens a session), then the slot of a terminal, then any.
     function focusFed(instance) {
         const fed = fedBy(instance).filter(slot => slot.panel !== null);
-        const slot = fed.find(candidate => candidate.shownType !== "chat.view") ?? fed.find(candidate => candidate.panelType !== "chat.view") ?? fed[0];
+        const slot = fed.find(candidate => !view.companionTypes.includes(candidate.shownType)) ?? fed.find(candidate => !view.companionTypes.includes(candidate.panelType)) ?? fed[0];
         if (slot !== undefined) {
             slot.forceActiveFocus();
         }
@@ -521,8 +525,8 @@ Item {
             return null;
         };
         const fed = fedBy(instance).filter(slot => takesSession(slot));
-        const target = takesSession(own) ? own : (fed.find(slot => slot.panelType !== "chat.view") ?? fed[0] ?? firstTaking(view.tree));
-        return target !== null && target.panelType !== "chat.view" && target.shownType === "chat.view" ? target : null;
+        const target = takesSession(own) ? own : (fed.find(slot => !view.companionTypes.includes(slot.panelType)) ?? fed[0] ?? firstTaking(view.tree));
+        return target !== null && !view.companionTypes.includes(target.panelType) && target.shownType === "chat.view" ? target : null;
     }
 
     // "Answer in terminal" of the chat panel `instance`: the terminal slots
@@ -535,7 +539,7 @@ Item {
         }
         for (const id of Object.keys(view.slots)) {
             const slot = view.slots[id];
-            if (slot !== chat && slot.panelType !== "chat.view" && slot.shownType === "chat.view" && slot.sameSession(slot.linkedSession, session)) {
+            if (slot !== chat && !view.companionTypes.includes(slot.panelType) && slot.shownType === "chat.view" && slot.sameSession(slot.linkedSession, session)) {
                 slot.terminalFor = {
                     "agent": session.agent,
                     "id": session.id

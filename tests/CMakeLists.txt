@@ -1639,6 +1639,23 @@ add_dependencies(chat_panel_test roostd fake_tui fixture_backend claude-adapter
 # QThread) at its first fence with a language; the jobs cross by Qt's queue.
 set_tests_properties(chat_panel_test PROPERTIES LABELS threads)
 
+# The panel artifacts.view of the plugin artifacts: the real built plugin and
+# the real window with the sessions list beside the panel, against the real
+# roostd and a fixture backend that plays an agent with `files.*` commands.
+roost_add_qt_test(artifacts_panel_test roost/artifacts_panel_test.cpp
+    roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+target_compile_definitions(artifacts_panel_test PRIVATE
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
+# The window loads every built plugin, so each one is built.
+add_dependencies(artifacts_panel_test roostd fake_tui fixture_backend
+    claude-adapter codex-adapter sessions_qml chat_qml logs_qml artifacts_qml
+    notifications-backend pulls-backend keepawake-backend)
+
 # The setting openInChat of the plugin chat: what a session opens in at the
 # terminal of the default layout, its TUI or the panel chat.view. The real
 # window and roostd, a fixture backend that plays an agent with a chat.
@@ -1826,9 +1843,11 @@ target_compile_definitions(install_layout_test PRIVATE
     SESSIONS_MODULE_FILE="$<TARGET_FILE_NAME:sessions_qml>"
     LOGS_MODULE_FILE="$<TARGET_FILE_NAME:logs_qml>"
     CHAT_MODULE_FILE="$<TARGET_FILE_NAME:chat_qml>"
+    ARTIFACTS_MODULE_FILE="$<TARGET_FILE_NAME:artifacts_qml>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_dependencies(install_layout_test roost roostd claude-adapter codex-adapter
-    notifications-backend notifications_library sessions_qml logs_qml chat_qml)
+    notifications-backend notifications_library sessions_qml logs_qml chat_qml
+    artifacts_qml)
 # The manifest of the install in the build directory, shared with sdk_install_test.
 set_tests_properties(install_layout_test PROPERTIES RESOURCE_LOCK install_build_dir)
 

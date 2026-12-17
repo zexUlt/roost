@@ -29,6 +29,8 @@ const char* const OVERLAY_CLASS = "QQuickOverlay";
 // The class of a ComboBox (Qt Quick Templates), found by name for the same
 // reason: Up and Down choose in it.
 const char* const COMBO_BOX_CLASS = "QQuickComboBox";
+// The class of a button: Enter presses the one that has the keyboard.
+const char* const ABSTRACT_BUTTON_CLASS = "QQuickAbstractButton";
 // The property of a window whose own Shortcuts are read before the table (the
 // window of the settings: Cmd+W closes it).
 const char* const SHORTCUTS_FIRST = "shortcutsFirst";
@@ -242,6 +244,12 @@ const api::KeyBinding* KeyMatcher::BindingOf(const QQuickWindow* window,
         return nullptr;
     }
     if ((IsBareKey(*chord) && TakesText(focus)) || EditsText(*chord, focus)) {
+        return nullptr;
+    }
+    // A button that has the keyboard is pressed by Enter, the key is not the
+    // table's then.
+    if (IsBareKey(*chord) && chord->Key == QStringLiteral("Enter") &&
+        focus != nullptr && focus->inherits(ABSTRACT_BUTTON_CLASS)) {
         return nullptr;
     }
     const QString panel = PanelTypeOf(focus);

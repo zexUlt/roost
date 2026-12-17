@@ -517,12 +517,20 @@ private slots:
                  QString("list"));
     }
 
-    void DefaultDoesNotTakeTheChatPanelForTheTerminal() {
+    void DefaultDoesNotTakeACompanionPanelForTheTerminal_data() {
+        QTest::addColumn<QString>("type");
+        QTest::newRow("chat") << "chat.view";
+        QTest::newRow("artifacts") << "artifacts.view";
+    }
+
+    void DefaultDoesNotTakeACompanionPanelForTheTerminal() {
+        QFETCH(QString, type);
         LayoutKnownPanels known = Known();
-        known.insert("chat.view",
-                     {.Inputs = {{"session", "SessionRef"}}, .Outputs = {}});
-        const DefaultLayoutResult result = DefaultLayoutFor(
-            {"chat.view", "sessions.list", "terminal.view"}, known);
+        known.insert(type, {.Inputs = {{"session", "SessionRef"}},
+                            .Outputs = {},
+                            .Companion = true});
+        const DefaultLayoutResult result =
+            DefaultLayoutFor({type, "sessions.list", "terminal.view"}, known);
         QCOMPARE(result.Tree, DefaultLayout());
         QVERIFY(result.Problems.isEmpty());
     }

@@ -3,7 +3,9 @@
 // The agent of the chat tests: a plugin whose backend is fixture_backend
 // (FIXTURE_BACKEND_PATH, which the test defines). It answers
 // <agent>.chat.<verb> from chat.json, records every call in chat.calls (both in
-// the plugin's directory), and the events <agent>.chat.* are published through
+// the plugin's directory), and <agent>.files.<verb> (the list of files of a
+// session) the same way from files.json and files.calls; the events
+// <agent>.chat.* and <agent>.files.* are published through
 // its command fixture.notify (bus.publish). Shared by the panel test and the
 // settings window test.
 
@@ -31,7 +33,8 @@ inline constexpr int PUBLISH_TIMEOUT_MS = 10000;
 // chat commands and no capability chat, only the sessions. The commands
 // fixture.* are those of the agents fixchat and claude.
 inline bool WriteChatAgent(const QString& directory, const QString& agent,
-                           const QStringList& ids, bool chat = true) {
+                           const QStringList& ids, bool chat = true,
+                           const QString& cwd = "/") {
     QDir dir(directory);
     if (!dir.mkpath(".") || !QFile::link(QStringLiteral(FIXTURE_BACKEND_PATH),
                                          dir.filePath("backend"))) {
@@ -45,12 +48,14 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
             QJsonObject{{"id", "fixture.crash"}, {"title", "fixture.crash"}}};
     }
     for (const char* verb :
-         {"open", "close", "history", "send", "interrupt", "setup", "runtime",
-          "dialogPlugin", "answer", "columns", "commands"}) {
+         {"chat.open", "chat.close", "chat.history", "chat.send",
+          "chat.interrupt", "chat.setup", "chat.runtime", "chat.dialogPlugin",
+          "chat.answer", "chat.columns", "chat.commands", "files.open",
+          "files.close"}) {
         if (!chat) {
             break;
         }
-        const QString id = agent + ".chat." + verb;
+        const QString id = agent + '.' + verb;
         commands.append(
             QJsonObject{{"id", id}, {"title", id}, {"internal", true}});
     }
@@ -72,7 +77,7 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
         sessions.append(QJsonObject{{"id", id},
                                     {"state", "idle"},
                                     {"title", "Chat " + id},
-                                    {"cwd", "/"}});
+                                    {"cwd", cwd}});
     }
     const QJsonObject listing{
         {"agent.listSessions",
@@ -89,10 +94,12 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
     return true;
 }
 
-// What the backend in `directory` answers to the chat commands from now on.
+// What the backend in `directory` answers to the chat commands from now on
+// (`stem` "files": to the commands <agent>.files.<verb>).
 inline bool WriteChatAnswers(const QString& directory,
-                             const QJsonObject& answers) {
-    QSaveFile file(directory + "/chat.json");
+                             const QJsonObject& answers,
+                             const QString& stem = "chat") {
+    QSaveFile file(directory + '/' + stem + ".json");
     return file.open(QIODevice::WriteOnly) &&
            file.write(QJsonDocument(answers).toJson()) >= 0 && file.commit();
 }
@@ -100,8 +107,9 @@ inline bool WriteChatAnswers(const QString& directory,
 // The calls the backend in `directory` has had, {verb, args}, oldest first,
 // those of `verb` when it is given.
 inline QList<QJsonObject> ChatCalls(const QString& directory,
-                                    const QString& verb = {}) {
-    QFile file(directory + "/chat.calls");
+                                    const QString& verb = {},
+                                    const QString& stem = "chat") {
+    QFile file(directory + '/' + stem + ".calls");
     QList<QJsonObject> calls;
     if (!file.open(QIODevice::ReadOnly)) {
         return calls;
