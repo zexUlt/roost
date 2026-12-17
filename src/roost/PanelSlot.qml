@@ -255,7 +255,7 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         visible: root.headerShown
-        height: visible ? implicitHeight : 0
+        height: root.headerShown ? implicitHeight : 0
     }
 
     // The place of the panels: the slot under the header.

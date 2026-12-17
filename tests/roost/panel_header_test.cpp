@@ -10,7 +10,11 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQuickItem>
+#include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
 #include <optional>
@@ -65,25 +69,86 @@ private:
             QRectF(0, 0, item->width(), item->height()));
     }
 
-    // The list on the left and the artifacts panel on the right.
-    static Layout ListAndArtifacts() {
-        LayoutNode list;
-        list.Instance = "list";
-        list.Panel = LIST;
-        LayoutNode artifacts;
-        artifacts.Instance = "artifacts";
-        artifacts.Panel = "artifacts.view";
+    static LayoutNode Leaf(const QString& instance, const QString& panel) {
+        LayoutNode leaf;
+        leaf.Instance = instance;
+        leaf.Panel = panel;
+        return leaf;
+    }
+
+    // The list on the left and the artifacts panel on the right; with `linked`
+    // the panel shows the session that the list selects.
+    static Layout ListAndArtifacts(bool linked = false) {
+        LayoutNode artifacts = Leaf("artifacts", "artifacts.view");
+        if (linked) {
+            artifacts.Links.insert(
+                "session",
+                {.From = "list", .Output = "selected", .Problem = {}});
+        }
         LayoutNode split;
         split.Kind = ELayoutNodeKind::Split;
         split.Horizontal = true;
-        split.Children = {std::move(list), std::move(artifacts)};
+        split.Children = {Leaf("list", LIST), std::move(artifacts)};
         split.Sizes = {LayoutSize::Px(320), LayoutSize::Rest()};
         Layout layout;
         layout.Root = std::move(split);
         return layout;
     }
 
-    void BootArtifacts(bool dark = false) {
+    // The list, a terminal and the artifacts panel: the neighbour of the
+    // panel that is closed is not where the keyboard is.
+    static Layout ListShellArtifacts() {
+        LayoutNode split;
+        split.Kind = ELayoutNodeKind::Split;
+        split.Horizontal = true;
+        split.Children = {Leaf("list", LIST), Leaf("shell", TERMINAL),
+                          Leaf("artifacts", "artifacts.view")};
+        split.Sizes = {LayoutSize::Px(320), LayoutSize::Px(320),
+                       LayoutSize::Rest()};
+        Layout layout;
+        layout.Root = std::move(split);
+        return layout;
+    }
+
+    // The list on the left, and on the right a stack of the terminal (shown)
+    // and the artifacts panel (the other page).
+    static Layout ListAndTabs() {
+        LayoutNode tabs;
+        tabs.Kind = ELayoutNodeKind::Tabs;
+        tabs.Active = 0;
+        tabs.Children = {Leaf("shell", TERMINAL),
+                         Leaf("artifacts", "artifacts.view")};
+        LayoutNode split;
+        split.Kind = ELayoutNodeKind::Split;
+        split.Horizontal = true;
+        split.Children = {Leaf("list", LIST), std::move(tabs)};
+        split.Sizes = {LayoutSize::Px(320), LayoutSize::Rest()};
+        Layout layout;
+        layout.Root = std::move(split);
+        return layout;
+    }
+
+    // Every session of the fake claude has `title`.
+    bool TitleAllSessions(const QString& title) {
+        QJsonArray list =
+            QJsonDocument::fromJson(
+                ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")))
+                .array();
+        for (qsizetype at = 0; at < list.size(); ++at) {
+            QJsonObject entry = list.at(at).toObject();
+            entry.insert("name", title);
+            list.replace(at, entry);
+        }
+        QSaveFile agents(AgentsPath());
+        return agents.open(QIODevice::WriteOnly) &&
+               agents.write(
+                   QJsonDocument(list).toJson(QJsonDocument::Compact)) >= 0 &&
+               agents.commit();
+    }
+
+    void BootArtifacts(bool dark = false,
+                       const Layout& layout = ListAndArtifacts(),
+                       const QString& title = {}) {
         if (dark) {
             QFile theme(Dir_->filePath("dark-theme.json"));
             QVERIFY(theme.open(QIODevice::WriteOnly));
@@ -93,7 +158,8 @@ private:
                            Dir_->filePath("dark-theme.json").toUtf8());
         }
         FailOnWarnings();
-        Boot();
+        Boot(4, FAKE_CLAUDE, false,
+             [&] { return title.isEmpty() || TitleAllSessions(title); });
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -106,7 +172,7 @@ private:
                 QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
             QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
         }
-        Shell_->SetLayout(ListAndArtifacts());
+        Shell_->SetLayout(layout);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("artifacts") != nullptr &&
                                      SlotByInstance("terminal") == nullptr &&
                                      PanelByInstance("artifacts") != nullptr &&
@@ -281,9 +347,10 @@ private slots:
     }
 
     // The close of the header closes its panel with one write, and the
-    // keyboard stays where it was (in the list).
+    // keyboard stays where it was (in the list, which is not the neighbour of
+    // the closed panel: the terminal is).
     void TheCloseClosesThePanelAndLeavesTheKeyboard() {
-        BootArtifacts();
+        BootArtifacts(false, ListShellArtifacts());
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -299,11 +366,11 @@ private slots:
         Click(button, Window());
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("artifacts") == nullptr,
                                  TIMEOUT_MS);
-        QCOMPARE(Shell_->CurrentLayout().Root.Kind, ELayoutNodeKind::Leaf);
-        QCOMPARE(Shell_->CurrentLayout().Root.Instance, QString("list"));
+        QVERIFY(SlotByInstance("shell") != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list") != nullptr &&
                                      SlotByInstance("list")->hasActiveFocus(),
                                  TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("shell")->hasActiveFocus());
     }
 
     // The menu button opens the menu of the panel it is on, not of the one
@@ -343,7 +410,7 @@ private slots:
 
     // The Close of the menu of the header leaves the keyboard too.
     void TheCloseOfTheHeaderMenuLeavesTheKeyboard() {
-        BootArtifacts();
+        BootArtifacts(false, ListShellArtifacts());
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -360,9 +427,79 @@ private slots:
         Click(entry, Window());
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("artifacts") == nullptr,
                                  TIMEOUT_MS);
+        QVERIFY(SlotByInstance("shell") != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list") != nullptr &&
                                      SlotByInstance("list")->hasActiveFocus(),
                                  TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("shell")->hasActiveFocus());
+    }
+
+    // A second click on the menu button closes the menu it opened.
+    void ASecondClickOnTheMenuButtonClosesTheMenu() {
+        BootArtifacts();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(HoverOn("artifacts"));
+        QQuickItem* const button = InHeader("artifacts", "panelMenuButton");
+        Click(button, Window());
+        QObject* const menu = Root()->findChild<QObject*>("panelMenu");
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        Click(button, Window());
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        // And a third opens it again.
+        Click(button, Window());
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+    }
+
+    // The page of a stack that is not shown has the header too: its minimum
+    // counts it, so the minimum of the stack does not change with the page.
+    void TheMinimumOfAPageThatIsNotShownCountsTheHeader() {
+        BootArtifacts(false, ListAndTabs());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const slot = SlotByInstance("artifacts");
+        QQuickItem* const panel = PanelByInstance("artifacts");
+        QVERIFY(slot != nullptr && panel != nullptr);
+        QVERIFY(!slot->isVisible());
+        QQuickItem* const header = slot->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr);
+        const qreal headerHeight = header->property("implicitHeight").toReal();
+        QVERIFY(headerHeight >= 76);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            slot->property("minimumHeight").toReal(),
+            panel->property("minimumHeight").toReal() + headerHeight,
+            TIMEOUT_MS);
+    }
+
+    // The session title under the title is one line: a line break of a title
+    // is a space.
+    void ATitleWithALineBreakIsOneLineInTheHeader() {
+        BootArtifacts(false, ListAndArtifacts(true),
+                      QStringLiteral("Fix the\nflaky test"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // A session of the fixture, opened as a person opens it.
+        const QFuture<rpc::Result> run = Api_->Commands().Run(
+            "sessions.open",
+            QJsonObject{{"agent", "claude"}, {"id", "bg-0a1b2c3d"}});
+        QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
+        QVERIFY(run.result().has_value());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            InHeaderShown("artifacts", "panelHeaderSubtitle"), TIMEOUT_MS);
+        QQuickItem* const subtitle =
+            InHeader("artifacts", "panelHeaderSubtitle");
+        QTRY_COMPARE_WITH_TIMEOUT(subtitle->property("text").toString(),
+                                  QString("Fix the flaky test"), TIMEOUT_MS);
+        QCOMPARE(subtitle->property("lineCount").toInt(), 1);
+        QVERIFY(HoverAway());
+        QVERIFY(SaveSnapshot(Window(), "subtitle"));
     }
 
     // The pictures for the pull request: light and dark, the pointer on the

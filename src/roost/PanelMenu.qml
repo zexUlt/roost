@@ -40,6 +40,7 @@ RoostMenu {
         root.instance = slot.instanceId;
         root.info = root.view.describe(root.instance);
         root.fromHeader = false;
+        root.closePolicy = Popup.CloseOnEscape | Popup.CloseOnPressOutside;
         root.popup(slot, x, y);
     }
 
@@ -50,6 +51,8 @@ RoostMenu {
         root.info = root.view.describe(root.instance);
         root.keep = root.view.keepKeyboardFor(slot);
         root.fromHeader = true;
+        // A press on the button is not outside: its click closes the menu.
+        root.closePolicy = Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent;
         root.popup(button, button.width - root.implicitWidth, button.height);
     }
 

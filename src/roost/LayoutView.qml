@@ -1190,8 +1190,13 @@ Item {
         panelMenu.openOn(slot, x, y);
     }
 
-    // Opens it under the menu button of the header of `slot`.
+    // Opens it under the menu button of the header of `slot`; a second click on
+    // the button closes the menu it opened.
     function openMenuUnder(slot, button) {
+        if (view.headerMenuOpenFor(slot.instanceId)) {
+            panelMenu.close();
+            return;
+        }
         panelMenu.openUnder(slot, button);
     }
 

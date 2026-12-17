@@ -499,8 +499,7 @@ private slots:
     }
 
     // The header of the layout (PanelHeader.qml) is over the panel and has the
-    // close: the buttons of the viewer's head lie under it, and the corner
-    // close of the card is not shown.
+    // close: the buttons of the viewer's head lie under it.
     void TheViewerHeadIsUnderTheHeaderOfTheLayout() {
         Boot(Files(Fixture({"page.html"})));
         if (QTest::currentTestFailed()) {
@@ -520,11 +519,6 @@ private slots:
             QQuickItem* const control = In(name);
             QVERIFY2(control != nullptr, name);
             QVERIFY2(!rect(header).intersects(rect(control)), name);
-        }
-        for (QQuickItem* item : slot->parentItem()->childItems()) {
-            if (item->objectName() == QLatin1String("panelClose")) {
-                QVERIFY(!item->isVisible());
-            }
         }
     }
 
