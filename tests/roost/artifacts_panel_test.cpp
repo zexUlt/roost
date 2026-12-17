@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontMetricsF>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -47,6 +48,7 @@ const QString ARTIFACTS = QStringLiteral("artifacts.view");
 const QString ONE = QStringLiteral("fc-1");
 const QString TWO = QStringLiteral("fc-2");
 const QString EVENT_ONE = QStringLiteral("fixchat.files.fc-1.changed");
+const QString EVENT_TWO = QStringLiteral("fixchat.files.fc-2.changed");
 
 // The least GIF there is: one transparent pixel.
 const QByteArray TINY_GIF = QByteArray::fromHex(
@@ -89,9 +91,11 @@ bool WriteFile(const QString& path, const QByteArray& content) {
 }
 
 // What the backend sends for a file of the case.
+// The backend sends canonical paths, the cwd of a session may be a symlink.
 QJsonObject Entry(const QString& path, qint64 mtime, bool plan = false) {
-    QJsonObject entry{
-        {"path", path}, {"mtime", mtime}, {"size", QFileInfo(path).size()}};
+    QJsonObject entry{{"path", QFileInfo(path).canonicalFilePath()},
+                      {"mtime", mtime},
+                      {"size", QFileInfo(path).size()}};
     if (plan) {
         entry.insert("kind", "plan");
     }
@@ -142,7 +146,9 @@ private:
     // The window with the list and the panel linked to it; the sessions of
     // the fixture are listed with the cwd of the case. `answer` is what
     // fixchat.files.open answers.
-    void Boot(const QJsonObject& answer) {
+    // With `terminal` the layout is the list, the panel and a terminal that
+    // the list feeds.
+    void Boot(const QJsonObject& answer, bool terminal = false) {
         FailOnWarnings();
         // The answer is there before the window: the list selects a session
         // at once, and the panel opens it.
@@ -167,6 +173,16 @@ private:
         layout.Root.Horizontal = true;
         layout.Root.Children = {std::move(list), std::move(artifacts)};
         layout.Root.Sizes = {LayoutSize::Px(240), LayoutSize::Rest()};
+        if (terminal) {
+            LayoutNode shell;
+            shell.Instance = "terminal";
+            shell.Panel = "terminal.view";
+            shell.Links.insert(
+                "session",
+                {.From = "list", .Output = "selected", .Problem = {}});
+            layout.Root.Children.push_back(std::move(shell));
+            layout.Root.Sizes.push_back(LayoutSize::Rest());
+        }
         Shell_->SetLayout(layout);
         QTRY_VERIFY_WITH_TIMEOUT(
             PanelByInstance("list") != nullptr && Panel() != nullptr,
@@ -192,6 +208,10 @@ private:
         QTRY_COMPARE_WITH_TIMEOUT(SelectedOf("list"), id, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Panel()->property("loaded").toBool(),
                                  TIMEOUT_MS);
+    }
+
+    QString Canonical(const QString& path) const {
+        return QFileInfo(path).canonicalFilePath();
     }
 
     QQuickItem* Panel() { return PanelByInstance("artifacts"); }
@@ -341,8 +361,10 @@ private slots:
         // The newest: the plan, outside the order of the backend's array.
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         list.prepend(Entry(Work("sub/dir/report.txt"), now + 500));
-        QVERIFY(WriteFile(Work("plan-1.md"), MARKDOWN));
-        list.append(Entry(Work("plan-1.md"), now + 1000, true));
+        // A plan lies in the config of the agent, outside the cwd.
+        const QString plan = Dir_->filePath("home/.claude/plans/plan-1.md");
+        QVERIFY(WriteFile(plan, MARKDOWN));
+        list.append(Entry(plan, now + 1000, true));
         Boot(Files(list));
         if (QTest::currentTestFailed()) {
             return;
@@ -358,9 +380,14 @@ private slots:
         // Folders relative to the cwd; the time of day or a date.
         const QStringList details = Rows("artifactsDetail");
         QCOMPARE(details.size(), 5);
-        QVERIFY2(details.at(0).startsWith(". · "), qPrintable(details.at(0)));
+        QVERIFY2(details.at(0).startsWith("~/.claude/plans · "),
+                 qPrintable(details.at(0)));
         QVERIFY2(details.at(1).startsWith("sub/dir · "),
                  qPrintable(details.at(1)));
+        // A file in the cwd shows only the time.
+        QVERIFY2(
+            !details.at(2).contains(" · ") && !details.at(2).startsWith("."),
+            qPrintable(details.at(2)));
         // One badge, in the row of the plan.
         QList<QQuickItem*> badges;
         for (QQuickItem* badge : ItemsNamed("artifactsPlanBadge")) {
@@ -431,8 +458,10 @@ private slots:
             In("artifactsText")->property("text").toString(),
             QString::fromUtf8(LOG_TEXT), TIMEOUT_MS);
         QVERIFY(In("artifactsText")->property("readOnly").toBool());
-        QVERIFY(
-            In("artifactsText")->property("font").value<QFont>().fixedPitch());
+        // QFont::fixedPitch is only the request; the advances tell the face.
+        const QFontMetricsF face(
+            In("artifactsText")->property("font").value<QFont>());
+        QCOMPARE(face.horizontalAdvance(u'i'), face.horizontalAdvance(u'W'));
         // Markdown is rendered as Markdown.
         Choose("e.md");
         QCOMPARE(In("artifactsMarkdown")->property("textFormat").toInt(),
@@ -583,13 +612,14 @@ private slots:
             Names(), (QStringList{"new.json", "c.png", "b.md", "a.log"}),
             TIMEOUT_MS);
         // The choice stays on its file while it is there.
-        QCOMPARE(Panel()->property("selectedPath").toString(), Work("c.png"));
+        QCOMPARE(Panel()->property("selectedPath").toString(),
+                 Canonical(Work("c.png")));
         // The chosen file is gone: the choice goes to the first.
         Publish(Files(QJsonArray{more.at(0), more.at(2)}));
         QTRY_COMPARE_WITH_TIMEOUT(Names(), (QStringList{"new.json", "b.md"}),
                                   TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("selectedPath").toString(),
-                                  Work("new.json"), TIMEOUT_MS);
+                                  Canonical(Work("new.json")), TIMEOUT_MS);
         // Every file is gone: the empty state.
         Publish(Files({}));
         QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsEmpty"), TIMEOUT_MS);
@@ -625,14 +655,109 @@ private slots:
                  QJsonValue(TWO));
     }
 
+    // The cwd comes (or changes) after the list: the folders are shown again
+    // from the list as it was sent, with the plan badge.
+    void ThePlanBadgeSurvivesARefreshOfTheCwd() {
+        const QString plan = Dir_->filePath("home/.claude/plans/plan-2.md");
+        QVERIFY(WriteFile(plan, MARKDOWN));
+        QVERIFY(WriteFile(Work("sub/note.txt"), LOG_TEXT));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Boot(Files(
+            {Entry(plan, now, true), Entry(Work("sub/note.txt"), now - 1)}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        const auto badges = [&] {
+            int count = 0;
+            for (QQuickItem* badge : ItemsNamed("artifactsPlanBadge")) {
+                count += badge->isVisible() && Panel()->isAncestorOf(badge);
+            }
+            return count;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(badges(), 1, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows("artifactsDetail").at(1).left(6),
+                                  QString("sub · "), TIMEOUT_MS);
+        // Another cwd, then the real one again: refreshCwd shows the list anew.
+        Panel()->setProperty("cwd", "/elsewhere");
+        QMetaObject::invokeMethod(Panel(), "refreshCwd");
+        QTRY_COMPARE_WITH_TIMEOUT(Rows("artifactsDetail").at(1).left(6),
+                                  QString("sub · "), TIMEOUT_MS);
+        QCOMPARE(badges(), 1);
+        QVERIFY(Panel()
+                    ->property("files")
+                    .toList()
+                    .at(0)
+                    .toMap()
+                    .value("plan")
+                    .toBool());
+    }
+
+    // The panel goes: its list is closed.
+    void TheListIsClosedWhenThePanelIsUnloaded() {
+        Boot(Files({}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QCOMPARE(Calls("close").size(), 0);
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        Layout layout;
+        layout.Root = std::move(list);
+        Shell_->SetLayout(layout);
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() == nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("close").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("close").at(0).value("args").toObject().value("session"),
+                 QJsonValue(ONE));
+    }
+
+    // An event of the session that was shown is not applied to the next one.
+    void AnEventOfTheOldSessionIsIgnored() {
+        Boot(Files({}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open(ONE);
+        Open(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("close").size(), 1, TIMEOUT_MS);
+        QVERIFY(WriteFile(Work("old.txt"), "old\n"));
+        QVERIFY(WriteFile(Work("new.txt"), "new\n"));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Publish(Files({Entry(Work("old.txt"), now)}));
+        // The event of the shown session comes after, on the same queue: when
+        // it is applied, the earlier one has been delivered.
+        QVERIFY(PublishFromBackend(*Api_, EVENT_TWO,
+                                   Files({Entry(Work("new.txt"), now)})));
+        QTRY_COMPARE_WITH_TIMEOUT(Names(), QStringList{"new.txt"}, TIMEOUT_MS);
+    }
+
+    // The panel is a companion of the terminal, not the terminal: Enter in the
+    // list gives the keyboard to the terminal, whatever order the panels have.
+    void OpeningASessionGivesTheKeyboardToTheTerminalNotTheArtifacts() {
+        Boot(Files({}), true);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("terminal") != nullptr,
+                                 TIMEOUT_MS);
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("artifacts")->hasActiveFocus());
+    }
+
     // Pictures of the panel in ROOST_TEST_SNAPSHOTS, for a person to look at;
     // without it nothing is saved.
     void PicturesOfTheViewers() {
-        QVERIFY(WriteFile(Work("docs/design/plan-b.md"), MARKDOWN));
+        const QString plan = Dir_->filePath("home/.claude/plans/plan-b.md");
+        QVERIFY(WriteFile(plan, MARKDOWN));
         QJsonArray entries = Fixture({"chart.png", "logo.svg", "summary.md",
                                       "build.log", "data.csv", "page.html"});
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        entries.prepend(Entry(Work("docs/design/plan-b.md"), now + 1000, true));
+        entries.prepend(Entry(plan, now + 1000, true));
         Boot(Files(entries));
         if (QTest::currentTestFailed()) {
             return;

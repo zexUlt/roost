@@ -1,6 +1,8 @@
 #include "artifact_files.hpp"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 
 namespace roost::artifacts {
 
@@ -18,6 +20,15 @@ QVariantMap ArtifactFiles::readText(const QString& path, int maxBytes) const {
     return {{"text", QString::fromUtf8(bytes)},
             {"truncated", truncated},
             {"error", QString()}};
+}
+
+QString ArtifactFiles::canonicalPath(const QString& path) const {
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    return canonical.isEmpty() ? path : canonical;
+}
+
+QString ArtifactFiles::homePath() const {
+    return canonicalPath(QDir::homePath());
 }
 
 }  // namespace roost::artifacts

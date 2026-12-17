@@ -20,6 +20,13 @@ public:
     // The first `maxBytes` bytes of the file as UTF-8 text:
     // {text, truncated: more is in the file, error: "" or why it is not read}.
     Q_INVOKABLE QVariantMap readText(const QString& path, int maxBytes) const;
+
+    // The path with symlinks resolved (the backend sends such paths), the
+    // path itself when it does not exist.
+    Q_INVOKABLE QString canonicalPath(const QString& path) const;
+
+    // The home directory, resolved the same way.
+    Q_INVOKABLE QString homePath() const;
 };
 
 }  // namespace roost::artifacts

@@ -169,6 +169,8 @@ public:
         QString Plugin;
         QVariantMap Inputs;
         QVariantMap Outputs;
+        // The panel says `companion: true` in its manifest.
+        bool Companion = false;
         // The plugin says `experimental: true` in its manifest.
         bool Experimental = false;
     };
@@ -339,6 +341,7 @@ private:
         QString Id;
         QVariantMap Inputs;
         QVariantMap Outputs;
+        bool Companion = false;
         // Null when the component could not be made.
         std::unique_ptr<QQmlComponent> Component;
         // The creation failed once; until the plugin is loaded again.

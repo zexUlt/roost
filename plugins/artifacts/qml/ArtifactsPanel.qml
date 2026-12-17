@@ -38,8 +38,10 @@ FocusScope {
     readonly property var textExtensions: ["txt", "log", "json", "csv"]
 
     // The files of the session, newest first: {path, name, dir, mtime, time,
-    // plan}.
+    // plan}; `rawFiles` is the list as the backend sent it, kept to be shown
+    // again when the cwd changes.
     property var files: []
+    property var rawFiles: []
     // The list has been answered at least once for the opened session.
     property bool loaded: false
     property string openError: ""
@@ -73,6 +75,8 @@ FocusScope {
 
     // {agent, id} that is open at the backend, or null.
     property var openedRef: null
+    // An open whose close could not be sent (the window was not connected).
+    property var staleRef: null
     property var subscriptions: []
     // Counts opens: an answer of an earlier one is dropped.
     property int epoch: 0
@@ -110,14 +114,20 @@ FocusScope {
     }
 
     // The folder of a file as the list shows it: relative to the cwd of the
-    // session, "." for the cwd itself, the whole folder outside it (a plan).
+    // session, "" for the cwd itself, the home as "~" outside it (a plan lies
+    // in ~/.claude/plans). The backend sends canonical paths, so the cwd is
+    // taken canonical too.
     function shownDirectory(path) {
         const directory = directoryOf(path);
         if (cwd !== "" && directory === cwd) {
-            return ".";
+            return "";
         }
         if (cwd !== "" && directory.startsWith(cwd + "/")) {
             return directory.slice(cwd.length + 1);
+        }
+        const home = ArtifactFiles.homePath();
+        if (home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/"))) {
+            return "~" + directory.slice(home.length);
         }
         return directory;
     }
@@ -132,6 +142,7 @@ FocusScope {
     // `list` is the `files` of the answer or of the event: [{path, mtime,
     // size, kind?}].
     function applyFiles(list) {
+        rawFiles = list ?? [];
         const entries = [];
         for (const file of (list ?? [])) {
             const path = String(file.path);
@@ -175,6 +186,12 @@ FocusScope {
         } : null;
         if (openedRef !== null && !sameRef(openedRef, want)) {
             closeSession();
+        }
+        if (staleRef !== null && Roost.connected && Roost.commands !== null) {
+            // The backend may still count the opens of this window from
+            // before the reconnect.
+            runClose(staleRef);
+            staleRef = null;
         }
         if (want !== null && openedRef === null) {
             openSession(want);
@@ -232,14 +249,30 @@ FocusScope {
         subscriptions = [];
         openedRef = null;
         files = [];
+        rawFiles = [];
         loaded = false;
         openError = "";
         selectedPath = "";
-        if (ref !== null && Roost.connected && Roost.commands !== null) {
-            // The session is gone either way: nobody needs a failure.
-            Roost.commands.run(ref.agent + ".files.close", {
-                "session": ref.id
-            }, () => {});
+        if (ref === null) {
+            return;
+        }
+        if (Roost.connected && Roost.commands !== null) {
+            runClose(ref);
+        } else {
+            staleRef = ref;
+        }
+    }
+
+    // `close` whose failure nobody needs: the session is gone either way.
+    function runClose(ref) {
+        Roost.commands.run(ref.agent + ".files.close", {
+            "session": ref.id
+        }, () => {});
+    }
+
+    Component.onDestruction: {
+        if (openedRef !== null) {
+            closeSession();
         }
     }
 
@@ -252,7 +285,7 @@ FocusScope {
             for (let row = 0; row < count; ++row) {
                 const at = Roost.sessions.index(row, 0);
                 if (Roost.sessions.data(at, Qt.UserRole) === session.agent && Roost.sessions.data(at, Qt.UserRole + 1) === session.id) {
-                    found = String(Roost.sessions.data(at, Qt.UserRole + 3) ?? "");
+                    found = ArtifactFiles.canonicalPath(String(Roost.sessions.data(at, Qt.UserRole + 3) ?? ""));
                     break;
                 }
             }
@@ -260,7 +293,7 @@ FocusScope {
         if (found !== cwd) {
             cwd = found;
             // The folders are shown relative to the cwd.
-            applyFiles(files);
+            applyFiles(rawFiles);
         }
     }
 
@@ -282,7 +315,8 @@ FocusScope {
         target: Roost
 
         function onConnectedChanged() {
-            // A window that comes back opens anew.
+            // A window that comes back opens anew: the list was closed (or
+            // left stale) when the connection went.
             if (Roost.connected && root.openedRef !== null) {
                 root.closeSession();
             }
@@ -460,9 +494,9 @@ FocusScope {
                 objectName: "artifactsRow"
                 width: ListView.view.width
                 height: Math.max(Roost.theme.rowHeight, Math.ceil(nameLabel.implicitHeight + detailLabel.implicitHeight + 2 * Roost.theme.spaceSmall))
-                color: current ? (fileList.activeFocus ? Roost.theme.cursorFocused : Roost.theme.selectedBackground) : rowMouse.containsMouse ? Roost.theme.hoverBackground : "transparent"
+                color: current ? Roost.theme.selectedBackground : rowMouse.containsMouse ? Roost.theme.hoverBackground : "transparent"
                 Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.name + (modelData.plan ? ", plan" : "") + ", " + modelData.dir + ", " + modelData.time
+                Accessible.name: modelData.name + (modelData.plan ? ", plan" : "") + (modelData.dir === "" ? "" : ", " + modelData.dir) + ", " + modelData.time
                 Accessible.selected: current
 
                 MouseArea {
@@ -505,7 +539,7 @@ FocusScope {
                             elide: Text.ElideMiddle
                             font: Roost.theme.metaFont
                             color: Roost.theme.textSecondary
-                            text: row.modelData.dir + " · " + row.modelData.time
+                            text: row.modelData.dir === "" ? row.modelData.time : row.modelData.dir + " · " + row.modelData.time
                         }
                     }
 
@@ -640,6 +674,8 @@ FocusScope {
                     // The size of the picture as it is, 0 until it is read.
                     property real naturalWidth: 0
                     property real naturalHeight: 0
+                    // The newest picture made by the Repeater.
+                    property var current: null
                     // Fit only scales a large picture down.
                     readonly property real fitScale: naturalWidth > 0 && naturalHeight > 0 ? Math.min(1, width / naturalWidth, height / naturalHeight) : 1
                     readonly property real scaleNow: root.fitMode ? fitScale : root.zoom
@@ -659,9 +695,16 @@ FocusScope {
                             objectName: "artifactsImage"
                             onImplicitWidthChanged: imageView.naturalWidth = implicitWidth
                             onImplicitHeightChanged: imageView.naturalHeight = implicitHeight
+                            // The delegate that is replaced may go after the
+                            // new one is made: only the current one resets
+                            // the size.
+                            Component.onCompleted: imageView.current = shown
                             Component.onDestruction: {
-                                imageView.naturalWidth = 0;
-                                imageView.naturalHeight = 0;
+                                if (imageView.current === shown) {
+                                    imageView.current = null;
+                                    imageView.naturalWidth = 0;
+                                    imageView.naturalHeight = 0;
+                                }
                             }
 
                             source: root.selected === null ? "" : root.fileUrl(root.selected.path)
@@ -675,11 +718,35 @@ FocusScope {
                         }
                     }
 
-                    // The wheel zooms; the picture is panned by dragging it.
+                    // The wheel of a mouse and Ctrl with the wheel of a touchpad
+                    // zoom; a two-finger scroll of a touchpad pans (the
+                    // Flickable), as does dragging the picture.
                     WheelHandler {
                         objectName: "artifactsWheel"
-                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        acceptedDevices: PointerDevice.Mouse
                         onWheel: event => root.zoomBy(Math.pow(1.0015, event.angleDelta.y))
+                    }
+
+                    WheelHandler {
+                        objectName: "artifactsPadWheel"
+                        acceptedDevices: PointerDevice.TouchPad
+                        acceptedModifiers: Qt.ControlModifier
+                        onWheel: event => root.zoomBy(Math.pow(1.0015, event.angleDelta.y))
+                    }
+
+                    // Pinch of a touchpad or a screen.
+                    PinchHandler {
+                        id: pinch
+
+                        objectName: "artifactsPinch"
+                        target: null
+                        property real startScale: 1
+                        onActiveChanged: if (active) {
+                            startScale = imageView.scaleNow;
+                        }
+                        onActiveScaleChanged: if (active) {
+                            root.setZoom(startScale * activeScale);
+                        }
                     }
                 }
 
@@ -708,6 +775,8 @@ FocusScope {
                         font: Roost.theme.rowFont
                         color: Roost.theme.text
                         linkColor: Roost.theme.accent
+                        // Relative pictures and links lie beside the file.
+                        baseUrl: root.selected === null ? "" : root.fileUrl(root.directoryOf(root.selected.path)) + "/"
                         text: root.viewerKind === "markdown" ? root.viewText : ""
                         onLinkActivated: link => Qt.openUrlExternally(link)
                     }

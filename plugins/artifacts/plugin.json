@@ -7,16 +7,16 @@
   "native": { "qt": "6.8", "qmlImportPath": "qml" },
   "contributes": {
     "commands": [
-      { "id": "artifacts.openExternal", "title": "Open the artifact in the default app", "menu": "none" },
-      { "id": "artifacts.reveal", "title": "Show the artifact in the file manager", "menu": "none" },
+      { "id": "artifacts.openExternal", "title": "Open the artifact", "menu": "none" },
+      { "id": "artifacts.reveal", "title": "Show the artifact folder", "menu": "none" },
       { "id": "artifacts.zoomIn", "title": "Zoom the artifact in", "menu": "none" },
       { "id": "artifacts.zoomOut", "title": "Zoom the artifact out", "menu": "none" },
       { "id": "artifacts.fit", "title": "Fit the artifact to the panel", "menu": "none" },
       { "id": "artifacts.actualSize", "title": "Show the artifact at 100%", "menu": "none" }
     ],
     "keybindings": [
-      { "command": "artifacts.openExternal", "key": "Return", "when": "artifacts.view" },
-      { "command": "artifacts.reveal", "key": "Ctrl+Shift+R", "mac": "Cmd+Shift+R", "when": "artifacts.view" },
+      { "command": "artifacts.openExternal", "key": "Enter", "when": "artifacts.view" },
+      { "command": "artifacts.reveal", "key": "R", "when": "artifacts.view" },
       { "command": "artifacts.zoomIn", "key": "=", "when": "artifacts.view", "repeat": true },
       { "command": "artifacts.zoomOut", "key": "-", "when": "artifacts.view", "repeat": true },
       { "command": "artifacts.fit", "key": "0", "when": "artifacts.view" },
@@ -26,6 +26,7 @@
       {
         "id": "view",
         "qml": "qml/ArtifactsPanel.qml",
+        "companion": true,
         "inputs": { "session": "SessionRef" },
         "outputs": {}
       }

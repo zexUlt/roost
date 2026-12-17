@@ -23,6 +23,9 @@ namespace roost {
 struct LayoutPanelPorts {
     QVariantMap Inputs;
     QVariantMap Outputs;
+    // The panel shows data of the session beside its terminal and is not the
+    // terminal itself (the key `companion` of the panel in the manifest).
+    bool Companion = false;
 };
 
 // The panel types that can be created, by id ("sessions.list").

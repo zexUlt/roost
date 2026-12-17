@@ -110,6 +110,11 @@ QString FixedMenu(const QString& command) {
 // equivalent would be Backspace's.
 QString Column(QString key) {
     key.replace("PageUp", "PgUp").replace("PageDown", "PgDown");
+    // The menu shows the table's Enter as Return, the key it binds (Qt's
+    // Enter is the one of the numpad).
+    if (key == "Enter" || key.endsWith("+Enter")) {
+        key.replace("Enter", "Return");
+    }
 #ifdef Q_OS_MACOS
     if (key.endsWith("+Delete") || key == "Delete") {
         return {};

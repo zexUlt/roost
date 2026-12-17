@@ -507,6 +507,15 @@ void Shell::UpdateListTypes() {
     if (Root_.property("listPanelTypes").toStringList() != types) {
         Root_.setProperty("listPanelTypes", types);
     }
+    QStringList companions;
+    for (const QString& type : Loader_.PanelTypes()) {
+        if (const auto info = Loader_.Info(type); info && info->Companion) {
+            companions.append(type);
+        }
+    }
+    if (Root_.property("companionPanelTypes").toStringList() != companions) {
+        Root_.setProperty("companionPanelTypes", companions);
+    }
 }
 
 void Shell::UpdateChatAgents() {
@@ -1109,8 +1118,9 @@ LayoutKnownPanels Shell::KnownPanels() const {
     LayoutKnownPanels known;
     for (const QString& type : Loader_.PanelTypes()) {
         if (const auto info = Loader_.Info(type)) {
-            known.insert(type,
-                         {.Inputs = info->Inputs, .Outputs = info->Outputs});
+            known.insert(type, {.Inputs = info->Inputs,
+                                .Outputs = info->Outputs,
+                                .Companion = info->Companion});
         }
     }
     return known;
