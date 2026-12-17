@@ -81,9 +81,9 @@
     {
       "name": "base",
       "hidden": true,
-      "description": "Three tests at a time: the core count of the smallest CI runner (macos-15), and few enough that the window and daemon tests are not starved on a developer machine",
+      "description": "Three tests at a time: the core count of the smallest CI runner (macos-15), and few enough that the window and daemon tests are not starved on a developer machine. A test that hangs is killed after 30 minutes (the slowest, chat_panel_test under ASan, takes 17 of them); a TIMEOUT property of a test overrides this, and tsan presets set their own",
       "output": { "outputOnFailure": true },
-      "execution": { "noTestsAction": "error", "jobs": 3 }
+      "execution": { "noTestsAction": "error", "jobs": 3, "timeout": 1800 }
     },
     { "name": "dev", "inherits": "base", "configurePreset": "dev" },
     {
