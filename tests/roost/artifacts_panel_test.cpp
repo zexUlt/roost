@@ -103,9 +103,13 @@ QJsonObject Entry(const QString& path, qint64 mtime, bool plan = false) {
 }
 
 // What fixchat.files.open answers, as files.json says it.
-QJsonObject OpenAnswer(const QJsonObject& answer) {
+// With a gate the answer is held until that file exists.
+QJsonObject OpenAnswer(const QJsonObject& answer, const QString& gate = {}) {
     QJsonObject open;
     open.insert("result", answer);
+    if (!gate.isEmpty()) {
+        open.insert("holdUntilFile", gate);
+    }
     QJsonObject all;
     all.insert("open", open);
     return all;
@@ -133,7 +137,16 @@ public slots:
 class ArtifactsPanelTest : public LayoutWindow {
     Q_OBJECT
 
+public slots:
+    // The names of the files the panel has now.
+    void RememberFiles() {
+        for (const QVariant& file : Panel()->property("files").toList()) {
+            Seen_.append(file.toMap().value("name").toString());
+        }
+    }
+
 private:
+    QStringList Seen_;
     std::optional<ScopedEnv> Home_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
@@ -148,14 +161,16 @@ private:
     // fixchat.files.open answers.
     // With `terminal` the layout is the list, the panel and a terminal that
     // the list feeds.
-    void Boot(const QJsonObject& answer, bool terminal = false) {
+    void Boot(const QJsonObject& answer, bool terminal = false,
+              const QString& gate = {}) {
         FailOnWarnings();
         // The answer is there before the window: the list selects a session
         // at once, and the panel opens it.
-        SessionsWindow::Boot(6, FAKE_CLAUDE, false, [this, &answer] {
+        SessionsWindow::Boot(6, FAKE_CLAUDE, false, [this, &answer, &gate] {
             return WriteChatAgent(PluginDir(), "fixchat", {ONE, TWO}, true,
                                   Work()) &&
-                   WriteChatAnswers(PluginDir(), OpenAnswer(answer), "files");
+                   WriteChatAnswers(PluginDir(), OpenAnswer(answer, gate),
+                                    "files");
         });
         if (QTest::currentTestFailed()) {
             return;
@@ -200,12 +215,20 @@ private:
     }
 
     // The list opens the session: the panel gets it through its link.
-    void Open(const QString& id = ONE) {
+    void Select(const QString& id) {
         const QFuture<rpc::Result> run = Api_->Commands().Run(
             "sessions.open", QJsonObject{{"agent", "fixchat"}, {"id", id}});
         QTRY_VERIFY_WITH_TIMEOUT(run.isFinished(), TIMEOUT_MS);
         QVERIFY(run.result().has_value());
         QTRY_COMPARE_WITH_TIMEOUT(SelectedOf("list"), id, TIMEOUT_MS);
+    }
+
+    // The answer of the backend is there: `loaded` comes only from it.
+    void Open(const QString& id = ONE) {
+        Select(id);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         QTRY_VERIFY_WITH_TIMEOUT(Panel()->property("loaded").toBool(),
                                  TIMEOUT_MS);
     }
@@ -514,6 +537,57 @@ private slots:
         QCOMPARE(QFileInfo(sink.Urls.at(3)).canonicalFilePath(), folder);
     }
 
+    // A relative link of a markdown file lies beside the file; one with a
+    // scheme goes as it is.
+    void ARelativeLinkOfAMarkdownFileLiesBesideIt() {
+        Boot(Files(Fixture({"summary.md"})));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 1, TIMEOUT_MS);
+        const auto resolve = [&](const QString& link) {
+            QVariant url;
+            QMetaObject::invokeMethod(Panel(), "linkUrl",
+                                      Q_RETURN_ARG(QVariant, url),
+                                      Q_ARG(QVariant, link));
+            return url.toString();
+        };
+        QCOMPARE(
+            resolve("notes/a.md"),
+            QUrl::fromLocalFile(Canonical(Work()) + "/notes/a.md").toString());
+        QCOMPARE(resolve("https://example.com/x"),
+                 QString("https://example.com/x"));
+    }
+
+    // Enter opens the file, but a button that has the keyboard is pressed by
+    // it, as a button is.
+    void EnterPressesTheButtonThatHasTheKeyboard() {
+        Boot(Files(Fixture({"page.html"})));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 1, TIMEOUT_MS);
+        UrlSink sink;
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsReveal"), TIMEOUT_MS);
+        In("artifactsReveal")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsReveal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(sink.Urls.size(), 1, TIMEOUT_MS);
+        QCOMPARE(QFileInfo(sink.Urls.at(0)).canonicalFilePath(),
+                 QFileInfo(Work()).canonicalFilePath());
+        // In the list Enter opens the file.
+        In("artifactsList")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsList")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(sink.Urls.size(), 2, TIMEOUT_MS);
+        QCOMPARE(QFileInfo(sink.Urls.at(1)).canonicalFilePath(),
+                 QFileInfo(Work("page.html")).canonicalFilePath());
+    }
+
     // Fit scales a large picture down and leaves a small one as it is; the
     // keys 1, = , - and 0 and the wheel zoom (through the keymap, `when:
     // artifacts.view`).
@@ -714,6 +788,38 @@ private slots:
                  QJsonValue(ONE));
     }
 
+    // The cwd comes before the answer of open: an empty list that is not an
+    // answer says nothing, so no "No files yet" until the answer is there.
+    void NoEmptyTextBeforeTheAnswerOfOpen() {
+        const QString gate = Dir_->filePath("release-open");
+        Boot(Files({}), false, gate);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select(ONE);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The session is opened (the answer is held) and its cwd is known:
+        // the list was applied once more without an answer.
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            !Panel()->property("openedRef").isNull() &&
+                !Panel()->property("cwd").toString().isEmpty(),
+            qPrintable(Panel()->property("openedRef").toString() + "|" +
+                       Panel()->property("cwd").toString()),
+            TIMEOUT_MS);
+        QVERIFY(!Panel()->property("loaded").toBool());
+        QVERIFY(!In("artifactsEmpty")->isVisible());
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY_WITH_TIMEOUT(Panel()->property("loaded").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsEmpty")->isVisible(), TIMEOUT_MS);
+        QCOMPARE(In("artifactsEmptyTitle")->property("text").toString(),
+                 QString("No files yet"));
+    }
+
     // An event of the session that was shown is not applied to the next one.
     void AnEventOfTheOldSessionIsIgnored() {
         Boot(Files({}));
@@ -725,6 +831,11 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Calls("close").size(), 1, TIMEOUT_MS);
         QVERIFY(WriteFile(Work("old.txt"), "old\n"));
         QVERIFY(WriteFile(Work("new.txt"), "new\n"));
+        // Every list the panel ever had, not the last one: a list that was
+        // there for a moment is a failure too.
+        Seen_.clear();
+        QVERIFY(connect(Panel(), SIGNAL(filesChanged()), this,
+                        SLOT(RememberFiles())));
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         Publish(Files({Entry(Work("old.txt"), now)}));
         // The event of the shown session comes after, on the same queue: when
@@ -732,6 +843,8 @@ private slots:
         QVERIFY(PublishFromBackend(*Api_, EVENT_TWO,
                                    Files({Entry(Work("new.txt"), now)})));
         QTRY_COMPARE_WITH_TIMEOUT(Names(), QStringList{"new.txt"}, TIMEOUT_MS);
+        QVERIFY(Seen_.contains("new.txt"));
+        QVERIFY(!Seen_.contains("old.txt"));
     }
 
     // The panel is a companion of the terminal, not the terminal: Enter in the

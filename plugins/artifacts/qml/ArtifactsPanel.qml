@@ -42,7 +42,8 @@ FocusScope {
     // again when the cwd changes.
     property var files: []
     property var rawFiles: []
-    // The list has been answered at least once for the opened session.
+    // The backend has answered the open of the session (or sent a change):
+    // until then the empty list is not an answer, and no empty text is shown.
     property bool loaded: false
     property string openError: ""
     property string selectedPath: ""
@@ -113,6 +114,15 @@ FocusScope {
         return path.slice(0, Math.max(0, path.lastIndexOf("/")));
     }
 
+    // A link of a markdown file: one with a scheme (or an anchor) as it is, a
+    // relative one lies beside the file, as the pictures do (`baseUrl`).
+    function linkUrl(link) {
+        if (/^([a-zA-Z][a-zA-Z0-9+.-]*:|#)/.test(link) || selected === null) {
+            return link;
+        }
+        return fileUrl(directoryOf(selected.path)) + "/" + link;
+    }
+
     // The folder of a file as the list shows it: relative to the cwd of the
     // session, "" for the cwd itself, the home as "~" outside it (a plan lies
     // in ~/.claude/plans). The backend sends canonical paths, so the cwd is
@@ -162,7 +172,6 @@ FocusScope {
         // choice is the path, and the row follows it.
         applying = true;
         files = entries;
-        loaded = true;
         if (!entries.some(entry => entry.path === keep)) {
             selectedPath = entries.length > 0 ? entries[0].path : "";
         }
@@ -208,10 +217,12 @@ FocusScope {
         const mine = ++epoch;
         openedRef = ref;
         openError = "";
+        loaded = false;
         try {
             // Subscribed before `open`: a change that comes meanwhile is kept.
             subscriptions.push(Roost.bus.subscribe(ref.agent + ".files." + ref.id + ".changed", root, (name, payload) => {
                 if (mine === epoch) {
+                    loaded = true;
                     applyFiles(payload?.files);
                 }
             }));
@@ -223,6 +234,7 @@ FocusScope {
             }));
         } catch (error) {
             openError = String(error);
+            loaded = true;
             return;
         }
         Roost.commands.run(ref.agent + ".files.open", {
@@ -235,6 +247,7 @@ FocusScope {
                 openError = /^no plugin has command .*\.files\.open$/.test(errorText(error)) ? "This agent has no files." : "Files could not be read: " + errorText(error);
                 loaded = true;
             } else {
+                loaded = true;
                 applyFiles(result?.files);
             }
         });
@@ -380,7 +393,14 @@ FocusScope {
             // The keys of the panel (`when: artifacts.view`) run these; they
             // do nothing, and write nothing, when there is nothing to act on.
             Roost.commands.registerCommand("artifacts.openExternal", () => {
-                root.openExternal();
+                // The key is taken from the button that has the keyboard:
+                // it is pressed, as Enter presses a button.
+                const focus = root.Window.window?.activeFocusItem;
+                if (focus && typeof focus.click === "function") {
+                    focus.click();
+                } else {
+                    root.openExternal();
+                }
                 return null;
             });
             Roost.commands.registerCommand("artifacts.reveal", () => {
@@ -550,14 +570,15 @@ FocusScope {
                         implicitWidth: badgeLabel.implicitWidth + 2 * Roost.theme.spaceSmall
                         implicitHeight: badgeLabel.implicitHeight + 2
                         radius: Roost.theme.radiusSmall
-                        color: Roost.theme.accentTint
+                        // On the selected row the tint is lost in the row's fill.
+                        color: row.current ? Roost.theme.primary : Roost.theme.accentTint
 
                         Label {
                             id: badgeLabel
 
                             anchors.centerIn: parent
                             font: Roost.theme.smallFont
-                            color: Roost.theme.accent
+                            color: row.current ? Roost.theme.primaryText : Roost.theme.accent
                             text: "plan"
                         }
                     }
@@ -585,6 +606,8 @@ FocusScope {
                 objectName: "artifactsViewerHead"
                 Layout.fillWidth: true
                 Layout.margins: Roost.theme.spaceSmall
+                Layout.leftMargin: Roost.theme.panelPadding
+                Layout.rightMargin: Roost.theme.panelPadding
                 spacing: Roost.theme.spaceSmall
 
                 Label {
@@ -778,7 +801,7 @@ FocusScope {
                         // Relative pictures and links lie beside the file.
                         baseUrl: root.selected === null ? "" : root.fileUrl(root.directoryOf(root.selected.path)) + "/"
                         text: root.viewerKind === "markdown" ? root.viewText : ""
-                        onLinkActivated: link => Qt.openUrlExternally(link)
+                        onLinkActivated: link => Qt.openUrlExternally(root.linkUrl(link))
                     }
                 }
 
