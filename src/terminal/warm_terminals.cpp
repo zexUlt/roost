@@ -49,6 +49,7 @@ void WarmTerminals::Acquire(const SessionKey& key, const QObject* owner,
     if (Entry* const warm = Find(key)) {
         const QObject* const previous = warm->Owner;
         warm->Shown = true;
+        warm->Forgotten = false;
         warm->Owner = owner;
         warm->Grid = {columns, rows};
         // A hidden entry is Open or Opening. An open in flight is
@@ -88,6 +89,19 @@ void WarmTerminals::Release(const SessionKey& key, const QObject* owner) {
     }
     // After the entry is as it stays: a slot may Acquire the key at once.
     emit Released(SessionKey(key));
+}
+
+void WarmTerminals::Forget(const SessionKey& key, const QObject* owner) {
+    Entry* const entry = Find(key);
+    if (entry == nullptr || key.Agent != "shell" ||
+        (entry->Owner != nullptr && entry->Owner != owner)) {
+        return;
+    }
+    if (entry->Channel == 0) {
+        Erase(entry);
+    } else if (!entry->Shown) {
+        entry->Forgotten = true;
+    }
 }
 
 void WarmTerminals::SetGrid(const SessionKey& key, quint16 columns,
@@ -324,6 +338,7 @@ void WarmTerminals::OnClosed(std::uint32_t channel, const QString& reason) {
     // roostd forgets it with the channel, and the panel shows the exit code
     // when it is shown again. Other hidden sessions are dropped.
     const bool keepEnd = !entry->Shown && entry->Key.Agent == "shell" &&
+                         !entry->Forgotten &&
                          entry->Status == EPaneStatus::Open;
     if (!entry->Shown && !keepEnd) {
         Erase(entry);

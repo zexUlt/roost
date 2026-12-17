@@ -93,8 +93,10 @@ FocusScope {
         startedIn = directory;
         Roost.call("shell.spawn", params, (error, result) => {
             busy = false;
-            // The host stopped wanting the shell while the spawn was on its
-            // way: nobody is going to see it.
+            // Only a host that stays (the shell area) gets this answer after
+            // it stopped wanting the shell. The answer of a closed panel is
+            // dropped with its call owner, so that shell lives until the
+            // connection of the window closes (06-panels.md, the known limit).
             if (!error && !active) {
                 Roost.call("shell.kill", {
                     "id": result.id

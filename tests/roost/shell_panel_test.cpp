@@ -19,6 +19,7 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "terminal/warm_terminals.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -377,6 +378,79 @@ private slots:
         Api_->Commands().Run("layout.close", QJsonObject{});
         QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) == nullptr, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 0, TIMEOUT_MS);
+    }
+
+    // The panel is closed, not hidden: the pool keeps no entry (and so no
+    // screen) of the shell that ended with it.
+    void ClosingThePanelDropsItsEntryInThePool() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SplitWithShell();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
+        WaitForShell(FIRST);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const SessionKey key{"shell", ShellId(FIRST)};
+        const std::size_t before = Api_->Terminals().Size();
+        QCOMPARE(Api_->Terminals().Status(key), EPaneStatus::Open);
+
+        FocusSlot(FIRST);
+        Api_->Commands().Run("layout.close", QJsonObject{});
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) == nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Api_->Terminals().Status(key),
+                                  EPaneStatus::None, TIMEOUT_MS);
+        QCOMPARE(Api_->Terminals().Size(), before - 1);
+    }
+
+    // The same with the panel on a hidden tab, its shell already ended: the
+    // entry that kept the exit code goes with the panel.
+    void ClosingAHiddenPanelWithAnEndedShellDropsItsEntry() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SplitWithShell();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
+        WaitForShell(FIRST);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const SessionKey key{"shell", ShellId(FIRST)};
+        const QString gate = Dir_->filePath("gate");
+        TypeLine(FIRST, "exec sh -c 'while [ ! -e " + gate +
+                            " ]; do sleep 0.1; done; exit 3'");
+        ShellIntoTabsAndAway();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(WriteFile(gate, "go"));
+        QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Api_->Terminals().Status(key),
+                                  EPaneStatus::Ended, TIMEOUT_MS);
+        const std::size_t before = Api_->Terminals().Size();
+
+        // What the close of the panel menu does: it names the hidden panel.
+        auto* const layout = Window()->findChild<QObject*>("layoutView");
+        QVERIFY(layout != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            layout, "edit", Q_ARG(QVariant, QStringLiteral("close")),
+            Q_ARG(QVariant, QVariantMap{}), Q_ARG(QVariant, QString(FIRST))));
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) == nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Api_->Terminals().Status(key),
+                                  EPaneStatus::None, TIMEOUT_MS);
+        QCOMPARE(Api_->Terminals().Size(), before - 1);
     }
 
     // roostd restarts: the shell is gone with it, and the panel starts a new
