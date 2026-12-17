@@ -54,12 +54,14 @@ QString NewInstanceId(const Layout& layout, const QString& base);
 // (chat.view) is fed as the source is (its link, or the source itself if it
 // is a list): "Split with… Chat" shows the session of the terminal. Any other
 // panel of another type is left unfed too, though it takes a SessionRef.
+// `state` is the `State` of the new leaf ("Split with… Shell": `{cwd}`).
 // `horizontal`: side by side, else one under the other. The source panel keeps
 // its instance id, so its state and links. Refused for a leaf with no panel
 // type and no `panel` to take.
 LayoutEdit SplitPanel(const Layout& layout, const QString& instance,
                       bool horizontal, const QString& panel,
-                      const LayoutKnownPanels& known);
+                      const LayoutKnownPanels& known,
+                      const QJsonObject& state = {});
 
 // Opens the chat (chat.view) of the session that a panel shows: the panel with
 // the keyboard if it takes a SessionRef from a link; for a list with the

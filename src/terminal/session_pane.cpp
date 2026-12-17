@@ -42,7 +42,13 @@ SessionPane::SessionPane(WarmTerminals& terminals, QObject* parent)
             });
 }
 
-SessionPane::~SessionPane() { GiveUp(); }
+SessionPane::~SessionPane() {
+    GiveUp();
+    // A destroyed pane does not come back, hidden or not.
+    if (Key_) {
+        Terminals_.Forget(*Key_, this);
+    }
+}
 
 void SessionPane::GiveUp() {
     if (Key_ && Owns()) {

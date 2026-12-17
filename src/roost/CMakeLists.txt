@@ -62,7 +62,7 @@ qt_add_library(roost_shell STATIC)
 qt_add_qml_module(roost_shell
     URI Roost.Shell
     VERSION 1.0
-    QML_FILES AboutWindow.qml BottomPanelArea.qml BugReportDialog.qml CommandCenter.qml CommandPalette.qml ConfirmDialog.qml FormButton.qml
+    QML_FILES AboutWindow.qml BottomPanelArea.qml BugReportDialog.qml CommandCenter.qml CommandPalette.qml
         KeyCaptureDialog.qml LayoutNode.qml LayoutView.qml LinkEditor.qml
         Main.qml
         PanelCard.qml PanelMenu.qml PanelRing.qml PanelSlot.qml RestartDialog.qml

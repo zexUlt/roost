@@ -23,6 +23,10 @@ import Roost.Api
 // of the terminal is still shown (a hidden one gives its session up and would
 // miss the output); it keeps its size, so the shell is not resized by it.
 //
+// The shell, its head, its exit line and the Kill question are the ShellView of
+// Roost.Api, which the panel `terminal.shell` of the plugin terminal shows too;
+// the area adds the strip: opening, the height, `unseen`, the ring.
+//
 // The keyboard in the terminal has the panel type `terminal.shell` for the
 // keymap (the area is a `shellPanel` for KeyMatcher).
 Item {
@@ -30,25 +34,25 @@ Item {
 
     // The command of the shell as a list; null is the login shell of roostd.
     // Tests set it, so that no shell of the user is run.
-    property var command: null
+    property alias command: view.command
     // A function that gives the directory for a new shell: "" for $HOME.
-    property var startDirectory: () => ""
+    property alias startDirectory: view.startDirectory
     // The strip is shown.
     property bool open: false
     // The id of the shell that roostd runs, "" if there is none.
-    property string shellId: ""
+    property alias shellId: view.shellId
     // The shell has ended and stays on screen (a code other than 0), or could
     // not be started; `deadText` is the line of the bar.
-    property string deadText: ""
+    property alias deadText: view.deadText
     // The shell wrote output while the area was closed.
     property bool unseen: false
     // The key of terminal.toggleShell, for the tooltip of the hide button.
-    property string toggleKey: ""
+    property alias toggleKey: view.hideKey
     // The directory the shell was started in, and the one of the last start.
-    property string startedIn: ""
+    property alias startedIn: view.startedIn
     // A start or a kill is on its way.
-    property bool busy: false
-    property bool killing: false
+    property alias busy: view.busy
+    property alias killing: view.killing
 
     // The keyboard is in the area: its ring is drawn, and the ring of the
     // card of the layout is not (LayoutView.bottomFocused). Held as in
@@ -57,18 +61,16 @@ Item {
     // clears it.
     property bool focused: false
 
-    readonly property bool running: shellId !== "" && deadText === ""
-    readonly property bool dead: deadText !== ""
-    readonly property alias terminal: terminal
-    readonly property string directory: terminal.workingDirectory !== "" ? terminal.workingDirectory : startedIn
-    // Without OSC 7 the directory is the one the shell started in ("" is
-    // $HOME, shown as "~"); shell integration (#385) will tell the real one.
-    readonly property string headText: (terminal.title !== "" ? terminal.title : "Shell") + " — " + (directory !== "" ? directory : "~")
+    readonly property alias running: view.running
+    readonly property alias dead: view.dead
+    readonly property alias terminal: view.terminal
+    readonly property alias directory: view.directory
+    readonly property alias headText: view.headText
 
-    readonly property int verticalPadding: Roost.theme.spaceSmall
-    readonly property int horizontalPadding: Roost.theme.space
-    readonly property real lineHeight: probe.implicitHeight
-    readonly property real headerHeight: lineHeight + 2 * verticalPadding
+    readonly property alias verticalPadding: view.verticalPadding
+    readonly property alias horizontalPadding: view.horizontalPadding
+    readonly property alias lineHeight: view.lineHeight
+    readonly property alias headerHeight: view.headerHeight
     // The height of the strip when it is open: about ten lines, and not more
     // than half of what the window has.
     readonly property real fullHeight: Math.min(1 + headerHeight + 10 * lineHeight, parent ? parent.height / 2 : 0)
@@ -101,92 +103,21 @@ Item {
         hidden();
     }
 
-    // The shell is gone: nothing is kept, the area closes.
-    function reset() {
-        shellId = "";
-        deadText = "";
-        unseen = false;
-        killing = false;
-        open = false;
-        hidden();
-    }
-
     function start() {
-        // A shell that ended is started again where it was, $HOME included.
-        const directory = dead ? startedIn : startDirectory();
-        const params = {};
-        if (directory !== "") {
-            params.cwd = directory;
-        }
-        if (command !== null) {
-            params.command = command;
-        }
-        busy = true;
-        deadText = "";
-        startedIn = directory;
-        Roost.call("shell.spawn", params, (error, result) => {
-            busy = false;
-            // The area was closed or killed while the spawn was on its way:
-            // nobody is going to see this shell.
-            if (!error && !open) {
-                Roost.call("shell.kill", {
-                    "id": result.id
-                }, () => {});
-                return;
-            }
-            if (error) {
-                deadText = "Could not start the shell: " + (error.message ?? error) + ". Press Enter to try again.";
-                Accessible.announce(deadText, Accessible.Assertive);
-                return;
-            }
-            shellId = result.id;
-        });
-    }
-
-    // The end of the shell, from the status of the item: the code is in the
-    // message ("exited with code N").
-    function ended() {
-        const found = /exited with code (\d+)/.exec(terminal.statusMessage);
-        if (killing || (found !== null && Number(found[1]) === 0)) {
-            reset();
-        } else if (shellId !== "") {
-            const what = found !== null ? "exited with code " + found[1] : terminal.statusMessage.startsWith("was ") ? terminal.statusMessage : "ended: " + terminal.statusMessage;
-            deadText = "The shell " + what + ". Press Enter to start a new shell.";
-            Accessible.announce(deadText, Accessible.Assertive);
-        }
+        view.start();
     }
 
     function kill() {
-        if (dead || shellId === "") {
-            reset();
-            return;
-        }
-        killing = true;
-        Roost.call("shell.kill", {
-            "id": shellId
-        }, error => {
-            // Gone already: nothing is left to wait for.
-            if (error) {
-                reset();
-            }
-        });
+        view.kill();
     }
 
     function askKill() {
-        keyboardBeforeKill = terminal.activeFocus;
-        if (running) {
-            killDialog.open();
-        } else {
-            kill();
-        }
+        view.askKill();
     }
-
-    property bool keyboardBeforeKill: false
 
     // Enter on a shell that has ended starts a new one.
     function restart() {
-        shellId = "";
-        start();
+        view.restart();
     }
 
     visible: parent !== null
@@ -225,13 +156,6 @@ Item {
         }
     }
 
-    Label {
-        id: probe
-
-        visible: false
-        text: "Ag"
-    }
-
     Rectangle {
         anchors.fill: parent
         color: Roost.theme.surface
@@ -258,118 +182,31 @@ Item {
         anchors.top: parent.top
         height: area.fullHeight
 
-        RowLayout {
-            id: head
+        ShellView {
+            id: view
 
-            objectName: "shellHead"
-            visible: area.open
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.topMargin: 1
-            anchors.leftMargin: area.horizontalPadding
-            anchors.rightMargin: area.horizontalPadding
-            height: area.headerHeight
-            spacing: Roost.theme.spaceSmall
-
-            Label {
-                objectName: "shellHeadText"
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                text: area.headText
-                color: area.dead ? Roost.theme.textMuted : Roost.theme.textSecondary
-                font: Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold)
-                elide: Text.ElideMiddle
+            anchors.fill: parent
+            focus: true
+            active: area.open
+            shown: area.open
+            hideVisible: true
+            // The shell is gone (a clean end, a kill, a lost roostd): the area
+            // closes.
+            onGone: {
+                area.unseen = false;
+                area.open = false;
+                area.hidden();
             }
-
-            RoostIconButton {
-                objectName: "shellHide"
-                Layout.preferredHeight: area.headerHeight
-                implicitWidth: area.headerHeight + 8
-                focusPolicy: Qt.NoFocus
-                tip: "Hide the shell"
-                key: area.toggleKey
-                // Tabler Icons, icons/outline/chevron-down.svg.
-                paths: '<path d="M6 9l6 6l6 -6"/>'
-                onClicked: area.hide()
-            }
-
-            RoostIconButton {
-                objectName: "shellKill"
-                Layout.preferredHeight: area.headerHeight
-                implicitWidth: area.headerHeight + 8
-                focusPolicy: Qt.NoFocus
-                tip: "Kill the shell"
-                // Tabler Icons, icons/outline/trash.svg.
-                paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v3"/>'
-                onClicked: area.askKill()
-            }
+            onHideRequested: area.hide()
         }
 
-        TerminalItem {
-            id: terminal
+        Connections {
+            target: view.terminal
 
-            objectName: "shellTerminal"
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: head.bottom
-            anchors.leftMargin: Roost.theme.cornerInset
-            anchors.rightMargin: Roost.theme.cornerInset
-            height: Math.max(0, area.fullHeight - 1 - area.headerHeight - (area.dead ? deadBar.height : 0))
-            focus: true
-            font: Roost.theme.terminalFont
-            session: area.shellId !== "" ? ({
-                    "agent": "shell",
-                    "id": area.shellId
-                }) : null
-
-            onStatusChanged: {
-                if (status === "ended" || status === "failed") {
-                    area.ended();
-                } else if (status === "disconnected") {
-                    // roostd is gone, and its shells with it.
-                    area.reset();
-                }
-            }
-            onOutput: {
+            function onOutput() {
                 if (!area.open && area.running) {
                     area.unseen = true;
                 }
-            }
-
-            function handleEnter(event) {
-                if (area.dead && !area.busy) {
-                    area.restart();
-                } else {
-                    event.accepted = false;
-                }
-            }
-
-            Keys.onReturnPressed: event => handleEnter(event)
-            Keys.onEnterPressed: event => handleEnter(event)
-        }
-
-        Rectangle {
-            id: deadBar
-
-            objectName: "shellDeadBar"
-            visible: area.dead && area.open
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: area.lineHeight + 2 * area.verticalPadding
-            color: Roost.theme.problemsBackground
-
-            Label {
-                objectName: "shellDeadText"
-                anchors.fill: parent
-                anchors.leftMargin: area.horizontalPadding
-                anchors.rightMargin: area.horizontalPadding
-                verticalAlignment: Text.AlignVCenter
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                text: area.deadText
-                color: Roost.theme.problemsText
             }
         }
     }
@@ -380,21 +217,5 @@ Item {
         frameRadius: 0
         inside: true
         visible: area.focused
-    }
-
-    ConfirmDialog {
-        id: killDialog
-
-        objectName: "shellKillDialog"
-        title: "Kill the shell?"
-        text: "The running program ends."
-        confirmText: "Kill"
-        destructive: true
-        onConfirmed: area.kill()
-        // The keyboard goes back to the shell if it was there, else it stays
-        // where it was.
-        onClosed: if (area.open && area.keyboardBeforeKill) {
-            terminal.forceActiveFocus();
-        }
     }
 }

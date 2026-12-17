@@ -2138,7 +2138,7 @@ FocusScope {
     }
 
     // The question of a directory the agent does not trust: a copy of the
-    // shell's ConfirmDialog (src/roost/ConfirmDialog.qml) with the panel's
+    // shell's ConfirmDialog (src/qml_api/ConfirmDialog.qml) with the panel's
     // controls, with RoostButton of Roost.Api. Esc and Cancel decline; the main button runs the same start
     // in the terminal view. The keyboard starts on Cancel.
     Dialog {
@@ -2226,7 +2226,7 @@ FocusScope {
     }
 
     // The question of a command that cannot be taken back (d, r, R, x with a
-    // stop): a copy of the shell's ConfirmDialog (src/roost/ConfirmDialog.qml)
+    // stop): a copy of the shell's ConfirmDialog (src/qml_api/ConfirmDialog.qml)
     // with the panel's controls, like `trustDialog`. The main button is the
     // verb of the command, Esc and Cancel decline, and the keyboard starts on
     // Cancel, so that a key pressed by mistake does not run the command. On

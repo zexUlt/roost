@@ -40,6 +40,8 @@ qt_add_qml_module(roost_qml_api
         updates.cpp
         updates.hpp
     QML_FILES
+        ConfirmDialog.qml
+        FormButton.qml
         Icon.qml
         ListsToggle.qml
         MenuRow.qml
@@ -55,6 +57,7 @@ qt_add_qml_module(roost_qml_api
         ScrollBar.qml
         SettingsGroup.qml
         SettingsRow.qml
+        ShellView.qml
         SuggestionPopup.qml
         ToEndButton.qml
     NO_CACHEGEN

@@ -42,6 +42,7 @@ LayoutKnownPanels Known() {
          {.Inputs = {}, .Outputs = {{"selected", "SessionRef"}}}},
         {"terminal.view",
          {.Inputs = {{"session", "SessionRef"}}, .Outputs = {}}},
+        {"terminal.shell", {.Inputs = {}, .Outputs = {}}},
         {"probe.gauge",
          {.Inputs = {},
           .Outputs = {{"level", "Level"}, {"picked", "SessionRef"}}}},
@@ -424,6 +425,55 @@ private slots:
     }
 
     // ---- the pure edits ---------------------------------------------------
+
+    // "Split with… Shell": the state of the new leaf is what the split was
+    // given, and it is written and read back.
+    void SplitKeepsTheStateOfTheNewLeaf() {
+        const QJsonObject state{{"cwd", "/work/here"}};
+        const LayoutEdit edit = SplitPanel(ListAndTerminal(), "terminal", true,
+                                           "terminal.shell", Known(), state);
+        QVERIFY2(edit.Refused.isEmpty(), qPrintable(edit.Refused));
+        QCOMPARE(Leaf(edit.Tree, "terminal.shell-2").State, state);
+        QVERIFY(Leaf(edit.Tree, "terminal").State.isEmpty());
+        VerifyReadsBack(edit.Tree);
+        const QJsonObject written = LayoutToJson(edit.Tree);
+        QVERIFY(written.value("root")
+                    .toObject()
+                    .value("children")
+                    .toArray()
+                    .at(2)
+                    .toObject()
+                    .value("state")
+                    .isObject());
+        // A panel of another type takes no state from a split.
+        const LayoutEdit other = SplitPanel(ListAndTerminal(), "terminal", true,
+                                            "terminal.view", Known(), state);
+        QVERIFY2(other.Refused.isEmpty(), qPrintable(other.Refused));
+        QVERIFY(Leaf(other.Tree, "terminal-2").State.isEmpty());
+        // No state, no key: the leaves of other types stay as they were.
+        const LayoutEdit plain =
+            SplitPanel(ListAndTerminal(), "terminal", true, {}, Known());
+        QVERIFY(!LayoutToJson(plain.Tree)
+                     .value("root")
+                     .toObject()
+                     .value("children")
+                     .toArray()
+                     .at(2)
+                     .toObject()
+                     .contains("state"));
+        // A state that is not an object is dropped with a line in the problems.
+        QJsonObject document = written;
+        QJsonObject root = document.value("root").toObject();
+        QJsonArray children = root.value("children").toArray();
+        QJsonObject shell = children.at(2).toObject();
+        shell.insert("state", "/work/here");
+        children.replace(2, shell);
+        root.insert("children", children);
+        document.insert("root", root);
+        const LayoutParseResult parsed = ParseLayout(document, Known());
+        QVERIFY(Leaf(parsed.Tree, "terminal.shell-2").State.isEmpty());
+        QVERIFY(parsed.Problems.join("; ").contains("state"));
+    }
 
     void SplitMakesANewInstanceOfTheTypeWithNoLinks() {
         const LayoutEdit edit =

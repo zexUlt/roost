@@ -60,7 +60,10 @@ enum class EPaneStatus {
 // once, when it is shown again.
 //
 // What becomes of an entry:
-//   - hidden, the channel closes (evicted, exited, removed): dropped;
+//   - hidden, the channel closes (evicted, exited, removed): dropped; a
+//     hidden shell (agent "shell") that closes stays Ended with its reason,
+//     so that its panel shows the exit code when it is shown again, unless
+//     its panel was destroyed (Forget);
 //   - shown, the channel closes: Ended, the last screen kept;
 //   - the open fails: dropped if hidden, Failed if shown;
 //   - the connection is lost: every hidden entry is dropped, a shown one is
@@ -109,6 +112,11 @@ public:
     // warm; any other is dropped. Does nothing unless the owner is the one
     // that shows it, otherwise says Released after it is done.
     void Release(const SessionKey& key, const QObject* owner);
+    // The panel is destroyed, not hidden: nothing will show a shell (agent
+    // "shell") again, so its entry is not kept for an exit code. Dropped now
+    // unless it is live, and then when its channel closes. Other agents stay
+    // warm. Does nothing if another owner shows the key.
+    void Forget(const SessionKey& key, const QObject* owner);
 
     // The grid wanted for the session. Only the latest size is sent, once the
     // session is shown: at most one session.resize is in flight, and the
@@ -179,6 +187,8 @@ private:
         // The size the live channel was last given, by the open or a resize.
         std::optional<std::pair<quint16, quint16>> SentSize;
         bool ResizeInFlight = false;
+        // Forget: the entry is dropped when its channel closes.
+        bool Forgotten = false;
     };
 
     Entry* Find(const SessionKey& key) const;

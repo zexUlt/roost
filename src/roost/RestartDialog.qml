@@ -1,4 +1,5 @@
 import QtQuick
+import Roost.Api
 
 // The question before "Restart roostd": the restart closes the terminals and
 // agents that run in roostd. Both buttons that restart it (the banner of a
