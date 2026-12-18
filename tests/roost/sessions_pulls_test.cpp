@@ -617,60 +617,39 @@ private slots:
                                      "1 PR \u00b7 1 failing");
     }
 
-    // The list at its minimum width has no room for the words beside the
-    // buttons: the mark drops them, its colour says the state, and the
-    // buttons do not cover it. Whether the words fit depends on the font, so
-    // the case first proves from the real geometry that they cannot: the row
-    // is unread (the dot takes 14 px more) at the minimum width, and the
-    // mark's own text is measured.
-    void TheMarkOfANarrowListIsTheCountInTheColourOfTheWorstState() {
-        QJsonArray children;
-        for (int number = 100; number < 200; ++number) {
-            children.append(PutPull(number, "r", "OPEN", Failed()));
-        }
-        // BETA is unread (the fake claude says it waits): its dot takes 14 px
-        // more of the row.
-        Boot(4, FAKE_CLAUDE, false, [&] {
-            return QDir().mkpath(Dir_->filePath("config")) &&
-                   WriteFile(Dir_->filePath("config/sessions.json"),
-                             QJsonDocument(
-                                 QJsonObject{
-                                     {"version", 1},
-                                     {"unread", QJsonArray{"claude/" + BETA}}})
-                                 .toJson()) &&
-                   Children(children, BETA);
-        });
-        QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
-        // The least width of the list leaves a row that the words fit in on
-        // some fonts: a larger font of the interface takes the room on all.
-        const qreal base = Singleton_->theme()->defaultUiFont().pointSizeF();
-        QVERIFY(base > 0);
-        Singleton_->theme()->followFonts({{"uiFontSize", base * 1.5}});
-        Window()->resize(Window()->width() / 6, Window()->height());
-        // The window stops at the least width of its strip and panels, which
-        // the font moves, so the list may stay above its own least (Linux):
-        // the case waits for the narrow row itself below, not for a width.
-        QQuickItem* const mark = Mark(BETA);
+    // A row too narrow for the words beside the buttons drops them: the mark
+    // is the count in the colour of the worst state, and the buttons do not
+    // cover it. The row is set to a width measured from the mark's own full
+    // text, so the case does not depend on the font or on the least width of
+    // the list (which keeps the titles of the header whole and grows with the
+    // font).
+    void TheMarkOfANarrowRowIsTheCountInTheColourOfTheWorstState() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        const QString full = QStringLiteral("1 PR \u00b7 1 failing");
+        QQuickItem* const mark = Mark(ALPHA);
         QVERIFY(mark != nullptr);
-        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(BETA)));
+        QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(ALPHA)));
         QVERIFY(row != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), full,
+                                  TIMEOUT_MS);
         // The lines of the row stand 36 px from the left and 12 from the right
         // (26 with the dot of an unread one); the short form is taken when
         // less than 60 px of the title is left beside the full mark and 8 px.
-        const QString full = QStringLiteral("100 PR \u00b7 100 failing");
-        const auto titleRoom = [&] {
-            const qreal lines = row->width() - 36 -
-                                (row->property("isUnread").toBool() ? 26 : 12);
-            const QFontMetricsF metrics(mark->property("font").value<QFont>());
-            return lines - metrics.horizontalAdvance(full) - 8;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(row->property("isUnread").toBool(),
-                                 TIMEOUT_MS);
-        QVERIFY2(QTest::qWaitFor([&] { return titleRoom() < 60; }, TIMEOUT_MS),
-                 qPrintable("the full text fits: room for the title " +
-                            QString::number(titleRoom()) + " px, row " +
+        const qreal beside =
+            36 + (row->property("isUnread").toBool() ? 26 : 12) + 8 +
+            QFontMetricsF(mark->property("font").value<QFont>())
+                .horizontalAdvance(full);
+        row->setWidth(beside + 59);
+        QVERIFY2(row->property("pullShort").toBool(),
+                 qPrintable("the full text fits a row of " +
                             QString::number(row->width()) + " px"));
-        CheckTheMarkBesideTheButtons("100 PR", full, BETA);
+        CheckTheMarkBesideTheButtons("1 PR", full);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        row->setWidth(beside + 200);
+        QTRY_COMPARE_WITH_TIMEOUT(mark->property("text").toString(), full,
+                                  TIMEOUT_MS);
     }
 
     void TheMarkCountsAllThePullRequestsAndNamesOnlyTheWorstTrouble() {
