@@ -1204,6 +1204,10 @@ void ChatSessions::EndHeld(const QString& transcript) {
         std::move(it->second->Dialogs);
     Held_.erase(it);
     for (const Chat::PendingDialog& dialog : dialogs) {
+        qInfo(
+            "claude-adapter: chat dialog of %s withdrawn: replaced by the "
+            "requests of the chat that closed",
+            qUtf8Printable(transcript));
         dialog.Settle(QJsonValue());
     }
 }
@@ -1215,6 +1219,15 @@ void ChatSessions::AdoptHeld(Chat& chat) {
     }
     // What is on the card came first: the held ones queue behind it.
     for (Chat::PendingDialog& dialog : it->second->Dialogs) {
+        if (chat.Dialogs.empty()) {
+            qInfo("claude-adapter: chat dialog of %s shown in the open chat",
+                  qUtf8Printable(chat.TranscriptId));
+        } else {
+            qInfo(
+                "claude-adapter: chat dialog of %s queued in the open chat: "
+                "%zu before it",
+                qUtf8Printable(chat.TranscriptId), chat.Dialogs.size());
+        }
         chat.Dialogs.push_back(std::move(dialog));
     }
     Held_.erase(it);
@@ -1379,9 +1392,12 @@ bool ChatSessions::Close(const QString& id) {
             }
             Held_[chat.TranscriptId] =
                 std::make_unique<Held>(Held{std::move(chat.Dialogs), true});
+            for (size_t i = 0; i < Held_[chat.TranscriptId]->Dialogs.size();
+                 ++i) {
+                qInfo("claude-adapter: chat dialog of %s held: the chat closed",
+                      qUtf8Printable(chat.TranscriptId));
+            }
             chat.Dialogs.clear();
-            qInfo("claude-adapter: chat dialog of %s held: the chat closed",
-                  qUtf8Printable(chat.TranscriptId));
             PublishStatus(chat);
         }
         EndDialog(chat);
@@ -1457,7 +1473,7 @@ void ChatSessions::EndDialog(Chat& chat) {
     chat.Dialogs.clear();
     for (const Chat::PendingDialog& dialog : dialogs) {
         qInfo(
-            "claude-adapter: chat dialog of %s withdrawn: nothing to answer it",
+            "claude-adapter: chat dialog of %s withdrawn: the session is gone",
             qUtf8Printable(chat.TranscriptId));
         dialog.Settle(QJsonValue());
     }
@@ -1486,10 +1502,11 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
             continue;
         }
         // One after the other: a new request waits behind the one on the card.
+        // Not seen open yet: the last listing may still show the answered
+        // dialog, and the one that began after this request tells.
         const bool first = chat->Dialogs.empty();
         chat->Dialogs.push_back(Chat::PendingDialog{
-            id, request, *card, std::move(reply),
-            DialogOpen(chat->WaitingFor, chat->Status), Started_});
+            id, request, *card, std::move(reply), false, Started_});
         if (first) {
             qInfo("claude-adapter: chat dialog of %s shown in the open chat",
                   qUtf8Printable(transcript));
@@ -1506,13 +1523,8 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
     // No open chat: the dialog waits for the chat to open. The terminal shows
     // it meanwhile, and the listing ends the wait as it does for a chat.
     const Session* found = FindByTranscript(Listing_, transcript);
-    Chat::PendingDialog dialog{
-        id,
-        request,
-        *card,
-        std::move(reply),
-        found != nullptr && DialogOpen(found->WaitingFor, found->Status),
-        Started_};
+    Chat::PendingDialog dialog{id,    request, *card, std::move(reply),
+                               false, Started_};
     const auto held = Held_.find(transcript);
     if (held != Held_.end()) {
         // Behind the one that is held already.

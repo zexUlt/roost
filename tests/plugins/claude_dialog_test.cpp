@@ -1265,6 +1265,7 @@ private slots:
         const auto second = StartHelper(
             Path("roostd.sock"), Request("Bash", {{"command", "second"}}));
         QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before, TIMEOUT_MS);
+        QVERIFY(AdapterCaughtUp());
         QCOMPARE(Backend_.Dialog().value("id").toString(), firstId);
         QCOMPARE(first->state(), QProcess::Running);
         QCOMPARE(second->state(), QProcess::Running);
@@ -1279,6 +1280,32 @@ private slots:
                      .value("behavior")
                      .toString(),
                  QString("deny"));
+    }
+
+    // The last applied listing shows the answered dialog open; a run that
+    // read the file before the next request arrived says "working" and is
+    // applied after it. That run is older than the request and takes nothing
+    // off: the request is not "closed in the terminal".
+    void NextRequestSurvivesAListingOlderThanIt() {
+        Agents(Entry("blocked", "permission prompt"));
+        QVERIFY(OpenChat());
+        QVERIFY(WaitForListings(2));
+        Agents(Entry("working"));
+        QVERIFY(HoldAListing());
+        const int before = Roostd_->Commands();
+        const auto next = StartHelper(Path("roostd.sock"),
+                                      Request("Bash", {{"command", "B"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before, TIMEOUT_MS);
+        QVERIFY(AdapterCaughtUp());
+        Agents(Entry("blocked", "permission prompt"));
+        ReleaseListings();
+        QVERIFY(WaitForListings(2));
+        QCOMPARE(Backend_.Dialog().value("summary").toString(), QString("B"));
+        QCOMPARE(next->state(), QProcess::Running);
+        QCOMPARE(Decision(Answer(*next, {{"choice", "allow"}}))
+                     .value("behavior")
+                     .toString(),
+                 QString("allow"));
     }
 
     // Two requests come before a poll, so none was shown open; the terminal
