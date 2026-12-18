@@ -425,8 +425,8 @@ private:
                           item->mapToScene(QPointF(x, y)).toPoint());
     }
 
-    // "+ New", then waits until the task has the keyboard. With the form open
-    // already, the button is hidden and there is nothing to click.
+    // The `+` button, then waits until the task has the keyboard. With the form
+    // open already, the button is hidden and there is nothing to click.
     void OpenForm() {
         if (!FormOpen()) {
             Click(Part("sessionsNewButton"));
@@ -597,7 +597,8 @@ private:
     }
 
     // Every control of the form, as Tab reaches it, is inside the form when it
-    // has the keyboard; Create and the link back included.
+    // has the keyboard; Create included (the arrow back is in the header: it
+    // only has the keyboard).
     void VerifyTabShowsEveryControl() {
         OPEN_FORM();
         Type("Ship it");
@@ -616,11 +617,11 @@ private:
         VerifyShown(CreateButton(), "create");
         Snap("scrolled-to-create");
         Tab();
-        VerifyShown(BackLink(), "back");
+        QTRY_VERIFY_WITH_TIMEOUT(BackLink()->hasActiveFocus(), TIMEOUT_MS);
         Tab();
         VerifyShown(TaskField(), "task again");
         BackTab();
-        VerifyShown(BackLink(), "back again");
+        QTRY_VERIFY_WITH_TIMEOUT(BackLink()->hasActiveFocus(), TIMEOUT_MS);
         BackTab();
         VerifyShown(CreateButton(), "create again");
         // The hint does not cover a control, and nothing is cut off.
@@ -883,13 +884,17 @@ private slots:
         QVERIFY(!Part("sessionsHead")->isVisible());
         QVERIFY(!Part("sessionsNewButton")->isVisible());
         QVERIFY(!ListView()->isVisible());
-        QCOMPARE(TextOf("sessionsNewBack"), QString("Sessions"));
-        // The arrow is the Tabler arrow-left, left of the text.
+        // The header has the arrow (Tabler arrow-left) back and the title; the
+        // form has neither.
+        QCOMPARE(Part("sessionsNewBack")->property("tip").toString(),
+                 QString("Back to the list"));
         QQuickItem* const arrow = Part("sessionsNewBackIcon");
         QVERIFY(arrow != nullptr);
         QCOMPARE(arrow->width(), 16.0);
         QVERIFY(arrow->property("paths").toString().contains("M5 12l6 -6"));
-        QCOMPARE(TextOf("sessionsNewTitle"), QString("New session"));
+        QCOMPARE(PanelOf(LIST)->property("panelTitle").toString(),
+                 QString("New session"));
+        QVERIFY(Part("sessionsNewTitle") == nullptr);
         QCOMPARE(TextOf("sessionsNewCreate"), QString("Create session"));
         QCOMPARE(TaskField()->height(), 38.0);
         QCOMPARE(NameField()->height(), 38.0);
@@ -1473,8 +1478,8 @@ private slots:
         PressListCommand(Qt::Key_D);
         QTRY_VERIFY_WITH_TIMEOUT(QuestionOpen(), TIMEOUT_MS);
 
-        // The dialog is modal: a click does not reach "+ New", and the command
-        // `sessions.newSession` opens the form as the button does.
+        // The dialog is modal: a click does not reach the `+` button, and the
+        // command `sessions.newSession` opens the form as the button does.
         QVERIFY(QMetaObject::invokeMethod(PanelOf(LIST), "openNewForm"));
 
         QTRY_VERIFY_WITH_TIMEOUT(FormOpen(), TIMEOUT_MS);

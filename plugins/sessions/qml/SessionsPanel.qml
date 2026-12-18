@@ -53,16 +53,46 @@ FocusScope {
     readonly property real minimumHeight: head.implicitHeight + 2 * Roost.theme.panelPadding
 
     // The header of the layout (PanelHeader.qml) shows these: the title, the
-    // button that hides the lists before it, and "New session" after it (not
-    // while the form is open: the form has its own header).
-    readonly property string panelTitle: sessionsList.viewArchive ? "Archive" : "Sessions"
+    // button that hides the lists before it (the arrow back to the list while
+    // the form is open), and "New session" at the right end (not while the
+    // form is open). Both places count their width always, so that the least
+    // width of the panel does not depend on the view.
+    readonly property string panelTitle: root.newOpen ? "New session" : sessionsList.viewArchive ? "Archive" : "Sessions"
 
-    property Item panelLeading: ListsToggle {
-        objectName: "listsButton"
+    property Item panelLeading: Item {
+        implicitWidth: Math.max(listsToggle.implicitWidth, newBack.implicitWidth)
+        implicitHeight: Math.max(listsToggle.implicitHeight, newBack.implicitHeight)
+
+        ListsToggle {
+            id: listsToggle
+
+            objectName: "listsButton"
+            anchors.centerIn: parent
+            visible: !root.newOpen
+        }
+
+        // Cancel of the form, as Esc: the draft goes, the list has the keyboard.
+        RoostIconButton {
+            id: newBack
+
+            objectName: "sessionsNewBack"
+            anchors.centerIn: parent
+            visible: root.newOpen
+            implicitWidth: Roost.theme.controlHeight
+            minHeight: Roost.theme.controlHeight
+            focusPolicy: Qt.TabFocus
+            tip: "Back to the list"
+            KeyNavigation.tab: newTaskField
+            KeyNavigation.backtab: newCreate
+            Keys.onEscapePressed: root.closeNewForm()
+            onClicked: root.closeNewForm()
+            // Tabler Icons, icons/outline/arrow-left.svg (THIRD_PARTY_LICENSES).
+            paths: '<path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>'
+        }
     }
 
     property Item panelControls: Item {
-        implicitWidth: root.newOpen ? 0 : newButton.implicitWidth
+        implicitWidth: newButton.implicitWidth
         implicitHeight: newButton.implicitHeight
 
         RoostIconButton {
@@ -686,7 +716,7 @@ FocusScope {
         updateDrop();
     }
 
-    // The form of a new session ("+ New"), shown in place of the list. Its
+    // The form of a new session ("New session"), shown in place of the list. Its
     // draft is kept here, in the panel, while the form is open, whatever
     // takes the keyboard: Cancel, Esc and Create end it.
     property bool newOpen: false
@@ -3297,7 +3327,7 @@ FocusScope {
     }
 
     // The form of a new session, in place of the head and the list. Tab and
-    // Shift+Tab walk its controls; Esc, or the link back, cancels it. The
+    // Shift+Tab walk its controls; Esc, or the arrow back in the header, cancels it. The
     // draft is kept in `draft*` of the panel.
     FocusScope {
         id: newForm
@@ -3358,47 +3388,11 @@ FocusScope {
                 width: newScroll.width
                 height: newFields.y + newFields.height + 20
 
-                RoostButton {
-                    id: newBack
-
-                    variant: "link"
-                    objectName: "sessionsNewBack"
-                    x: 16
-                    y: 18
-                    leftPadding: Roost.theme.spaceSmall + 16 + Roost.theme.spaceSmall
-                    text: "Sessions"
-                    KeyNavigation.tab: newTaskField
-                    KeyNavigation.backtab: newCreate
-                    onClicked: root.closeNewForm()
-
-                    // Tabler Icons, icons/outline/arrow-left.svg (THIRD_PARTY_LICENSES).
-                    Icon {
-                        objectName: "sessionsNewBackIcon"
-                        x: 4
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
-                        paths: '<path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>'
-                    }
-                }
-
-                Label {
-                    id: newTitle
-
-                    objectName: "sessionsNewTitle"
-                    x: 20
-                    anchors.top: newBack.bottom
-                    anchors.topMargin: 16
-                    color: root.textColor
-                    font: Roost.theme.titleFont
-                    text: "New session"
-                }
-
                 Column {
                     id: newFields
 
                     x: 20
-                    anchors.top: newTitle.bottom
-                    anchors.topMargin: 20
+                    y: 8
                     width: parent.width - 40
                     spacing: Roost.theme.space
 

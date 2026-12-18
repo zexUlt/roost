@@ -131,6 +131,14 @@ FocusScope {
     // never hidden by the slot keeps its own `visible`.
     property bool panelHidden: false
 
+    // A control of the header (Tab reached it) is not where the keyboard comes
+    // back to: the slot takes the panel as its focus again once it is left.
+    onActiveFocusChanged: {
+        if (!root.activeFocus && root.panel !== null && !root.chatShown) {
+            root.panel.focus = true;
+        }
+    }
+
     // The panels that exist, each in the slot, only the shown one visible. The
     // keyboard follows the shown panel when it was in the slot, and is not
     // taken into it otherwise.

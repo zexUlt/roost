@@ -602,7 +602,7 @@ private slots:
         QVERIFY(HoverOn("list"));
         QQuickItem* const button = ButtonOf("list");
         QTRY_VERIFY_WITH_TIMEOUT(!button->isEnabled(), TIMEOUT_MS);
-        // The list is the window now: its header's button is laid out in it.
+        // The header's RowLayout polishes a frame after the slot widens.
         QTRY_VERIFY_WITH_TIMEOUT(Center(button).x() < Window()->width(),
                                  TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), "last"));

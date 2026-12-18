@@ -320,8 +320,8 @@ private slots:
         }
     }
 
-    // The lists toggle (its icon), the title and "+ New" share one centre line
-    // of the head (#751).
+    // The lists toggle (its icon), the title and the `+` button share one
+    // centre line of the head (#751).
     void TheHeadOfTheListCentresTheToggleTheTitleAndTheButtonOnOneLine() {
         BootList(320);
         if (QTest::currentTestFailed()) {

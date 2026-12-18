@@ -44,8 +44,11 @@ Item {
     readonly property int titleMinimum: 80
     readonly property int buttonStep: Roost.theme.iconButtonSize + Roost.theme.spaceSmall
     // The room of the buttons of the layout: links, Split with…, the menu and
-    // the close; the narrow header has the last two.
-    readonly property int fullButtonsWidth: 4 * Roost.theme.iconButtonSize + 3 * Roost.theme.spaceSmall
+    // the close; the narrow header has the last two. A panel with no inputs
+    // has no place for the links button, so that its own controls stand right
+    // before the others.
+    readonly property int linksStep: root.hasInputs ? root.buttonStep : 0
+    readonly property int fullButtonsWidth: 3 * Roost.theme.iconButtonSize + 2 * Roost.theme.spaceSmall + root.linksStep
     readonly property int narrowButtonsWidth: 2 * Roost.theme.iconButtonSize + Roost.theme.spaceSmall
     readonly property real fixedWidth: root.leftPadding + root.titleMinimum + Roost.theme.panelGap + Roost.theme.space
     // The controls of the shown panel (`panelControls`), or null, and the room
@@ -274,7 +277,7 @@ Item {
                 // The menu of the panel types, under the button.
                 RoostIconButton {
                     objectName: "panelSplit"
-                    x: root.buttonStep
+                    x: root.linksStep
                     visible: !root.narrow && root.active
                     focusPolicy: Qt.NoFocus
                     tip: "Split with…"
@@ -285,7 +288,7 @@ Item {
 
                 RoostIconButton {
                     objectName: "panelMenuButton"
-                    x: root.narrow ? 0 : 2 * root.buttonStep
+                    x: root.narrow ? 0 : root.linksStep + root.buttonStep
                     visible: root.active
                     focusPolicy: Qt.NoFocus
                     tip: "Panel menu"
@@ -298,7 +301,7 @@ Item {
                 // panel cannot be closed: the button is off).
                 RoostIconButton {
                     objectName: "panelClose"
-                    x: root.narrow ? root.buttonStep : 3 * root.buttonStep
+                    x: root.narrow ? root.buttonStep : root.linksStep + 2 * root.buttonStep
                     visible: root.active
                     enabled: root.slot.canClose
                     focusPolicy: Qt.NoFocus
