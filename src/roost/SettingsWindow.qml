@@ -730,8 +730,9 @@ ApplicationWindow {
     }
 
     // The document is read: a click that the old connection did not store
-    // (`pendingDisabled` differs from it) is written again; the list is the
-    // whole state wanted, so a write twice is the same write.
+    // (`pendingDisabled` differs from it, and no success answer of its write
+    // came) is written again; the list is the whole state wanted, so a write
+    // twice is the same write.
     function resendDisabled() {
         if (pendingDisabled === null || disabledWriteOpen) {
             return;
@@ -758,8 +759,14 @@ ApplicationWindow {
                 "disabled": ids.length === 0 ? null : ids
             }
         }, err => {
-            // An answer of a connection that went: its writes were dropped.
+            // An answer of a connection that went. It can come after the read
+            // of the loss (it goes through more hops of the GUI queue than
+            // `Disconnected`): a success says the list is stored, so the
+            // click is not sent again over what changed while roostd was down.
             if (generation !== readGeneration) {
+                if (!err && sameArgs(pendingDisabled, ids)) {
+                    pendingDisabled = null;
+                }
                 return;
             }
             disabledWriteOpen = false;
