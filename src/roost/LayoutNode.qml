@@ -126,7 +126,12 @@ Item {
                 askedStore: root.view.terminalAsked
                 resolveSource: instance => root.view.slotOf(instance)
                 canClose: root.view.describe(root.node.instance).canClose
+                hasInputs: root.view.describe(root.node.instance).hasInputs
                 headerMenuOpen: root.view.headerMenuOpenFor(root.node.instance)
+                onLinksRequested: root.view.edit("editLinks", {
+                    keepKeyboard: root.view.keepKeyboardFor(slot)
+                }, slot.instanceId)
+                onSplitRequested: button => root.view.openSplitUnder(slot, button)
                 onCloseRequested: root.view.edit("close", {
                     keepKeyboard: root.view.keepKeyboardFor(slot)
                 }, slot.instanceId)

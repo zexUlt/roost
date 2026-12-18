@@ -11,14 +11,17 @@ import Roost.Api
 Dialog {
     id: root
 
-    // {instance, panel, inputs: [{input, type, from, output, problem,
-    // choices: [{from, output, label}]}]}, as the shell gives it; null before
-    // the first `show`.
+    // {instance, panel, keepKeyboard, inputs: [{input, type, from, output,
+    // problem, choices: [{from, output, label}]}]}, as the shell gives it; null
+    // before the first `show`. `keepKeyboard` is where the keyboard was when
+    // the editor was asked for from a header ("" if in the panel itself): a
+    // choice gives it back, so that the keyboard is where it was after the
+    // dialog closes.
     property var model: null
 
     // The user chose `from`.`output` for `input` of `instance`; `from` is empty
     // for "none".
-    signal linkChosen(string instance, string input, string from, string output)
+    signal linkChosen(string instance, string input, string from, string output, string keepKeyboard)
 
     // The input whose box had the keyboard last.
     property string focusedInput: ""
@@ -157,7 +160,7 @@ Dialog {
                             root.focusedInput = row.modelData.input;
                         }
                     }
-                    onActivated: index => root.linkChosen(root.model.instance, row.modelData.input, row.options[index].from, row.options[index].output)
+                    onActivated: index => root.linkChosen(root.model.instance, row.modelData.input, row.options[index].from, row.options[index].output, root.model.keepKeyboard ?? "")
                 }
             }
         }

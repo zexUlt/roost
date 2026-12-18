@@ -266,6 +266,7 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
                            .ChatPanel = {},
                            .LinkProblems = {},
                            .Links = {},
+                           .BrokenLinks = {},
                            .LinkInput = {},
                            .LinkOutput = {}});
         }
@@ -684,9 +685,11 @@ void Shell::OnPanelAboutToBeDestroyed(QQuickItem* panel) {
         slot.Panel.clear();
         slot.LinkProblems.clear();
         slot.Links.clear();
+        slot.BrokenLinks.clear();
         slot.LinkInput.clear();
         slot.LinkOutput.clear();
         Write(slot, "links", QVariantList());
+        Write(slot, "brokenLinks", QString());
         Write(slot, "linkInput", QString());
         Write(slot, "linkOutput", QString());
         Write(slot, "error", ErrorFor(slot.Type));
@@ -814,6 +817,8 @@ void Shell::UpdateLinks() {
         const LayoutNode* leaf = FindLeaf(Layout_.Root, dest.Instance);
         const auto info = Loader_.Info(dest.Type);
         QStringList problems;
+        // Why each dropped link does not work, shown in the header.
+        QStringList reasons;
         QVariantList links;
         QString linkInput;
         if (leaf != nullptr && info && dest.Panel) {
@@ -821,18 +826,24 @@ void Shell::UpdateLinks() {
                  ++it) {
                 const QString& input = it.key();
                 const Slot* source = SlotOf(it->From);
-                if (source == nullptr || source->Panel.isNull()) {
-                    continue;
-                }
-                const auto sourceInfo = Loader_.Info(source->Type);
+                const auto sourceInfo =
+                    source != nullptr && !source->Panel.isNull()
+                        ? Loader_.Info(source->Type)
+                        : std::nullopt;
                 if (!sourceInfo) {
+                    reasons.append(QStringLiteral("the source of input %1 is "
+                                                  "not there")
+                                       .arg(input));
                     continue;
                 }
                 if (!info->Inputs.contains(input)) {
-                    problems.append(
-                        QStringLiteral("link to input %2 is ignored: panel "
-                                       "%1 declares no input %2")
-                            .arg(dest.Type, input));
+                    const QString problem =
+                        QStringLiteral(
+                            "link to input %2 is ignored: panel "
+                            "%1 declares no input %2")
+                            .arg(dest.Type, input);
+                    problems.append(problem);
+                    reasons.append(problem);
                     continue;
                 }
                 const QString type = info->Inputs.value(input).toString();
@@ -843,6 +854,7 @@ void Shell::UpdateLinks() {
                                           source->Type, "output", problem);
                     if (output.isEmpty()) {
                         problems.append(problem);
+                        reasons.append(problem);
                         continue;
                     }
                 }
@@ -852,6 +864,9 @@ void Shell::UpdateLinks() {
                         qPrintable(input)) < 0 ||
                     source->Panel->metaObject()->indexOfProperty(
                         qPrintable(output)) < 0) {
+                    reasons.append(QStringLiteral("input %1 or its source "
+                                                  "output has no property")
+                                       .arg(input));
                     continue;
                 }
                 links.append(QVariantMap{
@@ -865,6 +880,11 @@ void Shell::UpdateLinks() {
             }
         }
         dest.LinkProblems = problems;
+        const QString broken = reasons.join(QStringLiteral("; "));
+        if (dest.BrokenLinks != broken) {
+            dest.BrokenLinks = broken;
+            Write(dest, "brokenLinks", broken);
+        }
         if (dest.Links != links) {
             dest.Links = links;
             Write(dest, "links", links);
@@ -897,6 +917,7 @@ void Shell::OnSlotCreated(const QVariant& value) {
     slot->Item = item;
     Write(*slot, "chatAgents", ChatAgents_);
     slot->Links.clear();
+    slot->BrokenLinks.clear();
     slot->LinkInput.clear();
     slot->LinkOutput.clear();
     if (slot->Panel) {
@@ -1070,6 +1091,7 @@ void Shell::ApplyLayout(Layout layout) {
                            .ChatPanel = {},
                            .LinkProblems = {},
                            .Links = {},
+                           .BrokenLinks = {},
                            .LinkInput = {},
                            .LinkOutput = {}});
         }
@@ -1209,7 +1231,11 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
         }
         PublishCanUndo();
         UpdateProblems();
-        FocusInstance(whole.Focus);
+        const QString keep =
+            map.value(QStringLiteral("keepKeyboard")).toString();
+        if (keep != QLatin1String("-")) {
+            FocusInstance(KeyboardAfterEdit(keep, whole.Focus));
+        }
         return;
     }
     if (instance.isEmpty()) {
@@ -1234,7 +1260,7 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
         }
         EditProblem_.clear();
         UpdateProblems();
-        OpenLinkEditor(instance);
+        OpenLinkEditor(instance, text("keepKeyboard"));
         return;
     }
     if (action == QLatin1String("splitRight") ||
@@ -1288,18 +1314,16 @@ void Shell::OnLayoutEdit(const QString& action, const QVariant& args) {
     }
     UpdateProblems();
     if (action == QLatin1String("setLink")) {
-        OpenLinkEditor(instance);
+        OpenLinkEditor(instance, text("keepKeyboard"));
     }
-    // A close of a panel that does not hold the keyboard (the button in its
-    // corner) names the panel that does: the rebuilt layout gives the keyboard
-    // back to it, not to the neighbour of the closed one. "-" says the keyboard
-    // is in no panel and stays there; a panel the close removed is not named.
-    const QString keep =
-        action == QLatin1String("close") ? text("keepKeyboard") : QString();
+    // An edit from the header of a panel that does not hold the keyboard names
+    // the panel that does: the rebuilt layout gives the keyboard back to it,
+    // not to the edited panel or the neighbour of a closed one. "-" says the
+    // keyboard is in no panel and stays there; a panel the edit removed is not
+    // named, nor one the edit left in a tab that is not shown.
+    const QString keep = text("keepKeyboard");
     if (edit.Refused.isEmpty() && keep != QLatin1String("-")) {
-        FocusInstance(!keep.isEmpty() && FindLeaf(Layout_.Root, keep) != nullptr
-                          ? keep
-                          : edit.Focus);
+        FocusInstance(KeyboardAfterEdit(keep, edit.Focus));
     }
 }
 
@@ -1340,6 +1364,14 @@ void Shell::OnCommandFailed(const QString& command, const QString& message) {
     UpdateProblems();
 }
 
+QString Shell::KeyboardAfterEdit(const QString& keep,
+                                 const QString& fallback) const {
+    return !keep.isEmpty() &&
+                   IsShown(Layout_, keep, HiddenTypes(Layout_, KnownPanels()))
+               ? keep
+               : fallback;
+}
+
 void Shell::FocusInstance(const QString& instance) {
     if (!instance.isEmpty() &&
         Root_.metaObject()->indexOfMethod("focusInstance(QVariant)") >= 0) {
@@ -1359,7 +1391,8 @@ void Shell::PublishCanUndo() {
     }
 }
 
-void Shell::OpenLinkEditor(const QString& instance) {
+void Shell::OpenLinkEditor(const QString& instance,
+                           const QString& keepKeyboard) {
     const LayoutNode* leaf = FindLeaf(Layout_.Root, instance);
     if (leaf == nullptr ||
         Root_.metaObject()->indexOfMethod("openLinkEditor(QVariant)") < 0) {
@@ -1384,8 +1417,10 @@ void Shell::OpenLinkEditor(const QString& instance) {
             {"problem", input.Current ? input.Current->Problem : QString()},
             {"choices", choices}});
     }
-    const QVariant state = QVariantMap{
-        {"instance", instance}, {"panel", leaf->Panel}, {"inputs", inputs}};
+    const QVariant state = QVariantMap{{"instance", instance},
+                                       {"panel", leaf->Panel},
+                                       {"inputs", inputs},
+                                       {"keepKeyboard", keepKeyboard}};
     QMetaObject::invokeMethod(&Root_, "openLinkEditor", Q_ARG(QVariant, state));
 }
 

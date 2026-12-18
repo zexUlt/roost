@@ -40,6 +40,9 @@ FocusScope {
     // The links that feed the inputs of this panel and work: [{input, from,
     // output}], `from` the instance id of the slot of the source panel.
     property var links: []
+    // Why a link that is set does not work, one line; empty when every link
+    // works or none is set.
+    property string brokenLinks: ""
     // The slot of an instance id, or null; given by the layout view.
     property var resolveSource: instance => null
 
@@ -56,12 +59,15 @@ FocusScope {
     readonly property bool headerShown: root.shownPanel !== null && typeof root.shownPanel["panelTitle"] === "string"
     // The pointer is on the slot (passive: a terminal keeps its mouse).
     readonly property bool hovered: hover.hovered
-    // Written by the layout node: the panel may be closed, and the menu of this
+    // Written by the layout node: the panel may be closed, it takes inputs, and the menu of this
     // slot's header is open (the buttons stay under it).
     property bool canClose: false
+    property bool hasInputs: false
     property bool headerMenuOpen: false
     // The buttons of the header ask the layout node.
     signal closeRequested
+    signal linksRequested
+    signal splitRequested(Item button)
     signal menuButtonClicked(Item button)
 
     // The session that the links bring: the output of the source of the first

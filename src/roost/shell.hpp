@@ -163,6 +163,7 @@ private:
         QStringList LinkProblems;
         // What the slot was last told about its links.
         QVariantList Links;
+        QString BrokenLinks;
         QString LinkInput;
         QString LinkOutput;
     };
@@ -205,6 +206,10 @@ private:
     // Tells the window whether there is an edit to undo (`canUndo`) and one
     // to redo (`canRedo`).
     void PublishCanUndo();
+    // The panel of the keyboard after an edit: `keep` if it is shown, else
+    // `fallback`.
+    QString KeyboardAfterEdit(const QString& keep,
+                              const QString& fallback) const;
     // Gives the keyboard to the panel `instance` once its slot is there.
     void FocusInstance(const QString& instance);
     // The panel types that can be created, with their ports.
@@ -213,7 +218,9 @@ private:
     void PublishPanelTypes();
     // Gives the root the inputs of the leaf with what each can be fed from
     // (`openLinkEditor`).
-    void OpenLinkEditor(const QString& instance);
+    // `keepKeyboard` is where the keyboard goes back to (see OnLayoutEdit).
+    void OpenLinkEditor(const QString& instance,
+                        const QString& keepKeyboard = {});
     // Works out the links of the leaves from the panels there are now.
     void UpdateLinks();
     // Whether the connection is being waited for (the banner may say that

@@ -15,7 +15,7 @@ RoostMenu {
     property var panelTypes: []
     // Those of them that belong to an experimental plugin.
     property var experimentalPanelTypes: []
-    // Opened from the header of the panel, and the `keepKeyboard` of its close.
+    // Opened from the header of the panel, and the `keepKeyboard` of its edits.
     property bool fromHeader: false
     property string keep: ""
     // The panel the menu is open on, and what can be done with it.
@@ -40,12 +40,13 @@ RoostMenu {
         root.instance = slot.instanceId;
         root.info = root.view.describe(root.instance);
         root.fromHeader = false;
+        root.x = 0;
         root.closePolicy = Popup.CloseOnEscape | Popup.CloseOnPressOutside;
         root.popup(slot, x, y);
     }
 
     // Opens the menu under `button` of the header of `slot`, its right edge at
-    // the button's. A close from it leaves the keyboard where it is.
+    // the button's. An edit from it leaves the keyboard where it is.
     function openUnder(slot, button) {
         root.instance = slot.instanceId;
         root.info = root.view.describe(root.instance);
@@ -54,42 +55,28 @@ RoostMenu {
         // A press on the button is not outside: its click closes the menu.
         root.closePolicy = Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent;
         root.popup(button, button.width - root.implicitWidth, button.height);
+        // The width of the rows is settled after the menu opens: the right
+        // edge stays at the button's.
+        root.x = Qt.binding(() => button.width - root.width);
     }
 
     function run(action, args) {
-        root.view.edit(action, root.fromHeader && action === "close" ? Object.assign({
+        root.view.edit(action, root.fromHeader ? Object.assign({
             "keepKeyboard": root.keep
         }, args) : args, root.instance);
     }
 
     objectName: "panelMenu"
+    // The binding to the button of the header goes with the menu.
+    onClosed: root.x = 0
 
-    RoostMenu {
-        id: splitWith
-
+    SplitWithMenu {
         objectName: "menuSplitWith"
-        title: "Split with…"
-
-        // Two items per panel type: to the right of the panel, or below it.
-        Instantiator {
-            model: root.panelTypes.length * 2
-
-            delegate: MenuRow {
-                required property int index
-
-                readonly property string type: root.panelTypes[Math.floor(index / 2)]
-                readonly property bool toRight: index % 2 === 0
-
-                objectName: "menuSplitWith_" + type + (toRight ? "_right" : "_down")
-                text: (toRight ? "Right: " : "Down: ") + type
-                note: root.experimentalPanelTypes.includes(type) ? "experimental" : ""
-                onTriggered: root.run(toRight ? "splitRight" : "splitDown", {
-                    panel: type
-                })
-            }
-            onObjectAdded: (index, object) => splitWith.insertItem(index, object)
-            onObjectRemoved: (index, object) => splitWith.removeItem(object)
-        }
+        panelTypes: root.panelTypes
+        experimentalPanelTypes: root.experimentalPanelTypes
+        onPicked: (action, type) => root.run(action, {
+                panel: type
+            })
     }
 
     MenuSeparatorRow {}

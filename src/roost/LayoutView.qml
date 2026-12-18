@@ -219,9 +219,10 @@ Item {
         return false;
     }
 
-    // The `keepKeyboard` of a close from `slot` that is not a key command: "" if
-    // the slot holds the keyboard (it goes to the neighbour), else the panel
-    // of the keyboard, "-" if it is in no panel.
+    // The `keepKeyboard` of an edit from the header of `slot` (a key command has
+    // none): "" if the slot holds the keyboard (the edit gives it where it
+    // always does: the edited panel, the neighbour of a closed one), else the
+    // panel of the keyboard, "-" if it is in no panel.
     function keepKeyboardFor(slot) {
         return slot.activeFocus ? "" : (view.bottomFocused || !view.keyboardInSlot() ? "-" : view.lastFocused);
     }
@@ -1173,15 +1174,39 @@ Item {
         experimentalPanelTypes: view.experimentalPanelTypes
     }
 
+    // The menu under the Split button of a header: the same items as the
+    // submenu of the panel menu, on the panel of the header. Its items are named
+    // apart (`splitMenuItem_`), the two menus have the same types.
+    SplitWithMenu {
+        id: splitMenu
+
+        // The panel it is open on and where the keyboard goes back to.
+        property string instance
+        property string keep
+
+        objectName: "splitMenu"
+        // The binding to the button of the header goes with the menu: a
+        // rebuild of the layout destroys the button.
+        onClosed: splitMenu.x = 0
+        itemPrefix: "splitMenuItem_"
+        panelTypes: view.panelTypes
+        experimentalPanelTypes: view.experimentalPanelTypes
+        onPicked: (action, type) => view.edit(action, {
+                panel: type,
+                keepKeyboard: splitMenu.keep
+            }, splitMenu.instance)
+    }
+
     LinkEditor {
         id: linkEditor
 
         onClosed: Qt.callLater(view.applyPendingFocus)
-        onLinkChosen: (instance, input, from, output) => view.layoutEdit("setLink", {
+        onLinkChosen: (instance, input, from, output, keepKeyboard) => view.layoutEdit("setLink", {
                 instance: instance,
                 input: input,
                 from: from,
-                output: output
+                output: output,
+                keepKeyboard: keepKeyboard
             })
     }
 
@@ -1200,8 +1225,25 @@ Item {
         panelMenu.openUnder(slot, button);
     }
 
-    // The menu of the header of the panel `instance` is open.
+    // Opens the Split with… menu under the Split button of the header of
+    // `slot`, its right edge at the button's; a second click closes it.
+    function openSplitUnder(slot, button) {
+        if (splitMenu.visible && splitMenu.instance === slot.instanceId) {
+            splitMenu.close();
+            return;
+        }
+        splitMenu.instance = slot.instanceId;
+        splitMenu.keep = view.keepKeyboardFor(slot);
+        // A press on the button is not outside: its click closes the menu.
+        splitMenu.closePolicy = Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent;
+        splitMenu.popup(button, button.width - splitMenu.implicitWidth, button.height);
+        // The width of the rows is settled after the menu opens: the right
+        // edge stays at the button's.
+        splitMenu.x = Qt.binding(() => button.width - splitMenu.width);
+    }
+
+    // A menu that a header opened for the panel `instance` is open.
     function headerMenuOpenFor(instance) {
-        return panelMenu.visible && panelMenu.fromHeader && panelMenu.instance === instance;
+        return (panelMenu.visible && panelMenu.fromHeader && panelMenu.instance === instance) || (splitMenu.visible && splitMenu.instance === instance);
     }
 }
