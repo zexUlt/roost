@@ -617,8 +617,16 @@ bool Shell::FollowsChat(const Slot& slot) const {
            slot.Instance == QLatin1String(TERMINAL_INSTANCE);
 }
 
+bool Shell::WantsChat(const Slot& slot) const {
+    return FollowsChat(slot) &&
+           (OpenInChat_ ||
+            (slot.Item && slot.Item->property("chatWanted").toBool()));
+}
+
+void Shell::OnChatWanted() { SyncChat(); }
+
 void Shell::MakeChat(Slot& slot) {
-    if (!OpenInChat_ || !FollowsChat(slot) || !slot.ChatPanel.isNull()) {
+    if (!WantsChat(slot) || !slot.ChatPanel.isNull()) {
         return;
     }
     QQuickItem* chat = Loader_.CreatePanel(
@@ -635,9 +643,10 @@ void Shell::SyncChat() {
         if (!FollowsChat(slot)) {
             continue;
         }
-        if (OpenInChat_ && slot.Panel) {
+        const bool wants = WantsChat(slot);
+        if (wants && slot.Panel) {
             MakeChat(slot);
-        } else if (!OpenInChat_ && slot.ChatPanel) {
+        } else if (!wants && slot.ChatPanel) {
             // PanelAboutToBeDestroyed tells the slot; the chat closes its
             // session when it goes.
             Loader_.DestroyPanel(slot.ChatPanel.data());
@@ -916,6 +925,11 @@ void Shell::OnSlotCreated(const QVariant& value) {
     // to it would let go of the links of the panel that moves to the new one.
     slot->Item = item;
     Write(*slot, "chatAgents", ChatAgents_);
+    Write(*slot, "followsChat", FollowsChat(*slot));
+    // Queued: the chat panel is made or let go of outside the handler of the
+    // slot's own property.
+    connect(item, SIGNAL(chatWantedChanged()), this, SLOT(OnChatWanted()),
+            Qt::QueuedConnection);
     slot->Links.clear();
     slot->BrokenLinks.clear();
     slot->LinkInput.clear();

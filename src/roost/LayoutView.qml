@@ -28,10 +28,11 @@ Item {
     property var companionTypes: []
     // The ids of the agents that have a chat; written by the window.
     property var chatAgents: []
-    // Instance id -> the session that the person asked to see in the terminal
-    // of the slot ("Answer in terminal"); written by the slots, and it outlives
-    // them: a layout that is published again makes new slots.
-    readonly property var terminalAsked: ({})
+    // Instance id -> the view (terminal or chat) that the person chose for a
+    // session of the slot ("Answer in terminal", chat.toggleView); written by
+    // the slots, and it outlives them: a layout that is published again makes
+    // new slots.
+    readonly property var viewAsked: ({})
     // The strip the hidden lists collapse into: `stripWidth` wide, at the edge
     // of the layout where the lists were (the end when the first hidden list
     // comes after the first shown panel in the document), the gap of the
@@ -551,12 +552,11 @@ Item {
         }
     }
 
-    // The terminal slot that shows the chat of the session of the panel
-    // `instance` (the setting `openInChat` is on), or null. The panel is the
-    // one with the keyboard if it takes a session, else the one that a list
-    // with the keyboard feeds, else the first in the tree that takes a
-    // session: the choice of OpenChat (layout_commands.cpp).
-    function chatShownInTerminalSlot(instance) {
+    // The slot of the panel that takes the session for the panel `instance`:
+    // the panel is the one with the keyboard if it takes a session, else the
+    // one that a list with the keyboard feeds, else the first in the tree that
+    // takes a session: the choice of OpenChat (layout_commands.cpp). Or null.
+    function sessionSlotOf(instance) {
         const own = view.slotOf(instance);
         if (own === null) {
             return null;
@@ -579,8 +579,30 @@ Item {
             return null;
         };
         const fed = fedBy(instance).filter(slot => takesSession(slot));
-        const target = takesSession(own) ? own : (fed.find(slot => !view.companionTypes.includes(slot.panelType)) ?? fed[0] ?? firstTaking(view.tree));
+        return takesSession(own) ? own : (fed.find(slot => !view.companionTypes.includes(slot.panelType)) ?? fed[0] ?? firstTaking(view.tree));
+    }
+
+    // The terminal slot that shows the chat of the session of the panel
+    // `instance` (the setting `openInChat` is on, or the person chose it), or
+    // null; the slot is `sessionSlotOf`.
+    function chatShownInTerminalSlot(instance) {
+        const target = view.sessionSlotOf(instance);
         return target !== null && !view.companionTypes.includes(target.panelType) && target.shownType === "chat.view" ? target : null;
+    }
+
+    // The command chat.toggleView: the terminal slot of the panel with the
+    // keyboard shows the other view of its session. The refusal is a thrown
+    // error, as that of `guarded`: the strip says why. The keyboard stays in the
+    // slot (`PanelSlot.arrange`).
+    function toggleChatView() {
+        const target = view.sessionSlotOf(view.targetInstance());
+        if (target === null || view.companionTypes.includes(target.panelType)) {
+            throw new Error("no panel here shows a session");
+        }
+        const why = target.toggleView();
+        if (why !== "") {
+            throw new Error(why);
+        }
     }
 
     // "Answer in terminal" of the chat panel `instance`: the terminal slots
@@ -594,9 +616,10 @@ Item {
         for (const id of Object.keys(view.slots)) {
             const slot = view.slots[id];
             if (slot !== chat && !view.companionTypes.includes(slot.panelType) && slot.shownType === "chat.view" && slot.sameSession(slot.linkedSession, session)) {
-                slot.terminalFor = {
+                slot.viewFor = {
                     "agent": session.agent,
-                    "id": session.id
+                    "id": session.id,
+                    "view": "terminal"
                 };
             }
         }
@@ -1061,6 +1084,9 @@ Item {
         // the key and the menu do nothing: roostd would answer that the
         // plugin has no backend. A chat panel with the keyboard is asked first.
         Roost.commands.registerCommand("chat.quote", () => null);
+        // chat.toggleView, the same plugin: the window runs it, as the layout
+        // commands, because the slot it acts on is the window's.
+        Roost.commands.registerCommand("chat.toggleView", view.guarded(() => view.toggleChatView()));
         // The search of the sessions is the palette of the window: it opens on
         // the sessions of the list the keyboard is in.
         Roost.commands.registerCommand("sessions.search", () => view.searchSessions());

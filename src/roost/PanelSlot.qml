@@ -81,23 +81,40 @@ FocusScope {
         }
         return null;
     }
-    // The session that the person asked to see in the terminal, {agent, id},
-    // or null. It holds while the links bring that session, and goes with the
-    // first other: the state of the window, not stored.
+    // The view that the person chose for a session, {agent, id, view}, `view`
+    // "terminal" or "chat", or null: "Answer in terminal" of the chat and the
+    // command chat.toggleView write it. It holds while the links bring that
+    // session, and goes with the first other (the setting `openInChat` is the
+    // view again): the state of the window, not stored.
     // The layout view keeps it by instance id (`askedStore`), so a new slot
     // of the same instance (the layout is published again) takes it over.
     property var askedStore: ({})
-    property var terminalFor: root.askedStore[root.instanceId] ?? null
-    onTerminalForChanged: {
-        if (root.terminalFor === null) {
+    property var viewFor: root.askedStore[root.instanceId] ?? null
+    onViewForChanged: {
+        if (root.viewFor === null) {
             delete root.askedStore[root.instanceId];
         } else {
-            root.askedStore[root.instanceId] = root.terminalFor;
+            root.askedStore[root.instanceId] = root.viewFor;
         }
     }
-    readonly property bool terminalAsked: root.terminalFor !== null && root.sameSession(root.terminalFor, root.linkedSession)
+    // Written by the shell: the slot is the terminal of the default layout,
+    // the only one that can have a chat.view of its own.
+    property bool followsChat: false
+    // The person chose the chat: the shell makes the chat panel of the slot
+    // even while the setting is off, and lets it go when this turns false.
+    readonly property bool chatWanted: root.viewFor !== null && root.viewFor.view === "chat"
+    // Whether the chat is what the session `s` shows: its agent has a chat and
+    // the person chose it, or chose nothing and the chat panel is there (the
+    // shell makes it while the setting is on).
+    function inChat(s) {
+        if (s === null || !root.chatAgents.includes(s.agent)) {
+            return false;
+        }
+        const choice = root.sameSession(root.viewFor, s) ? root.viewFor.view : "";
+        return choice === "chat" || (choice !== "terminal" && root.chatPanel !== null);
+    }
     // Whether the chat is what the slot shows.
-    readonly property bool chatShown: root.chatPanel !== null && !root.terminalAsked && root.linkedSession !== null && root.chatAgents.includes(root.linkedSession.agent)
+    readonly property bool chatShown: root.chatPanel !== null && root.linkedSession !== null && root.inChat(root.linkedSession)
     // The type of the panel that is shown: what the keys with `when` and the
     // menu read, so that a key of the terminal does not act in the chat.
     readonly property string shownType: root.chatShown ? "chat.view" : root.panelType
@@ -105,11 +122,32 @@ FocusScope {
     readonly property Item shownPanel: root.chatShown ? root.chatPanel : root.panel
 
     function forTerminal(s) {
-        return s !== null && root.chatPanel !== null && root.chatAgents.includes(s.agent) && !root.sameSession(root.terminalFor, s) ? null : s;
+        return root.inChat(s) ? null : s;
     }
 
     function forChat(s) {
-        return s !== null && root.chatPanel !== null && root.chatAgents.includes(s.agent) && !root.sameSession(root.terminalFor, s) ? s : null;
+        return root.inChat(s) ? s : null;
+    }
+
+    // The command chat.toggleView: the other view of the session the slot
+    // shows. Returns why it cannot, or "".
+    function toggleView() {
+        const s = root.linkedSession;
+        if (!root.followsChat) {
+            return "this panel has no chat view (Open Chat opens one beside it)";
+        }
+        if (s === null) {
+            return "this panel shows no session";
+        }
+        if (!root.chatAgents.includes(s.agent)) {
+            return "the agent of this session has no chat";
+        }
+        root.viewFor = {
+            "agent": s.agent,
+            "id": s.id,
+            "view": root.inChat(s) ? "terminal" : "chat"
+        };
+        return "";
     }
 
     function sameSession(a, b) {
@@ -182,17 +220,18 @@ FocusScope {
 
         function onTerminalRequested() {
             const session = root.linkedSession;
-            root.terminalFor = session === null ? null : {
+            root.viewFor = session === null ? null : {
                 "agent": session.agent,
-                "id": session.id
+                "id": session.id,
+                "view": "terminal"
             };
         }
     }
 
     onLinkedSessionChanged: {
         // No session (the source is being rebuilt) is no other session.
-        if (root.linkedSession !== null && !root.sameSession(root.terminalFor, root.linkedSession)) {
-            root.terminalFor = null;
+        if (root.linkedSession !== null && !root.sameSession(root.viewFor, root.linkedSession)) {
+            root.viewFor = null;
         }
     }
 
