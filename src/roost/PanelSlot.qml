@@ -11,11 +11,13 @@ import Roost.Api
 //
 // A slot that follows the setting of the chat plugin (the terminal of the
 // default layout, design.md §6) has a second panel, `chatPanel`, the chat.view
-// that the shell makes while the setting is on. The slot shows one of the two
-// at a time: the chat when the agent of the session that the links bring has a
-// chat (`chatAgents`) and the person has not asked for the terminal of this
-// session, else `panel`. The panel that is not shown is hidden and gets no
-// session from the links, so a terminal that is not shown holds no channel.
+// that the shell makes while the setting is on or the person chose the chat
+// (chat.toggleView, `viewFor`). The slot shows one of the two at a time: the
+// chat when the agent of the session that the links bring has a chat
+// (`chatAgents`) and the person has not asked for the terminal of this session
+// (by default the setting `chatByDefault` decides), else `panel`. The panel
+// that is not shown is hidden and gets no session from the links, so a
+// terminal that is not shown holds no channel.
 FocusScope {
     id: root
 
@@ -100,18 +102,24 @@ FocusScope {
     // Written by the shell: the slot is the terminal of the default layout,
     // the only one that can have a chat.view of its own.
     property bool followsChat: false
+    // Written by the shell: the setting `openInChat`, the view of a session
+    // that the person has not chosen a view for.
+    property bool chatByDefault: false
+    // Written by the shell: it could not make the chat panel, so the terminal
+    // shows the session whatever the view.
+    property bool chatUnavailable: false
     // The person chose the chat: the shell makes the chat panel of the slot
     // even while the setting is off, and lets it go when this turns false.
     readonly property bool chatWanted: root.viewFor !== null && root.viewFor.view === "chat"
     // Whether the chat is what the session `s` shows: its agent has a chat and
-    // the person chose it, or chose nothing and the chat panel is there (the
-    // shell makes it while the setting is on).
+    // the person chose it, or chose nothing and the setting is on. The setting,
+    // not the chat panel: the panel of the session before outlives the switch.
     function inChat(s) {
-        if (s === null || !root.chatAgents.includes(s.agent)) {
+        if (s === null || root.chatUnavailable || !root.chatAgents.includes(s.agent)) {
             return false;
         }
         const choice = root.sameSession(root.viewFor, s) ? root.viewFor.view : "";
-        return choice === "chat" || (choice !== "terminal" && root.chatPanel !== null);
+        return choice === "chat" || (choice !== "terminal" && root.chatByDefault);
     }
     // Whether the chat is what the slot shows.
     readonly property bool chatShown: root.chatPanel !== null && root.linkedSession !== null && root.inChat(root.linkedSession)

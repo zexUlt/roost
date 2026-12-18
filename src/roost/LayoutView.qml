@@ -596,8 +596,11 @@ Item {
     // slot (`PanelSlot.arrange`).
     function toggleChatView() {
         const target = view.sessionSlotOf(view.targetInstance());
-        if (target === null || view.companionTypes.includes(target.panelType)) {
+        if (target === null) {
             throw new Error("no panel here shows a session");
+        }
+        if (view.companionTypes.includes(target.panelType)) {
+            throw new Error("the chat beside the terminal has no other view (use the key in the terminal panel)");
         }
         const why = target.toggleView();
         if (why !== "") {

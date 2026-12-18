@@ -628,17 +628,27 @@ private slots:
         Toggle();
         QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
 
+        TerminalWatch watch(PanelByInstance(SLOT));
         QPointer<QQuickItem> before = TheSlot();
         QCOMPARE(RunError("layout.toggleLists"), QString());
         QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(SlotHolding(Chat()) == TheSlot(), TIMEOUT_MS);
+        // The new layout neither gave the hidden terminal the session nor made
+        // the chat again.
+        QCOMPARE(watch.Sessions, QStringList());
+        QCOMPARE(watch.Statuses, QStringList());
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 1, TIMEOUT_MS);
 
         // The setting is off: the other session is in the terminal, the chat
         // panel goes, and the first one, chosen again, is not the chosen one.
+        // The chat never gets the other session: one open, one close.
         Select("fixchat", TWO);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(TWO), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Chat() == nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("close"), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("open"), 1);
+        QCOMPARE(watch.Sessions, QStringList{TWO});
         Select("fixchat", ONE);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
     }

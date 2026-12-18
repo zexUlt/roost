@@ -636,6 +636,8 @@ void Shell::MakeChat(Slot& slot) {
         Write(slot, "chatAgents", ChatAgents_);
         Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(chat));
     }
+    // No chat: the slot keeps the terminal, whatever the view asked for.
+    Write(slot, "chatUnavailable", chat == nullptr);
 }
 
 void Shell::SyncChat() {
@@ -644,6 +646,10 @@ void Shell::SyncChat() {
             continue;
         }
         const bool wants = WantsChat(slot);
+        Write(slot, "chatByDefault", OpenInChat_);
+        if (!wants) {
+            Write(slot, "chatUnavailable", false);
+        }
         if (wants && slot.Panel) {
             MakeChat(slot);
         } else if (!wants && slot.ChatPanel) {
@@ -926,6 +932,7 @@ void Shell::OnSlotCreated(const QVariant& value) {
     slot->Item = item;
     Write(*slot, "chatAgents", ChatAgents_);
     Write(*slot, "followsChat", FollowsChat(*slot));
+    Write(*slot, "chatByDefault", FollowsChat(*slot) && OpenInChat_);
     // Queued: the chat panel is made or let go of outside the handler of the
     // slot's own property.
     connect(item, SIGNAL(chatWantedChanged()), this, SLOT(OnChatWanted()),
