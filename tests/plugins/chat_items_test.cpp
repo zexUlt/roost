@@ -1292,6 +1292,27 @@ private slots:
         }
     }
 
+    // Kinds that Claude Code writes in normal work and the chat has nothing to
+    // show for are skipped without a word.
+    void TheKindsTheChatSkipsAreNotWarnedAbout() {
+        QueuedPrompts scanner;
+        QList<QByteArray> lines;
+        for (const char* type : {"cost-state", "isolation-latch",
+                                 "custom-title", "agent-setting"}) {
+            lines.append(QByteArray("{\"type\":\"") + type + "\"}");
+        }
+        for (const char* type :
+             {"file", "command_permissions", "critical_system_reminder",
+              "invoked_skills", "hook_cancelled", "plan_mode_exit",
+              "hook_non_blocking_error", "hook_permission_decision"}) {
+            lines.append(QByteArray("{\"parentUuid\":\"p\",\"attachment\":"
+                                    "{\"type\":\"") +
+                         type + "\"},\"type\":\"attachment\"}");
+        }
+        FeedAll(scanner, lines);
+        QVERIFY(scanner.TakeWarnings().isEmpty());
+    }
+
     // A kind that is not known is told once, with its name and nothing else
     // of the line; a notification status too.
     void AKindThatIsNotKnownIsToldOnceByItsNameOnly() {

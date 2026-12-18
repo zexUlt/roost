@@ -990,9 +990,12 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
         }
     };
     // The kinds of the transcript that the scan does not know: its own set
-    // makes it once per chat.
-    const auto logKinds = [&chat] {
+    // makes it once per chat, Warned_ once for the life of the backend.
+    const auto logKinds = [this, &chat] {
         for (const QString& warning : chat.Queued.TakeWarnings()) {
+            if (!Warned_.insert(warning).second) {
+                continue;
+            }
             qWarning("claude-adapter: chat: %s", qUtf8Printable(warning));
         }
     };
