@@ -8,7 +8,12 @@ import Roost.Api
 // the panel menu and the close. It is drawn on the card of the slot, with no
 // fill and no line, and read from the shown panel's optional properties
 // (`panelTitle`, `panelSubtitle`); the slot shows it only for a panel that has
-// a `panelTitle`.
+// a `panelTitle`. The panel may also give `panelControls`, an Item (with an implicit
+// size) with its own controls: the header takes it as a visual child between the title and
+// the buttons of the layout, and lets it go when another panel is shown. The
+// QObject parent stays the panel, so `findChild` and `id` work as before. The
+// header writes the width left for the controls into `panelControlsRoom` of the
+// panel, if it declares that.
 //
 // The buttons of the layout (links, Split with…, the menu, the close) show
 // while the pointer is on the slot, the keyboard is in it, or the menu that
@@ -35,12 +40,27 @@ Item {
     readonly property int fullButtonsWidth: 4 * Roost.theme.iconButtonSize + 3 * Roost.theme.spaceSmall
     readonly property int narrowButtonsWidth: 2 * Roost.theme.iconButtonSize + Roost.theme.spaceSmall
     readonly property real fixedWidth: root.leftPadding + root.titleMinimum + Roost.theme.panelGap + Roost.theme.space
+    // The controls of the shown panel (`panelControls`), or null, and the room
+    // they take: their width and the space before them, 0 when they show nothing.
+    readonly property Item controls: {
+        const item = root.panel !== null ? root.panel["panelControls"] : null;
+        return item instanceof Item ? item : null;
+    }
+    // The size of the controls is their implicit size (an Item that holds them
+    // sizes itself by it; the header gives it that size).
+    readonly property real controlsWidth: root.controls !== null ? root.controls.implicitWidth : 0
+    readonly property real controlsHeight: root.controls !== null ? root.controls.implicitHeight : 0
+    readonly property real holderHeight: Math.max(Roost.theme.iconButtonSize, root.controlsHeight)
+    readonly property real controlsSpan: root.controlsWidth > 0 ? Roost.theme.space + root.controlsWidth : 0
     // The width at which the header has all four buttons and the title keeps
-    // its minimum.
-    readonly property real fullWidth: root.fixedWidth + root.fullButtonsWidth
+    // its minimum, with the controls of the panel.
+    readonly property real fullWidth: root.fixedWidth + root.controlsSpan + root.fullButtonsWidth
     readonly property bool narrow: root.width < root.fullWidth
     readonly property int buttonsWidth: root.narrow ? root.narrowButtonsWidth : root.fullButtonsWidth
-    readonly property real minimumWidth: root.fixedWidth + root.narrowButtonsWidth
+    readonly property real minimumWidth: root.fixedWidth + root.controlsSpan + root.narrowButtonsWidth
+    // What the controls may take when all four buttons are there: it does not
+    // depend on `narrow`, which depends on the controls.
+    readonly property real controlsRoom: Math.max(0, root.width - root.fixedWidth - Roost.theme.space - root.fullButtonsWidth)
     // The panel takes inputs (written by the layout node).
     readonly property bool hasInputs: root.slot.hasInputs
     readonly property bool broken: root.slot.brokenLinks !== ""
@@ -60,6 +80,36 @@ Item {
     // 76 is the height of the head of the lists strip (18-style.md): the
     // headers of neighbours stand on one line.
     implicitHeight: Math.max(76, root.titleTop + column.implicitHeight + Roost.theme.space)
+
+    // The controls of the panel are visual children of the holder while the
+    // panel is shown; the previous ones are let go, unless another header took
+    // them (a slot that a new one has displaced).
+    property Item adopted: null
+
+    function adopt() {
+        if (root.adopted !== null && root.adopted !== root.controls && root.adopted.parent === holder) {
+            root.adopted.parent = null;
+        }
+        root.adopted = root.controls;
+        if (root.controls !== null) {
+            root.controls.parent = holder;
+            root.controls.x = 0;
+        }
+    }
+
+    function writeRoom() {
+        if (root.panel !== null && root.panel["panelControlsRoom"] !== undefined) {
+            root.panel["panelControlsRoom"] = root.controlsRoom;
+        }
+    }
+
+    onControlsChanged: adopt()
+    onControlsRoomChanged: writeRoom()
+    onPanelChanged: writeRoom()
+    Component.onCompleted: {
+        adopt();
+        writeRoom();
+    }
 
     function read(name) {
         const value = root.panel !== null ? root.panel[name] : undefined;
@@ -104,6 +154,43 @@ Item {
                 color: Roost.theme.textSecondary
                 textFormat: Text.PlainText
                 text: root.subtitle
+            }
+        }
+
+        Item {
+            Layout.preferredWidth: root.controlsWidth > 0 ? Roost.theme.space : 0
+        }
+
+        // The controls of the panel, in the middle of the title line.
+        Item {
+            id: holder
+
+            Layout.preferredWidth: root.controlsWidth
+            Layout.preferredHeight: root.holderHeight
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: root.titleTop + Math.round((titleLabel.implicitHeight - root.holderHeight) / 2)
+
+            // The controls have their implicit size: an item of no size takes no
+            // click for its children.
+            Binding {
+                target: root.controls
+                property: "width"
+                value: root.controlsWidth
+                when: root.controls !== null
+            }
+
+            Binding {
+                target: root.controls
+                property: "height"
+                value: root.controlsHeight
+                when: root.controls !== null
+            }
+
+            Binding {
+                target: root.controls
+                property: "y"
+                value: Math.round((root.holderHeight - root.controlsHeight) / 2)
+                when: root.controls !== null
             }
         }
 

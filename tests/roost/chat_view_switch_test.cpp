@@ -499,6 +499,53 @@ private slots:
 
     // A layout that is published again makes new slots; the terminal that was
     // asked for stays.
+    // The header of the layout follows the panel that the slot shows: its
+    // title and the controls of that panel (`panelControls`); the controls of
+    // the panel that is not shown are not in the header.
+    void TheHeaderFollowsTheShownPanelWhenTheChatAndTheTerminalSwap() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QQuickItem* const header =
+            TheSlot()->findChild<QQuickItem*>("panelHeader");
+        QQuickItem* const title =
+            TheSlot()->findChild<QQuickItem*>("panelHeaderTitle");
+        QVERIFY(header != nullptr && title != nullptr);
+        const auto controlsOf = [](QQuickItem* panel) {
+            return panel->property("panelControls").value<QQuickItem*>();
+        };
+        QQuickItem* const chatControls = controlsOf(Chat());
+        QQuickItem* const terminalControls = controlsOf(PanelByInstance(SLOT));
+        QVERIFY(chatControls != nullptr && terminalControls != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(header->isAncestorOf(chatControls) &&
+                                     !header->isAncestorOf(terminalControls),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(title->property("text").toString(),
+                                  Chat()->property("panelTitle").toString(),
+                                  TIMEOUT_MS);
+        QVERIFY(!title->property("text").toString().isEmpty());
+
+        QQuickItem* answer = Chat()->findChild<QQuickItem*>("chatStateAnswer");
+        QTRY_VERIFY_WITH_TIMEOUT(IsShown(answer), TIMEOUT_MS);
+        const QPointF center = answer->mapToScene(
+            QPointF(answer->width() / 2, answer->height() / 2));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          center.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(header->isAncestorOf(terminalControls) &&
+                                     !header->isAncestorOf(chatControls),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            title->property("text").toString(),
+            PanelByInstance(SLOT)->property("panelTitle").toString(),
+            TIMEOUT_MS);
+    }
+
     void AnswerInTheTerminalSurvivesANewLayout() {
         Boot();
         if (QTest::currentTestFailed()) {

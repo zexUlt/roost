@@ -90,7 +90,7 @@ FocusScope {
     // the font: a line of the input and the feed asks for the room of its
     // letters, so a large interface font makes the panel wider and taller.
     readonly property real minimumWidth: 2 * Roost.theme.panelPadding + Math.ceil(32 * panelMetrics.averageCharacterWidth)
-    readonly property real minimumHeight: head.height + 2 * Roost.theme.panelPadding + Math.ceil(12 * panelMetrics.lineSpacing)
+    readonly property real minimumHeight: 2 * Roost.theme.panelPadding + Math.ceil(12 * panelMetrics.lineSpacing)
 
     // Set by the loader before it destroys the panel (the owner is still
     // alive then): the session is closed while its commands have an owner.
@@ -851,7 +851,7 @@ FocusScope {
     }
 
     // `info` changes only when the title, cwd or state does: the bindings of
-    // the head wake on an assignment, equal or not.
+    // the header wake on an assignment, equal or not.
     function setInfo(found) {
         const same = found === null || info === null ? found === info : found.title === info.title && found.cwd === info.cwd && found.state === info.state;
         if (!same) {
@@ -882,25 +882,32 @@ FocusScope {
     }
 
     // The title the list shows for the session, its id if it has none.
-    readonly property string headTitle: !session ? "No session" : oneLine(info && info.title ? info.title : session.id)
+    readonly property string panelTitle: !session ? "No session" : oneLine(info && info.title ? info.title : session.id)
 
-    // `state · cwd`, as the head of the terminal; empty without a listed session.
-    readonly property string headMeta: !session || !info ? "" : oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "))
+    // `state · cwd`, as the header of the terminal; empty without a listed session.
+    readonly property string panelSubtitle: !session || !info ? "" : oneLine([stateWord(info.state), info.cwd].filter(part => part).join(" · "))
 
-    // The button of the pull requests, or null while the plugin `pulls` is off.
+    // The button of the pull requests, or null while the plugin `pulls` is
+    // off; it is in `panelControls`, shown by the header of the layout
+    // (PanelHeader.qml), which writes `panelControlsRoom`.
     property var pullsButton: null
+    property real panelControlsRoom: Infinity
+    property Item panelControls: Item {
+        id: controls
+
+        // The size of the button, none while it is not shown; the header
+        // gives the item this size.
+        implicitWidth: root.pullsButton !== null && root.pullsButton.visible ? root.pullsButton.width : 0
+        implicitHeight: root.pullsButton !== null ? root.pullsButton.height : 0
+    }
 
     function makePullsButton() {
         try {
-            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", head, "PullsButton");
-            button.anchors.right = head.right;
-            // Before the close button of the layout, not under it.
-            button.anchors.rightMargin = Qt.binding(() => Roost.theme.panelCloseReserve);
-            button.anchors.verticalCenter = head.verticalCenter;
+            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", controls, "PullsButton");
             button.session = Qt.binding(() => root.session);
             button.maxWidth = Qt.binding(() => root.width - 32);
-            // Room for the title (titleMin), the icon and the full words.
-            button.room = Qt.binding(() => head.width - head.headingX - head.titleMin - 2 * Roost.theme.panelPadding - Roost.theme.panelCloseReserve);
+            // Room for the icon and the full words, else the compact form.
+            button.room = Qt.binding(() => root.panelControlsRoom);
             pullsButton = button;
         } catch (error) {
             // The plugin `pulls` being off is a normal state, not a warning.
@@ -939,67 +946,13 @@ FocusScope {
         }
     }
 
-    // The head, as the head of the terminal (TerminalPanel.qml), so that the
-    // title does not move when a terminal is replaced by a chat: 76 high, or
-    // as high as the two lines with the padding when a large font needs more;
-    // the title starts at 20, the button of the pull requests (PullsButton of
-    // the module RoostPulls, the plugin `pulls`; not there while that plugin
-    // is off) is at the right end.
-    Item {
-        id: head
-
-        objectName: "chatHead"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
-        // Where the title starts: the panel padding, no button before it.
-        readonly property real headingX: 20
-        // Room for the title, which elides.
-        readonly property real titleMin: 80
-
-        Column {
-            id: heading
-
-            anchors.left: parent.left
-            anchors.leftMargin: head.headingX
-            anchors.right: root.pullsButton !== null && root.pullsButton.visible ? root.pullsButton.left : parent.right
-            anchors.rightMargin: Roost.theme.panelPadding
-            anchors.verticalCenter: parent.verticalCenter
-
-            Text {
-                objectName: "chatTitle"
-                width: parent.width
-                textFormat: Text.PlainText
-                text: root.headTitle
-                font: Roost.theme.headingFont
-                color: Roost.theme.text
-                elide: Text.ElideRight
-                Accessible.role: Accessible.Heading
-                Accessible.name: text
-            }
-
-            Text {
-                objectName: "chatMeta"
-                width: parent.width
-                visible: text !== ""
-                textFormat: Text.PlainText
-                text: root.headMeta
-                font: Roost.theme.metaFont
-                color: Roost.theme.textSecondary
-                // The end of a path is the part that tells.
-                elide: Text.ElideMiddle
-            }
-        }
-    }
-
-    // The line between the head and the feed; `line`, the hairline between
-    // the parts of one card.
+    // The first line of the panel, under the header of the layout; `line`, the
+    // hairline between the parts of one card.
     Rectangle {
         id: headSeparator
 
         objectName: "chatHeadSeparator"
-        anchors.top: head.bottom
+        anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: 1
@@ -1009,7 +962,7 @@ FocusScope {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Roost.theme.panelPadding
-        anchors.topMargin: head.height + 1 + Roost.theme.panelGap
+        anchors.topMargin: 1 + Roost.theme.panelGap
         spacing: Roost.theme.panelGap
 
         // The runtime instead of the feed: one line, and the way to the page

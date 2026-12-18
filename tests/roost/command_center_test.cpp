@@ -364,7 +364,10 @@ private slots:
         }
         QQuickItem* const terminal = PanelOf(TERMINAL);
         QVERIFY(terminal != nullptr);
-        QVERIFY(terminal->findChild<QQuickItem*>("terminalHead") != nullptr);
+        // The head is the header of the layout, on the slot of the panel.
+        QVERIFY(Slot(TERMINAL)->findChild<QQuickItem*>("panelHeader") !=
+                nullptr);
+        QVERIFY(terminal->findChild<QQuickItem*>("terminalHead") == nullptr);
         QVERIFY(terminal->findChild<QQuickItem*>("commandsButton") == nullptr);
         QVERIFY(Strip() != nullptr);
     }

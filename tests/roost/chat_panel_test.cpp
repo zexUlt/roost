@@ -524,9 +524,15 @@ private:
         }
     }
 
-    // The text of the title of the head; empty while the head is not there.
+    // An item of the header of the layout (PanelHeader) of the slot `instance`.
+    QQuickItem* HeaderOf(const char* instance, const char* name) {
+        QQuickItem* slot = SlotByInstance(instance);
+        return slot == nullptr ? nullptr : slot->findChild<QQuickItem*>(name);
+    }
+
+    // The text of the title of the header; empty while it is not there.
     QString TitleText() {
-        const QQuickItem* title = In("chatTitle");
+        const QQuickItem* title = HeaderOf("chat", "panelHeaderTitle");
         return title == nullptr ? QString()
                                 : title->property("text").toString();
     }
@@ -560,22 +566,6 @@ private:
                                      Panel()->width() > 200 &&
                                      PanelByInstance("terminal")->width() > 200,
                                  TIMEOUT_MS);
-    }
-
-    // The item `name` in the head of the terminal; null while it is not built.
-    QQuickItem* InTerminal(const char* name) {
-        QQuickItem* panel = PanelByInstance("terminal");
-        return panel == nullptr ? nullptr : panel->findChild<QQuickItem*>(name);
-    }
-
-    // The distance of the button of the pull requests from the right end of
-    // the head, as the panel anchors it; -1 while there is no button.
-    static qreal ButtonMargin(QQuickItem* panel) {
-        const auto button = panel->property("pullsButton").value<QObject*>();
-        return button == nullptr ? -1
-                                 : QQmlProperty(button, "anchors.rightMargin")
-                                       .read()
-                                       .toReal();
     }
 
     // The window with the list and the panel linked to it; the sessions of
@@ -1050,10 +1040,10 @@ private slots:
         roost::Theme theme;
         theme.followFonts({{"uiFontSize", 26}});
         const QFontMetricsF metrics(theme.rowFont());
-        // The head is above the twelve lines, as in the terminal panel.
+        // The header is the slot's, not the panel's: the panel wants the
+        // twelve lines and its padding only.
         QTRY_VERIFY_WITH_TIMEOUT(
-            least("minimumHeight") >= In("chatHead")->height() +
-                                          2 * roost::Theme::panelPadding() +
+            least("minimumHeight") >= 2 * roost::Theme::panelPadding() +
                                           12 * metrics.lineSpacing() &&
                 least("minimumWidth") >= 2 * roost::Theme::panelPadding() +
                                              32 * metrics.averageCharWidth(),
@@ -1062,9 +1052,9 @@ private slots:
         QVERIFY(least("minimumWidth") > width);
     }
 
-    // The head of the panel: the title the list shows for the session, then
-    // the line, then the feed.
-    void TheHeadShowsTheTitleOfTheSessionAboveALineAboveTheFeed() {
+    // The header of the layout shows the title the list gives the session,
+    // then the line, then the feed: the chat has no head of its own.
+    void TheHeaderShowsTheTitleOfTheSessionAboveALineAboveTheFeed() {
         Boot({{"open", Result(Snapshot(QJsonArray{}))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -1072,37 +1062,41 @@ private slots:
         Open();
         QTRY_COMPARE_WITH_TIMEOUT(TitleText(), QStringLiteral("Chat ") + ONE,
                                   TIMEOUT_MS);
-        QQuickItem* head = In("chatHead");
-        QQuickItem* title = In("chatTitle");
+        QVERIFY(In("chatHead") == nullptr && In("chatTitle") == nullptr);
+        QQuickItem* slot = SlotByInstance("chat");
+        QQuickItem* head = HeaderOf("chat", "panelHeader");
+        QQuickItem* title = HeaderOf("chat", "panelHeaderTitle");
         QQuickItem* line = In("chatHeadSeparator");
         QQuickItem* feed = Feed();
         QVERIFY(head != nullptr && title != nullptr && line != nullptr &&
                 feed != nullptr);
         // A heading for a screen reader.
         QCOMPARE(AccessibleOf(title)->role(), QAccessible::Heading);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(head) && Shown(line) && Shown(feed),
+        // The header is over the panel, not in it.
+        QTRY_VERIFY_WITH_TIMEOUT(head->isVisible() && head->height() > 0 &&
+                                     Shown(line) && Shown(feed),
                                  TIMEOUT_MS);
-        QVERIFY(Panel()
-                    ->mapRectFromItem(head, head->boundingRect())
-                    .contains(Panel()->mapRectFromItem(title,
-                                                       title->boundingRect())));
-        // One pixel of the colour of the line, under the head, over the feed.
+        QVERIFY(head->boundingRect().contains(
+            head->mapRectFromItem(title, title->boundingRect())));
+        // The panel starts under the header; one pixel of the colour of the
+        // line is the first thing in it, over the feed.
         QCOMPARE(line->height(), 1.0);
         const qreal headBottom =
-            head->mapToItem(Panel(), QPointF(0, head->height())).y();
-        const qreal lineTop = line->mapToItem(Panel(), QPointF(0, 0)).y();
-        const qreal feedTop = feed->mapToItem(Panel(), QPointF(0, 0)).y();
-        QVERIFY2(lineTop >= headBottom, "the line is under the head");
+            head->mapToItem(slot, QPointF(0, head->height())).y();
+        const qreal lineTop = line->mapToItem(slot, QPointF(0, 0)).y();
+        const qreal feedTop = feed->mapToItem(slot, QPointF(0, 0)).y();
+        QCOMPARE(Panel()->mapToItem(slot, QPointF(0, 0)).y(), headBottom);
+        QVERIFY2(lineTop >= headBottom, "the line is under the header");
         QVERIFY2(feedTop >= lineTop + 1, "the feed is under the line");
         QCOMPARE(line->property("color").value<QColor>(),
                  Theme()->property("line").value<QColor>());
     }
 
-    // The title sits where the title of the terminal does, so that it does not
-    // move when a terminal is replaced by a chat: the same x in the panel, the
-    // same height of the head, the same place of the title in it, the same
-    // meta line and the same margin of the button of the pull requests.
-    void TheHeadSitsWhereTheHeadOfTheTerminalDoes() {
+    // The same header for the chat and the terminal, so that the title does
+    // not move when a terminal is replaced by a chat: the same height, the
+    // same place of the title in it (20 from the left) and the same line of
+    // state and cwd.
+    void TheHeaderOfTheChatIsTheHeaderOfTheTerminal() {
         Boot({{"open", Result(Snapshot(QJsonArray{}))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -1112,22 +1106,21 @@ private slots:
             return;
         }
         Select(ONE);
-        QTRY_VERIFY_WITH_TIMEOUT(In("chatTitle") != nullptr &&
-                                     InTerminal("terminalTitle") != nullptr &&
-                                     InTerminal("terminalHead") != nullptr &&
-                                     !TitleText().isEmpty(),
-                                 TIMEOUT_MS);
-        QQuickItem* chatHead = In("chatHead");
-        QQuickItem* chatTitle = In("chatTitle");
-        QQuickItem* termHead = InTerminal("terminalHead");
-        QQuickItem* termTitle = InTerminal("terminalTitle");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            HeaderOf("chat", "panelHeaderTitle") != nullptr &&
+                HeaderOf("terminal", "panelHeaderTitle") != nullptr &&
+                !TitleText().isEmpty(),
+            TIMEOUT_MS);
+        QQuickItem* chatHead = HeaderOf("chat", "panelHeader");
+        QQuickItem* chatTitle = HeaderOf("chat", "panelHeaderTitle");
+        QQuickItem* termHead = HeaderOf("terminal", "panelHeader");
+        QQuickItem* termTitle = HeaderOf("terminal", "panelHeaderTitle");
         QTRY_COMPARE_WITH_TIMEOUT(termTitle->property("text").toString(),
                                   TitleText(), TIMEOUT_MS);
-        QVERIFY(chatHead != nullptr && termHead != nullptr);
         // state · cwd under the title, in both, before anything is measured:
         // the line moves the title.
-        QQuickItem* chatMeta = In("chatMeta");
-        QQuickItem* termMeta = InTerminal("terminalMeta");
+        QQuickItem* chatMeta = HeaderOf("chat", "panelHeaderSubtitle");
+        QQuickItem* termMeta = HeaderOf("terminal", "panelHeaderSubtitle");
         QVERIFY(chatMeta != nullptr && termMeta != nullptr);
         const QString meta = QStringLiteral("idle \u00b7 /");
         QTRY_COMPARE_WITH_TIMEOUT(chatMeta->property("text").toString(), meta,
@@ -1136,20 +1129,13 @@ private slots:
                                   TIMEOUT_MS);
         QCOMPARE(chatHead->height(), termHead->height());
         QVERIFY(chatHead->height() >= 76);
-        const QPointF chatAt = chatTitle->mapToItem(Panel(), QPointF(0, 0));
-        const QPointF termAt =
-            termTitle->mapToItem(PanelByInstance("terminal"), QPointF(0, 0));
+        const QPointF chatAt = chatTitle->mapToItem(chatHead, QPointF(0, 0));
+        const QPointF termAt = termTitle->mapToItem(termHead, QPointF(0, 0));
         QCOMPARE(chatAt.x(), 20.0);
-        QCOMPARE(chatAt.x(), termAt.x());
-        QCOMPARE(chatAt.y(), termAt.y());
-        // The button of the pull requests: the same margin, the room of the
-        // close button of the layout.
-        QTRY_VERIFY_WITH_TIMEOUT(ButtonMargin(chatHead->parentItem()) >= 0,
-                                 TIMEOUT_MS);
-        QCOMPARE(ButtonMargin(chatHead->parentItem()),
-                 ButtonMargin(termHead->parentItem()));
-        QCOMPARE(ButtonMargin(chatHead->parentItem()),
-                 Theme()->property("panelCloseReserve").toReal());
+        QCOMPARE(chatAt, termAt);
+        // The panel starts under the header, with no head of its own.
+        QCOMPARE(Panel()->mapToItem(SlotByInstance("chat"), QPointF(0, 0)).y(),
+                 chatHead->height());
     }
 
     // A rename in the list is news of a row: the title follows it, and the
@@ -1207,7 +1193,7 @@ private slots:
     }
 
     // A long title is cut with an ellipsis and stays inside the head.
-    void ALongTitleElidesInsideTheHead() {
+    void ALongTitleElidesInsideTheHeader() {
         Boot({{"open", Result(Snapshot(QJsonArray{}))}});
         if (QTest::currentTestFailed()) {
             return;
@@ -1218,10 +1204,13 @@ private slots:
             QVariantMap{{"agent", "fixchat"},
                         {"id", QString("a-very-long-id-").repeated(30)}});
         QTRY_VERIFY_WITH_TIMEOUT(
-            In("chatTitle") != nullptr &&
-                In("chatTitle")->property("truncated").toBool(),
+            HeaderOf("chat", "panelHeaderTitle") != nullptr &&
+                HeaderOf("chat", "panelHeaderTitle")
+                    ->property("truncated")
+                    .toBool(),
             TIMEOUT_MS);
-        QVERIFY(In("chatTitle")->width() <= In("chatHead")->width());
+        QVERIFY(HeaderOf("chat", "panelHeaderTitle")->width() <=
+                HeaderOf("chat", "panelHeader")->width());
     }
 
     void TheSnapshotAndTheItemsAreShown() {

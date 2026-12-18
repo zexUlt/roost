@@ -3,8 +3,8 @@ import QtQuick.Controls
 import Roost.Api
 
 // The panel terminal.view: the session chosen in the list, shown in a
-// TerminalItem under a head (76 high at least) with the session's title and meta line
-// the icon button of the lists on the left. The shell writes `session`; the item
+// TerminalItem; the title and the meta line of the session, and the button of
+// the pull requests, are in the header of the layout (PanelHeader.qml). The shell writes `session`; the item
 // opens it and reports how it stands. Enter reopens a session that ended or
 // failed to open.
 FocusScope {
@@ -13,12 +13,15 @@ FocusScope {
     // A SessionRef, {agent, id}, or null; the input of the panel.
     property var session: null
 
-    // The least size of the panel: the head with its title (as wide as the
-    // list) and the empty state under it, three lines of the status text (it
-    // wraps by words and elides what does not fit, so the width is not paid
-    // for; #688, #698). The window reads them (PanelSlot.qml).
-    readonly property real minimumWidth: Math.max(200, head.headingX + head.titleMin + Roost.theme.panelPadding)
-    readonly property real minimumHeight: head.height + 24 + 3 * statusMetrics.lineSpacing
+    // The least size of the panel: as wide as the list and the empty state,
+    // three lines of the status text (it wraps by words and elides what does
+    // not fit, so the width is not paid for; #688, #698). The window reads
+    // them (PanelSlot.qml); the head is the header of the layout, which the
+    // slot adds.
+    readonly property real minimumWidth: 200
+    readonly property real minimumHeight: 24 + 3 * statusMetrics.lineSpacing
+    // Where the cells start: as the title of the header.
+    readonly property real cellsX: 20
 
     // The agent respawned `ref`: the shell calls this (the list panel's signal
     // `respawned`). When the panel shows that session the old attach is ending
@@ -86,7 +89,7 @@ FocusScope {
     }
 
     // `info` changes only when the title, cwd or state does: the bindings of
-    // the head wake on an assignment, equal or not.
+    // the header wake on an assignment, equal or not.
     function setInfo(found) {
         const same = found === null || info === null ? found === info : found.title === info.title && found.cwd === info.cwd && found.state === info.state;
         if (!same) {
@@ -115,11 +118,11 @@ FocusScope {
     // True while the shown ref is such a start.
     readonly property bool isPending: !!session && String(session.id).startsWith(pendingPrefix)
 
-    // The head: the title the list shows for the session (its id, if it has
+    // The header of the layout (PanelHeader.qml) shows these: the title the list shows for the session (its id, if it has
     // none), "Trusting a folder…" for a pending start (the folder is not in
     // the ref, and no contract carries it here), or the placeholder without
     // a session.
-    readonly property string headTitle: {
+    readonly property string panelTitle: {
         if (!session) {
             return "No session";
         }
@@ -130,7 +133,7 @@ FocusScope {
     }
 
     // `state · cwd`, as the row of the list; empty without a listed session.
-    readonly property string headMeta: {
+    readonly property string panelSubtitle: {
         if (!session || !info) {
             return "";
         }
@@ -140,20 +143,27 @@ FocusScope {
     // The button of the pull requests of the shown session, PullsButton of
     // the QML module RoostPulls (the plugin `pulls`; it has the list, the
     // popup under it, and the data); null while that plugin is off, and then
-    // the button is not there. It sits at the right end of the head.
+    // the button is not there. It is in `panelControls`, which the header of
+    // the layout shows before its own buttons; `panelControlsRoom` is written
+    // by the header.
     property var pullsButton: null
+    property real panelControlsRoom: Infinity
+    property Item panelControls: Item {
+        id: controls
+
+        // The size of the button, none while it is not shown; the header
+        // gives the item this size.
+        implicitWidth: root.pullsButton !== null && root.pullsButton.visible ? root.pullsButton.width : 0
+        implicitHeight: root.pullsButton !== null ? root.pullsButton.height : 0
+    }
 
     function makePullsButton() {
         try {
-            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", head, "PullsButton");
-            button.anchors.right = head.right;
-            // Before the close button of the layout, not under it.
-            button.anchors.rightMargin = Qt.binding(() => Roost.theme.panelCloseReserve);
-            button.anchors.verticalCenter = head.verticalCenter;
+            const button = Qt.createQmlObject("import RoostPulls\nPullsButton {}", controls, "PullsButton");
             button.session = Qt.binding(() => root.session);
             button.maxWidth = Qt.binding(() => root.width - 32);
-            // Room for the title (titleMin), the icon and the full words.
-            button.room = Qt.binding(() => head.width - head.headingX - head.titleMin - 2 * Roost.theme.panelPadding - Roost.theme.panelCloseReserve);
+            // Room for the icon and the full words, else the compact form.
+            button.room = Qt.binding(() => root.panelControlsRoom);
             pullsButton = button;
         } catch (error) {
             // The plugin `pulls` being off is a normal state, not a warning.
@@ -302,77 +312,21 @@ FocusScope {
     signal removeRequested(var ref)
     signal respawnRequested(var ref)
 
-    // The head, on the card: the icon button of the lists, then title and meta
-    // on the left. It has no fill: the card paints `surface` under it, and a
-    // square of its own would stick out of the arc of the card's corners. The
-    // buttons take no focus, so a click leaves the keyboard in the terminal
-    // (as the buttons of the tab bar, TabNode.qml). It is 76 high, or as high
-    // as the two lines with the padding above and below when a large font of
-    // the interface needs more.
-    Item {
-        id: head
-
-        objectName: "terminalHead"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: Math.max(76, heading.implicitHeight + 2 * Roost.theme.panelPadding)
-        // Where the title starts: the panel padding, no button before it.
-        readonly property real headingX: 20
-        // Room for the title, which elides.
-        readonly property real titleMin: 80
-
-        Column {
-            id: heading
-
-            objectName: "terminalHeading"
-
-            anchors.left: parent.left
-            anchors.leftMargin: head.headingX
-            anchors.right: root.pullsButton !== null && root.pullsButton.visible ? root.pullsButton.left : parent.right
-            anchors.rightMargin: Roost.theme.panelPadding
-            anchors.verticalCenter: parent.verticalCenter
-
-            Text {
-                objectName: "terminalTitle"
-                width: parent.width
-                textFormat: Text.PlainText
-                text: root.headTitle
-                font: Roost.theme.headingFont
-                color: Roost.theme.text
-                elide: Text.ElideRight
-            }
-
-            Text {
-                objectName: "terminalMeta"
-                width: parent.width
-                visible: text !== ""
-                textFormat: Text.PlainText
-                text: root.headMeta
-                font: Roost.theme.metaFont
-                color: Roost.theme.textSecondary
-                // The end of a path is the part that tells.
-                elide: Text.ElideMiddle
-            }
-        }
-    }
-
     TerminalItem {
         id: terminal
 
         objectName: "terminal"
-        anchors.top: head.bottom
+        anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: head.headingX
+        anchors.leftMargin: root.cellsX
         anchors.rightMargin: Roost.theme.cornerInset
-        // The cells start where the title of the head starts, and keep
+        // The cells start where the title of the header starts, and keep
         // `cornerInset` off the right and bottom edges of the card, so that the
-        // focus ring over the edge does not cover them. The head sits at the
-        // top, so there is no inset under it. Not
-        // anchored to the bottom: a card shorter than the head would give a
-        // negative height.
-        height: Math.max(0, root.height - head.height - Roost.theme.cornerInset)
+        // focus ring over the edge does not cover them. The header is over the
+        // panel, so there is no inset at the top. Not anchored to the bottom:
+        // a card shorter than the inset would give a negative height.
+        height: Math.max(0, root.height - Roost.theme.cornerInset)
         focus: true
         session: root.session
         // The family and size of settings.terminalFont, in every window.
@@ -460,7 +414,7 @@ FocusScope {
         id: statusLabel
 
         objectName: "terminalStatus"
-        anchors.top: head.bottom
+        anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
