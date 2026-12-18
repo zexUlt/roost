@@ -17,6 +17,7 @@
 #include "claude/backend/acp_reader.hpp"
 #include "claude/backend/quota_status.hpp"
 #include "claude/backend/status_line.hpp"
+#include "claude/backend/status_relay.hpp"
 #include "claude/backend/turn_limits.hpp"
 
 constexpr int TIMEOUT_MS = 10000;
@@ -1064,6 +1065,36 @@ private slots:
         QCOMPARE(changed.size(), 1);
         QVERIFY(QFile::remove(LimitsFile()));
         QTRY_VERIFY_WITH_TIMEOUT(watcher.Limits().Empty(), TIMEOUT_MS);
+    }
+
+    // With the relay on, the chat runs the original only: `tee` would feed the
+    // input of the chat itself into the file of the limits.
+    void TheChatRunsOnlyTheOriginalOfARelay() {
+        Trust(Project(), true);
+        QVERIFY(QDir().mkpath(Project()));
+        QVERIFY(QDir().mkpath(QFileInfo(LimitsFile()).absolutePath()));
+        Write("user/settings.json",
+              StatusLine(WrapRelay("echo mine", LimitsFile())));
+        QCOMPARE(ReadStatusLineSetting(Files(), Project())->Command,
+                 "echo mine");
+        roost::claude::StatusLine line(Files(), std::chrono::milliseconds(50),
+                                       std::chrono::milliseconds(10'000));
+        StatusLineSession session;
+        session.SessionId = "sid";
+        session.Cwd = Project();
+        line.SetSession(session);
+        QTRY_VERIFY_WITH_TIMEOUT(!line.Output().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(Span(line.Output().value("rows").toArray(), 0, 0)
+                     .value("t")
+                     .toString(),
+                 "mine");
+        QVERIFY(!QFileInfo::exists(LimitsFile()));
+    }
+
+    void ARelayThatMadeTheStatusLineIsNoStatusLineInTheChat() {
+        Trust(Project(), true);
+        Write("user/settings.json", StatusLine(WrapRelay(":", LimitsFile())));
+        QVERIFY(!ReadStatusLineSetting(Files(), Project()));
     }
 
 private:

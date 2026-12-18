@@ -222,6 +222,8 @@ private:
     // claude.chat.dialogPlugin {action: status | install | remove} -> {state:
     // installed | absent}, read back from `claude plugin list --json`.
     QFuture<jsonrpc::Result> RunDialogPlugin(const QJsonValue& args);
+    // claude.chat.limitsRelay {action: status|install|remove} (ADR 017).
+    jsonrpc::Result RunLimitsRelay(const QJsonValue& args);
     QFuture<jsonrpc::Result> Launch(
         RunRequest request, QString verb,
         std::function<jsonrpc::Result(const RunOutput&)> onSuccess,

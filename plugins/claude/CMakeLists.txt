@@ -19,6 +19,7 @@ add_library(claude_adapter_lib STATIC
     backend/session_files.cpp
     backend/slash_commands.cpp
     backend/status_line.cpp
+    backend/status_relay.cpp
     backend/turn_limits.cpp
 )
 target_include_directories(claude_adapter_lib PUBLIC ${PROJECT_SOURCE_DIR}/plugins)

@@ -23,6 +23,7 @@
       { "id": "claude.chat.window", "title": "The context window of a Claude session, from the Stop hook of the roost plugin", "internal": true },
       { "id": "claude.chat.answer", "title": "The answer of the person to a dialog card", "internal": true },
       { "id": "claude.chat.dialogPlugin", "title": "State, install or remove of the roost plugin of Claude Code", "internal": true },
+      { "id": "claude.chat.limitsRelay", "title": "State, turn on or off of the relay of Claude Code's status line input to roost", "internal": true },
       { "id": "claude.chat.columns", "title": "Tell the Claude chat the width of its column", "internal": true },
       { "id": "claude.chat.commands", "title": "The slash commands to suggest in the chat of a Claude session", "internal": true },
       { "id": "claude.files.open", "title": "Open the list of files of a Claude session", "internal": true },
