@@ -816,15 +816,20 @@ private slots:
         Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson", 0)});
         Script(SID1, QJsonArray{Play("plain_turn.updates.ndjson", 0)});
         Touch(SID1, "{\"type\":\"future-kind\"}\n");
-        Touch(SID2, "{\"type\":\"future-kind\"}\n");
+        // "barrier-kind" is only in the second chat, after "future-kind": the
+        // same pass of the scan logs both in that order, so once its line is
+        // in the log, a repeated "future-kind" line would be there too.
+        Touch(SID2,
+              "{\"type\":\"future-kind\"}\n{\"type\":\"barrier-kind\"}\n");
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open("s1").contains("result"));
         QTRY_VERIFY_WITH_TIMEOUT(
             Backend_.LogHas("record type \"future-kind\" is not known"),
             TIMEOUT_MS);
         QVERIFY(Backend_.Open("s2").contains("result"));
-        // The second chat has been opened and read: the line is not repeated.
-        QTest::qWait(500);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("record type \"barrier-kind\" is not known"),
+            TIMEOUT_MS);
         QCOMPARE(Backend_.Count("record type \"future-kind\" is not known"), 1);
     }
 
