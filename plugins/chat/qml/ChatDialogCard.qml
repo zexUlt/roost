@@ -377,24 +377,22 @@ FocusScope {
 
                         model: root.tabbed ? root.questions : []
 
-                        TabButton {
+                        RoostTab {
                             id: tab
 
                             required property var modelData
                             required property int index
-                            readonly property bool current: root.shown === index
                             readonly property bool answered: root.answerOf(index) !== ""
 
                             objectName: "chatDialogTab"
-                            checkable: false
+                            current: root.shown === index
                             // One stop of Tab for the row: the current tab.
                             activeFocusOnTab: current
                             focusPolicy: Qt.TabFocus
                             width: Math.min(implicitWidth, tabFlow.width)
-                            text: modelData.header !== "" ? modelData.header : "Question " + (index + 1)
-                            font: Roost.theme.rowFont
-                            horizontalPadding: 12
-                            verticalPadding: 6 // grid-exception: 18-style.md, plate of a tab
+                            label: modelData.header !== "" ? modelData.header : "Question " + (index + 1)
+                            // Tabler Icons, icons/outline/circle-check.svg and circle.svg (THIRD_PARTY_LICENSES).
+                            markPaths: answered ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/>'
                             onClicked: root.showTab(index, false)
                             Keys.onLeftPressed: root.showTab(index - 1, true)
                             Keys.onRightPressed: root.showTab(index + 1, true)
@@ -407,49 +405,6 @@ FocusScope {
                             Accessible.role: Accessible.PageTab
                             Accessible.name: text + (answered ? ", answered" : ", not answered")
                             Accessible.selected: current
-                            ToolTip.visible: hovered && tabText.truncated
-                            ToolTip.delay: 600
-                            ToolTip.text: text
-
-                            contentItem: RowLayout {
-                                spacing: Roost.theme.spaceSmall
-
-                                Icon {
-                                    objectName: "chatDialogTabMark"
-                                    // Tabler Icons, icons/outline/circle-check.svg and circle.svg (THIRD_PARTY_LICENSES).
-                                    paths: tab.answered ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/>'
-                                    size: Math.round(16 * Roost.theme.fontScale)
-                                    color: tabText.color
-                                }
-
-                                Text {
-                                    id: tabText
-
-                                    objectName: "chatDialogTabText"
-                                    Layout.fillWidth: true
-                                    text: tab.text
-                                    font: tab.font
-                                    elide: Text.ElideRight
-                                    verticalAlignment: Text.AlignVCenter
-                                    color: tab.current ? Roost.theme.focus : tab.hovered ? Roost.theme.text : Roost.theme.textSecondary
-                                }
-                            }
-
-                            background: Rectangle {
-                                radius: Roost.theme.radiusControl
-                                color: tab.current ? Roost.theme.surface : tab.hovered ? Roost.theme.hoverBackground : "transparent"
-
-                                Rectangle {
-                                    objectName: "focusRing"
-                                    anchors.fill: parent
-                                    anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                                    visible: tab.visualFocus
-                                    radius: parent.radius + 2 + Roost.theme.cursorRingWidth
-                                    color: "transparent"
-                                    border.width: Roost.theme.cursorRingWidth
-                                    border.color: Roost.theme.focus
-                                }
-                            }
                         }
                     }
                 }

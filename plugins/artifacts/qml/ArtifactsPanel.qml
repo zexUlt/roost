@@ -12,6 +12,12 @@ import RoostArtifacts
 // closes the list with `<agent>.files.close` when the session changes or the
 // panel goes (the loader sets `unloading`).
 //
+// The list has two tabs: Workspace (the files under the cwd) and Agent (the
+// files of the job folder of the session and its plans), each grouped by
+// folder, and a filter by file name over both. The chosen tab is kept in the
+// document `artifacts` of the store (`view.<instanceId>.tab`), the query is
+// not.
+//
 // The viewer is chosen by the extension: an image (png, jpg, jpeg, gif, svg)
 // with zoom and pan, Markdown rendered, txt, log, json and csv as read-only
 // monospace text, anything else (html, pdf) only offers the default app. The
@@ -37,11 +43,17 @@ FocusScope {
     readonly property var markdownExtensions: ["md", "markdown"]
     readonly property var textExtensions: ["txt", "log", "json", "csv"]
 
-    // The files of the session, newest first: {path, name, dir, mtime, time,
-    // plan}; `rawFiles` is the list as the backend sent it, kept to be shown
-    // again when the cwd changes.
+    // The files of the session, newest first: {side, group, groupKey,
+    // groupTitle, path, name, mtime, time, plan}; `side` is "workspace" or
+    // "agent", `group` the header of the folder in its tab, `groupKey` what
+    // tells the folders apart (the folder for the workspace: two folders can
+    // have one header), `groupTitle` its whole path for the tooltip; `rawFiles` is the list as the backend sent it ({path, mtime,
+    // size, kind?: "plan" or "job", jobPath?}), kept to be shown again when
+    // the cwd changes.
     property var files: []
     property var rawFiles: []
+    // {groupKey: {label, title}} of the folders of `files`.
+    property var groupInfo: ({})
     // The backend has answered the open of the session (or sent a change):
     // until then the empty list is not an answer, and no empty text is shown.
     property bool loaded: false
@@ -50,8 +62,91 @@ FocusScope {
     // applyFiles is replacing the list.
     property bool applying: false
 
+    // The tab shown, "workspace" or "agent", and the query of the filter.
+    property string tab: "workspace"
+    property string query: ""
+    // The id of the panel in the layout; the tab is kept under it.
+    property string instanceId: ""
+    // The chosen path of each tab: what the person chose, or what the list
+    // settled on while no filter hid it.
+    property var picks: ({})
+
+    // The test of a file name by the query, null without a query: without `*`
+    // and `?` the name contains the text, with them the whole name is the
+    // pattern (`*` any run, `?` one character), case-blind.
+    readonly property var matcher: {
+        const text = query.trim().toLowerCase();
+        if (text === "") {
+            return null;
+        }
+        if (!/[*?]/.test(text)) {
+            return name => name.toLowerCase().indexOf(text) >= 0;
+        }
+        const pattern = new RegExp("^" + text.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
+        return name => pattern.test(name.toLowerCase());
+    }
+
+    // The files of a tab that the filter lets through: groups by their newest
+    // file, files of a group newest first.
+    function shownOf(side) {
+        const list = files.filter(file => file.side === side && (matcher === null || matcher(file.name)));
+        const newest = {};
+        for (const file of list) {
+            newest[file.groupKey] = Math.max(newest[file.groupKey] ?? 0, file.mtime);
+        }
+        list.sort((a, b) => a.groupKey === b.groupKey ? b.mtime - a.mtime : newest[b.groupKey] - newest[a.groupKey] || (a.groupKey < b.groupKey ? -1 : 1));
+        return list;
+    }
+
+    readonly property var shownWorkspace: shownOf("workspace")
+    readonly property var shownAgent: shownOf("agent")
+    readonly property var shownFiles: tab === "agent" ? shownAgent : shownWorkspace
+    // The files of the tab with no filter.
+    readonly property int totalOfTab: files.filter(file => file.side === tab).length
+
+    onShownFilesChanged: reselect()
+
+    // The chosen file of the shown tab: the pick, if the list shows it, else
+    // the file that is chosen now, else the first. A filter that hides the
+    // pick does not forget it.
+    function reselect() {
+        const pick = picks[tab];
+        let path = shownFiles.some(file => file.path === pick) ? pick : "";
+        if (path === "" && shownFiles.some(file => file.path === selectedPath)) {
+            path = selectedPath;
+        }
+        if (path === "" && shownFiles.length > 0) {
+            path = shownFiles[0].path;
+        }
+        // The list moves its own current row when the model is replaced; the
+        // choice is the path, and the row follows it.
+        applying = true;
+        selectedPath = path;
+        fileList.model = shownFiles;
+        fileList.currentIndex = shownFiles.findIndex(file => file.path === path);
+        applying = false;
+        if (matcher === null && path !== "") {
+            remember(path);
+        }
+    }
+
+    function remember(path) {
+        if (picks[tab] !== path) {
+            const next = Object.assign({}, picks);
+            next[tab] = path;
+            picks = next;
+        }
+    }
+
+    function choose(index) {
+        if (index >= 0 && index < shownFiles.length) {
+            selectedPath = shownFiles[index].path;
+            remember(selectedPath);
+        }
+    }
+
     readonly property var selected: {
-        for (const file of files) {
+        for (const file of shownFiles) {
             if (file.path === selectedPath) {
                 return file;
             }
@@ -92,7 +187,7 @@ FocusScope {
     // The title of the shown session in Roost.sessions, "" when not listed.
     property string sessionTitle: ""
 
-    readonly property real minimumWidth: 2 * Roost.theme.panelPadding + Math.ceil(36 * metrics.averageCharacterWidth)
+    readonly property real minimumWidth: listLeast + 1 + Roost.theme.panelPadding + Roost.theme.space + 80 + 2 * (Roost.theme.iconButtonSize + Roost.theme.spaceSmall) + fitButton.implicitWidth + sizeButton.implicitWidth + 2 * Roost.theme.spaceSmall
     readonly property real minimumHeight: 2 * Roost.theme.panelPadding + Math.ceil(10 * metrics.lineSpacing)
 
     function extensionOf(path) {
@@ -129,23 +224,51 @@ FocusScope {
         return fileUrl(directoryOf(selected.path)) + "/" + link;
     }
 
-    // The folder of a file as the list shows it: relative to the cwd of the
-    // session, "" for the cwd itself, the home as "~" outside it (a plan lies
-    // in ~/.claude/plans). The backend sends canonical paths, so the cwd is
+    // The tab, the header and the key of the folder of a file. The job folder and the
+    // plans are the Agent tab: `plans` for the plans, `job` (`job/<sub>`) for
+    // the job folder, which lies in ~/.claude/jobs/<id>, a long path that tells
+    // nothing (`jobPath` is the path inside it). The rest is the Workspace tab:
+    // the folder relative to the cwd, the cwd itself under its own name, the
+    // home as "~" outside it. The backend sends canonical paths, so the cwd is
     // taken canonical too.
-    function shownDirectory(path) {
+    function placeOf(path, kind, jobPath) {
+        if (kind === "plan") {
+            return {
+                "side": "agent",
+                "group": "plans",
+                "key": "plans"
+            };
+        }
+        if (jobPath) {
+            const sub = directoryOf(jobPath);
+            const group = sub === "" ? "job" : "job/" + sub;
+            return {
+                "side": "agent",
+                "group": group,
+                "key": group
+            };
+        }
         const directory = directoryOf(path);
         if (cwd !== "" && directory === cwd) {
-            return "";
+            return {
+                "side": "workspace",
+                "group": cwd.slice(cwd.lastIndexOf("/") + 1) || "/",
+                "key": directory
+            };
         }
         if (cwd !== "" && directory.startsWith(cwd + "/")) {
-            return directory.slice(cwd.length + 1);
+            return {
+                "side": "workspace",
+                "group": directory.slice(cwd.length + 1),
+                "key": directory
+            };
         }
         const home = ArtifactFiles.homePath();
-        if (home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/"))) {
-            return "~" + directory.slice(home.length);
-        }
-        return directory;
+        return {
+            "side": "workspace",
+            "group": home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/")) ? "~" + directory.slice(home.length) : directory,
+            "key": directory
+        };
     }
 
     function shownTime(mtime) {
@@ -156,33 +279,36 @@ FocusScope {
     }
 
     // `list` is the `files` of the answer or of the event: [{path, mtime,
-    // size, kind?}].
+    // size, kind?, jobPath?}] (`kind` is "plan" or "job"; `jobPath` only with "job").
     function applyFiles(list) {
         rawFiles = list ?? [];
         const entries = [];
         for (const file of (list ?? [])) {
             const path = String(file.path);
+            const place = placeOf(path, file.kind, file.jobPath ? String(file.jobPath) : "");
             entries.push({
+                "side": place.side,
+                "group": place.group,
+                "groupKey": place.key,
+                "groupTitle": directoryOf(path),
                 "path": path,
                 "name": path.slice(path.lastIndexOf("/") + 1),
-                "dir": shownDirectory(path),
                 "mtime": Number(file.mtime),
                 "size": Number(file.size ?? 0),
                 "time": shownTime(Number(file.mtime)),
                 "plan": file.kind === "plan"
             });
         }
-        entries.sort((a, b) => b.mtime - a.mtime);
-        const keep = selectedPath;
-        // The list moves its own current row when the model is replaced; the
-        // choice is the path, and the row follows it.
-        applying = true;
-        files = entries;
-        if (!entries.some(entry => entry.path === keep)) {
-            selectedPath = entries.length > 0 ? entries[0].path : "";
+        const titles = {};
+        for (const entry of entries) {
+            titles[entry.groupKey] = {
+                "label": entry.group,
+                "title": entry.groupTitle
+            };
         }
-        fileList.currentIndex = entries.findIndex(entry => entry.path === selectedPath);
-        applying = false;
+        groupInfo = titles;
+        // The new `files` makes `shownFiles`, which reselects.
+        files = entries;
     }
 
     function sameRef(a, b) {
@@ -269,9 +395,11 @@ FocusScope {
         openedRef = null;
         files = [];
         rawFiles = [];
+        groupInfo = {};
         loaded = false;
         openError = "";
         selectedPath = "";
+        picks = {};
         if (ref === null) {
             return;
         }
@@ -425,7 +553,12 @@ FocusScope {
                 root.setZoom(1);
                 return null;
             });
+            Roost.commands.registerCommand("artifacts.filter", () => {
+                root.focusFilter();
+                return null;
+            });
         }
+        readTab();
         refreshCwd();
         sync();
     }
@@ -469,12 +602,109 @@ FocusScope {
                 visible: root.session && root.openError === ""
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
-                text: "Images, documents and other files that the session writes in its working directory appear here."
+                text: "Files that the session writes in its working directory, its plans and the files in its own folder appear here."
             }
         }
     }
 
-    RowLayout {
+    // The list grows with the font: not narrower than 20 letters of rowFont.
+    readonly property real listLeast: Math.max(200, Math.ceil(20 * metrics.averageCharacterWidth))
+    readonly property real listWidth: Math.round(Math.min(Math.max(320, listLeast), Math.max(listLeast, root.width * 0.35)))
+    readonly property var tabsModel: [
+        {
+            "name": "workspace",
+            "label": "Workspace",
+            "count": root.shownWorkspace.length
+        },
+        {
+            "name": "agent",
+            "label": "Agent",
+            "count": root.shownAgent.length
+        }
+    ]
+
+    // Counts the writes of the tab to the store.
+    property int tabSaves: 0
+    // Set when the person has chosen a tab: the saved one no longer replaces it.
+    property bool tabTouched: false
+
+    // A tab chosen by a click or an arrow; with `keyboard` the strip keeps (or
+    // takes) the keyboard. The choice is kept in the document of the plugin.
+    function showTab(name, keyboard) {
+        // The keyboard moves first: a tab that has it cannot stop being the
+        // stop of Tab.
+        const target = tabRepeater.itemAt(name === "agent" ? 1 : 0);
+        if (target !== null && (keyboard || tabRepeater.itemAt(0).activeFocus || tabRepeater.itemAt(1).activeFocus)) {
+            target.forceActiveFocus(Qt.TabFocusReason);
+        }
+        tabTouched = true;
+        if (tab === name) {
+            return;
+        }
+        tab = name;
+        if (instanceId !== "" && Roost.store !== null) {
+            tabSaves++;
+            Roost.store.patch("artifacts", {
+                "view": {
+                    [instanceId]: {
+                        "tab": name
+                    }
+                }
+            }, error => {
+                if (error) {
+                    console.warn("artifacts: the tab was not saved:", root.errorText(error));
+                }
+            });
+        }
+    }
+
+    // The tab kept for this panel, unless one was chosen since.
+    function readTab() {
+        if (instanceId === "" || Roost.store === null || !Roost.connected) {
+            return;
+        }
+        Roost.store.get("artifacts", (error, result) => {
+            const saved = error ? "" : result?.document?.view?.[root.instanceId]?.tab;
+            if (!root.tabTouched && (saved === "workspace" || saved === "agent")) {
+                root.tab = saved;
+            }
+        });
+    }
+
+    function focusList() {
+        fileList.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    // artifacts.filter: the keyboard in the filter, its text selected.
+    function focusFilter() {
+        if (filterField.visible) {
+            filterField.forceActiveFocus(Qt.ShortcutFocusReason);
+            filterField.selectAll();
+        }
+    }
+
+    // What was last announced for the filter: the counts of the tabs for the
+    // query now, said after the lists are filtered anew.
+    property string announcement: ""
+
+    function announceCounts() {
+        announcement = shownWorkspace.length + " in Workspace, " + shownAgent.length + " in Agent";
+        Accessible.announce(announcement, Accessible.Polite);
+    }
+
+    onQueryChanged: Qt.callLater(announceCounts)
+
+    readonly property string emptyTabText: query.trim() !== "" && totalOfTab > 0 ? "No file names match \"" + query.trim() + "\". Esc clears the filter." : tab === "agent" ? "No files yet. The agent's plans and the files in its own folder appear here." : "No files yet. Files the session writes in its working directory appear here."
+
+    Connections {
+        target: Roost
+
+        function onConnectedChanged() {
+            root.readTab();
+        }
+    }
+
+    ColumnLayout {
         id: content
 
         objectName: "artifactsContent"
@@ -482,125 +712,49 @@ FocusScope {
         visible: root.files.length > 0
         spacing: 0
 
-        ListView {
-            id: fileList
-
-            objectName: "artifactsList"
-            Layout.preferredWidth: Math.round(Math.min(320, Math.max(200, root.width * 0.35)))
-            Layout.fillHeight: true
-            focus: true
-            clip: true
-            model: root.files
-            currentIndex: -1
-            keyNavigationEnabled: true
-            activeFocusOnTab: true
-            boundsBehavior: Flickable.StopAtBounds
-            Accessible.role: Accessible.List
-            Accessible.name: "Files of the session"
-
-            onCurrentIndexChanged: {
-                if (!root.applying && currentIndex >= 0 && currentIndex < root.files.length) {
-                    root.selectedPath = root.files[currentIndex].path;
-                }
-            }
-
-            ScrollBar.vertical: ScrollBar {}
-
-            delegate: Rectangle {
-                id: row
-
-                required property var modelData
-                required property int index
-                readonly property bool current: ListView.isCurrentItem
-
-                objectName: "artifactsRow"
-                width: ListView.view.width
-                height: Math.max(Roost.theme.rowHeight, Math.ceil(nameLabel.implicitHeight + detailLabel.implicitHeight + 2 * Roost.theme.spaceSmall))
-                color: current ? Roost.theme.selectedBackground : rowMouse.containsMouse ? Roost.theme.hoverBackground : "transparent"
-                Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.name + (modelData.plan ? ", plan" : "") + (modelData.dir === "" ? "" : ", " + modelData.dir) + ", " + modelData.time
-                Accessible.selected: current
-
-                MouseArea {
-                    id: rowMouse
-
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: {
-                        fileList.currentIndex = row.index;
-                        fileList.forceActiveFocus();
-                    }
-                }
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Roost.theme.panelPadding
-                    anchors.rightMargin: Roost.theme.panelPadding
-                    spacing: Roost.theme.spaceSmall
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-
-                        Label {
-                            id: nameLabel
-
-                            objectName: "artifactsName"
-                            Layout.fillWidth: true
-                            elide: Text.ElideMiddle
-                            font: Roost.theme.rowFont
-                            color: Roost.theme.textStrong
-                            text: row.modelData.name
-                        }
-
-                        Label {
-                            id: detailLabel
-
-                            objectName: "artifactsDetail"
-                            Layout.fillWidth: true
-                            elide: Text.ElideMiddle
-                            font: Roost.theme.metaFont
-                            color: Roost.theme.textSecondary
-                            text: row.modelData.dir === "" ? row.modelData.time : row.modelData.dir + " · " + row.modelData.time
-                        }
-                    }
-
-                    Rectangle {
-                        objectName: "artifactsPlanBadge"
-                        visible: row.modelData.plan
-                        Layout.alignment: Qt.AlignVCenter
-                        implicitWidth: badgeLabel.implicitWidth + 2 * Roost.theme.spaceSmall
-                        implicitHeight: badgeLabel.implicitHeight + 2
-                        radius: Roost.theme.radiusSmall
-                        // On the selected row the tint is lost in the row's fill.
-                        color: row.current ? Roost.theme.primary : Roost.theme.accentTint
-
-                        Label {
-                            id: badgeLabel
-
-                            anchors.centerIn: parent
-                            font: Roost.theme.smallFont
-                            color: row.current ? Roost.theme.primaryText : Roost.theme.accent
-                            text: "plan"
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            Layout.preferredWidth: 1
-            Layout.fillHeight: true
-            color: Roost.theme.line
-        }
-
-        ColumnLayout {
-            id: viewer
-
-            objectName: "artifactsViewer"
+        // One line across the panel: the filter over the list, the name and
+        // the buttons over the viewer.
+        RowLayout {
             Layout.fillWidth: true
-            Layout.fillHeight: true
+            Layout.fillHeight: false
             spacing: 0
+
+            Item {
+                Layout.preferredWidth: root.listWidth
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredHeight: Math.max(implicitHeight, viewerHead.implicitHeight + 2 * Roost.theme.spaceSmall)
+                implicitHeight: filterField.implicitHeight + 2 * Roost.theme.spaceSmall
+
+                RoostField {
+                    id: filterField
+
+                    objectName: "artifactsFilter"
+                    x: Roost.theme.panelPadding
+                    width: parent.width - 2 * Roost.theme.panelPadding
+                    anchors.verticalCenter: parent.verticalCenter
+                    minHeight: Roost.theme.controlHeight
+                    placeholderText: "Filter by name, e.g. *.md"
+                    Accessible.name: "Filter files by name"
+                    text: root.query
+                    onTextEdited: root.query = text
+                    Keys.onDownPressed: root.focusList()
+                    Keys.onReturnPressed: root.focusList()
+                    Keys.onEnterPressed: root.focusList()
+                    Keys.onEscapePressed: {
+                        if (text !== "") {
+                            root.query = "";
+                        } else {
+                            root.focusList();
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
+                color: Roost.theme.line
+            }
 
             RowLayout {
                 id: viewerHead
@@ -611,6 +765,14 @@ FocusScope {
                 Layout.leftMargin: Roost.theme.panelPadding
                 Layout.rightMargin: Roost.theme.space
                 spacing: Roost.theme.spaceSmall
+                visible: root.selected !== null
+
+                // The two buttons with words are pictures when the title would
+                // be left with less than 80 (the least of a panel title,
+                // 18-style.md): the width of the words is the width of the
+                // buttons that are always there, so no loop.
+                readonly property real wordsWidth: (fitButton.visible ? fitButton.implicitWidth + spacing : 0) + (sizeButton.visible ? sizeButton.implicitWidth + spacing : 0) + openButton.implicitWidth + spacing + revealButton.implicitWidth + spacing
+                readonly property bool compact: width - Layout.leftMargin - Layout.rightMargin < 80 + wordsWidth
 
                 Label {
                     objectName: "artifactsViewerTitle"
@@ -622,6 +784,8 @@ FocusScope {
                 }
 
                 RoostButton {
+                    id: fitButton
+
                     objectName: "artifactsFit"
                     visible: root.viewerKind === "image"
                     variant: "quiet"
@@ -630,6 +794,8 @@ FocusScope {
                 }
 
                 RoostButton {
+                    id: sizeButton
+
                     objectName: "artifactsActualSize"
                     visible: root.viewerKind === "image"
                     variant: "quiet"
@@ -638,202 +804,489 @@ FocusScope {
                 }
 
                 RoostButton {
+                    id: openButton
+
                     objectName: "artifactsOpen"
+                    visible: !viewerHead.compact
                     variant: root.viewerKind === "external" ? "primary" : "normal"
                     text: "Open"
                     onClicked: root.openExternal()
                 }
 
                 RoostButton {
+                    id: revealButton
+
                     objectName: "artifactsReveal"
+                    visible: !viewerHead.compact
                     text: "Show in folder"
+                    onClicked: root.reveal()
+                }
+
+                RoostIconButton {
+                    objectName: "artifactsOpenIcon"
+                    visible: viewerHead.compact
+                    variant: root.viewerKind === "external" ? "primary" : "quiet"
+                    tip: "Open"
+                    // Tabler Icons, icons/outline/external-link.svg (THIRD_PARTY_LICENSES).
+                    paths: '<path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/>'
+                    onClicked: root.openExternal()
+                }
+
+                RoostIconButton {
+                    objectName: "artifactsRevealIcon"
+                    visible: viewerHead.compact
+                    tip: "Show in folder"
+                    // Tabler Icons, icons/outline/folder.svg (THIRD_PARTY_LICENSES).
+                    paths: '<path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2"/>'
                     onClicked: root.reveal()
                 }
             }
 
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: Roost.theme.line
-            }
-
-            Label {
-                objectName: "artifactsNote"
-                Layout.fillWidth: true
-                Layout.margins: Roost.theme.spaceSmall
-                visible: root.viewNote !== ""
-                wrapMode: Text.Wrap
-                font: Roost.theme.metaFont
-                color: Roost.theme.textSecondary
-                text: root.viewNote
-            }
-
             Item {
                 Layout.fillWidth: true
-                Layout.fillHeight: true
+                visible: root.selected === null
+            }
+        }
 
-                // Without a view in the window (html, pdf).
-                Label {
-                    objectName: "artifactsExternal"
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 2 * Roost.theme.panelPadding, 360)
-                    visible: root.viewerKind === "external"
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    font: Roost.theme.rowFont
-                    color: Roost.theme.textSecondary
-                    text: "This kind of file has no view in the window. Open it in the default app."
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: Roost.theme.line
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            ColumnLayout {
+                Layout.preferredWidth: root.listWidth
+                Layout.maximumWidth: root.listWidth
+                Layout.minimumWidth: root.listWidth
+                Layout.fillWidth: false
+                Layout.fillHeight: true
+                spacing: 0
+
+                // The tabs: a plate with two equal segments, the chosen one a
+                // card (as the questions of a chat dialog). One stop of Tab,
+                // the chosen tab; the arrows switch.
+                Rectangle {
+                    id: plate
+
+                    objectName: "artifactsTabs"
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Roost.theme.panelPadding
+                    Layout.rightMargin: Roost.theme.panelPadding
+                    Layout.topMargin: Roost.theme.space
+                    implicitHeight: plateRow.implicitHeight + 2 * Roost.theme.space
+                    radius: Roost.theme.radiusControl
+                    color: Roost.theme.canvas
+                    Accessible.role: Accessible.PageTabList
+                    Accessible.name: "Files"
+
+                    Row {
+                        id: plateRow
+
+                        // The ring of a segment (2 + cursorRingWidth) stays inside
+                        // the plate and off the other segment.
+                        x: Roost.theme.space
+                        y: Roost.theme.space
+                        width: parent.width - 2 * Roost.theme.space
+                        spacing: Roost.theme.space
+
+                        Repeater {
+                            id: tabRepeater
+
+                            model: root.tabsModel
+
+                            RoostTab {
+                                id: tabButton
+
+                                required property var modelData
+                                required property int index
+
+                                objectName: "artifactsTab"
+                                current: root.tab === modelData.name
+                                focusPolicy: current ? Qt.TabFocus : Qt.NoFocus
+                                width: (plateRow.width - Roost.theme.space) / 2
+                                label: modelData.label
+                                count: modelData.count
+                                onClicked: root.showTab(modelData.name, false)
+                                Keys.onLeftPressed: root.showTab("workspace", true)
+                                Keys.onRightPressed: root.showTab("agent", true)
+                                Keys.onPressed: event => {
+                                    if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                                        root.showTab(event.key === Qt.Key_Home ? "workspace" : "agent", true);
+                                        event.accepted = true;
+                                    }
+                                }
+                                Accessible.role: Accessible.PageTab
+                                Accessible.name: modelData.label + ", " + modelData.count + (modelData.count === 1 ? " file" : " files")
+                                Accessible.selected: current
+                            }
+                        }
+                    }
                 }
 
-                Flickable {
-                    id: imageView
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.topMargin: Roost.theme.spaceSmall
 
-                    objectName: "artifactsImageView"
-                    anchors.fill: parent
-                    visible: root.viewerKind === "image"
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    contentWidth: Math.max(width, naturalWidth * scaleNow)
-                    contentHeight: Math.max(height, naturalHeight * scaleNow)
+                    Label {
+                        objectName: "artifactsTabEmpty"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Roost.theme.panelPadding
+                        anchors.leftMargin: 20 // grid-exception: 18-style.md, left of the panel title
+                        visible: root.shownFiles.length === 0
+                        wrapMode: Text.Wrap
+                        font: Roost.theme.metaFont
+                        color: Roost.theme.textMuted
+                        text: root.emptyTabText
+                    }
 
-                    // The size of the picture as it is, 0 until it is read.
-                    property real naturalWidth: 0
-                    property real naturalHeight: 0
-                    // The newest picture made by the Repeater.
-                    property var current: null
-                    // Fit only scales a large picture down.
-                    readonly property real fitScale: naturalWidth > 0 && naturalHeight > 0 ? Math.min(1, width / naturalWidth, height / naturalHeight) : 1
-                    readonly property real scaleNow: root.fitMode ? fitScale : root.zoom
+                    ListView {
+                        id: fileList
 
-                    ScrollBar.vertical: ScrollBar {}
-                    ScrollBar.horizontal: ScrollBar {}
+                        objectName: "artifactsList"
+                        anchors.fill: parent
+                        focus: true
+                        clip: true
+                        // Set by `reselect`, with the cursor.
+                        model: []
+                        currentIndex: -1
+                        keyNavigationEnabled: true
+                        activeFocusOnTab: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        Accessible.role: Accessible.List
+                        Accessible.name: root.tab === "agent" ? "Agent files" : "Workspace files"
+                        Keys.onEscapePressed: event => {
+                            event.accepted = root.query !== "";
+                            root.query = "";
+                        }
 
-                    // The delegate is made anew when the file or its content
-                    // changes: the picture is read again, not taken from the
-                    // cache of the path.
-                    Repeater {
-                        model: root.viewerKind === "image" ? [root.viewKey] : []
+                        onCurrentIndexChanged: {
+                            if (!root.applying) {
+                                root.choose(currentIndex);
+                            }
+                        }
 
-                        Image {
-                            id: shown
+                        ScrollBar.vertical: ScrollBar {}
 
-                            objectName: "artifactsImage"
-                            onImplicitWidthChanged: imageView.naturalWidth = implicitWidth
-                            onImplicitHeightChanged: imageView.naturalHeight = implicitHeight
-                            // The delegate that is replaced may go after the
-                            // new one is made: only the current one resets
-                            // the size.
-                            Component.onCompleted: imageView.current = shown
-                            Component.onDestruction: {
-                                if (imageView.current === shown) {
-                                    imageView.current = null;
-                                    imageView.naturalWidth = 0;
-                                    imageView.naturalHeight = 0;
+                        // The headers are no stops of the cursor.
+                        section.property: "groupKey"
+                        section.criteria: ViewSection.FullString
+                        section.delegate: Item {
+                            id: groupHead
+
+                            required property string section
+
+                            width: ListView.view.width
+                            height: Math.max(24, Math.ceil(groupLabel.implicitHeight) + Roost.theme.space + Roost.theme.spaceSmall)
+                            Accessible.role: Accessible.Heading
+                            readonly property var info: root.groupInfo[section] ?? {
+                                "label": section,
+                                "title": section
+                            }
+
+                            Accessible.name: info.label
+
+                            Label {
+                                id: groupLabel
+
+                                objectName: "artifactsGroup"
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.leftMargin: 20 // grid-exception: 18-style.md, left of the panel title
+                                anchors.rightMargin: Roost.theme.panelPadding
+                                anchors.bottomMargin: Roost.theme.spaceSmall
+                                elide: Text.ElideMiddle
+                                font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
+                                color: Roost.theme.textSecondary
+                                text: groupHead.info.label
+
+                                ToolTip.visible: groupTip.hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: groupHead.info.title
+
+                                HoverHandler {
+                                    id: groupTip
+                                }
+                            }
+                        }
+
+                        delegate: Rectangle {
+                            id: row
+
+                            required property var modelData
+                            required property int index
+                            readonly property bool current: ListView.isCurrentItem
+
+                            objectName: "artifactsRow"
+                            width: ListView.view.width
+                            height: Math.max(Roost.theme.controlHeight, Math.ceil(nameLabel.implicitHeight) + 12)
+                            color: current ? Roost.theme.selectedBackground : rowMouse.containsMouse ? Roost.theme.hoverBackground : "transparent"
+                            Accessible.role: Accessible.ListItem
+                            Accessible.name: modelData.name + ", " + modelData.group + ", " + modelData.time
+                            Accessible.selected: current
+
+                            // The cursor, while the keyboard is in the list.
+                            Rectangle {
+                                objectName: "artifactsCursor"
+                                anchors.fill: parent
+                                visible: row.current && fileList.activeFocus
+                                color: "transparent"
+                                border.width: Roost.theme.cursorRingWidth
+                                border.color: Roost.theme.focus
+                            }
+
+                            MouseArea {
+                                id: rowMouse
+
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: {
+                                    fileList.currentIndex = row.index;
+                                    fileList.forceActiveFocus();
                                 }
                             }
 
-                            source: root.selected === null ? "" : root.fileUrl(root.selected.path)
-                            cache: false
-                            asynchronous: true
-                            smooth: imageView.scaleNow < 1 || imageView.scaleNow !== Math.round(imageView.scaleNow)
-                            width: implicitWidth * imageView.scaleNow
-                            height: implicitHeight * imageView.scaleNow
-                            x: Math.max(0, (imageView.contentWidth - width) / 2)
-                            y: Math.max(0, (imageView.contentHeight - height) / 2)
-                        }
-                    }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 20 // grid-exception: 18-style.md, left of the panel title
+                                anchors.rightMargin: Roost.theme.panelPadding
+                                spacing: Roost.theme.space
 
-                    // The wheel of a mouse and Ctrl with the wheel of a touchpad
-                    // zoom; a two-finger scroll of a touchpad pans (the
-                    // Flickable), as does dragging the picture.
-                    WheelHandler {
-                        objectName: "artifactsWheel"
-                        acceptedDevices: PointerDevice.Mouse
-                        onWheel: event => root.zoomBy(Math.pow(1.0015, event.angleDelta.y))
-                    }
+                                Label {
+                                    id: nameLabel
 
-                    WheelHandler {
-                        objectName: "artifactsPadWheel"
-                        acceptedDevices: PointerDevice.TouchPad
-                        acceptedModifiers: Qt.ControlModifier
-                        onWheel: event => root.zoomBy(Math.pow(1.0015, event.angleDelta.y))
-                    }
+                                    objectName: "artifactsName"
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideMiddle
+                                    font: Roost.theme.rowFont
+                                    color: Roost.theme.textStrong
+                                    text: row.modelData.name
+                                }
 
-                    // Pinch of a touchpad or a screen.
-                    PinchHandler {
-                        id: pinch
-
-                        objectName: "artifactsPinch"
-                        target: null
-                        property real startScale: 1
-                        onActiveChanged: if (active) {
-                            startScale = imageView.scaleNow;
-                        }
-                        onActiveScaleChanged: if (active) {
-                            root.setZoom(startScale * activeScale);
+                                Label {
+                                    objectName: "artifactsTime"
+                                    font: Roost.theme.withWeight(Roost.theme.metaFont, Roost.theme.metaFont.weight, true)
+                                    color: Roost.theme.textSecondary
+                                    text: row.modelData.time
+                                }
+                            }
                         }
                     }
                 }
+            }
 
-                Flickable {
-                    id: markdownView
+            Rectangle {
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
+                color: Roost.theme.line
+            }
 
-                    objectName: "artifactsMarkdownView"
-                    anchors.fill: parent
-                    visible: root.viewerKind === "markdown"
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    contentWidth: width
-                    contentHeight: markdown.implicitHeight + 2 * Roost.theme.panelPadding
+            ColumnLayout {
+                id: viewer
 
-                    ScrollBar.vertical: ScrollBar {}
+                objectName: "artifactsViewer"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
 
-                    Text {
-                        id: markdown
+                Label {
+                    objectName: "artifactsNote"
+                    Layout.fillWidth: true
+                    Layout.margins: Roost.theme.spaceSmall
+                    visible: root.viewNote !== ""
+                    wrapMode: Text.Wrap
+                    font: Roost.theme.metaFont
+                    color: Roost.theme.textSecondary
+                    text: root.viewNote
+                }
 
-                        objectName: "artifactsMarkdown"
-                        x: Roost.theme.panelPadding
-                        y: Roost.theme.panelPadding
-                        width: markdownView.width - 2 * Roost.theme.panelPadding
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    Label {
+                        objectName: "artifactsNoChoice"
+                        anchors.centerIn: parent
+                        width: parent.width - 2 * Roost.theme.panelPadding
+                        horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
-                        textFormat: Text.MarkdownText
-                        font: Roost.theme.rowFont
-                        color: Roost.theme.text
-                        linkColor: Roost.theme.accent
-                        // Relative pictures and links lie beside the file.
-                        baseUrl: root.selected === null ? "" : root.fileUrl(root.directoryOf(root.selected.path)) + "/"
-                        text: root.viewerKind === "markdown" ? root.viewText : ""
-                        onLinkActivated: link => Qt.openUrlExternally(root.linkUrl(link))
+                        visible: root.selected === null
+                        font: Roost.theme.metaFont
+                        color: Roost.theme.textMuted
+                        text: "No file chosen"
                     }
-                }
 
-                Flickable {
-                    id: textView
+                    // Without a view in the window (html, pdf).
+                    Label {
+                        objectName: "artifactsExternal"
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 2 * Roost.theme.panelPadding, 360)
+                        visible: root.viewerKind === "external"
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        font: Roost.theme.rowFont
+                        color: Roost.theme.textSecondary
+                        text: "This kind of file has no view in the window. Open it in the default app."
+                    }
 
-                    objectName: "artifactsTextView"
-                    anchors.fill: parent
-                    visible: root.viewerKind === "text"
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    contentWidth: Math.max(width, plain.implicitWidth + 2 * Roost.theme.panelPadding)
-                    contentHeight: plain.implicitHeight + 2 * Roost.theme.panelPadding
+                    Flickable {
+                        id: imageView
 
-                    ScrollBar.vertical: ScrollBar {}
-                    ScrollBar.horizontal: ScrollBar {}
+                        objectName: "artifactsImageView"
+                        anchors.fill: parent
+                        visible: root.viewerKind === "image"
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        contentWidth: Math.max(width, naturalWidth * scaleNow)
+                        contentHeight: Math.max(height, naturalHeight * scaleNow)
 
-                    TextEdit {
-                        id: plain
+                        // The size of the picture as it is, 0 until it is read.
+                        property real naturalWidth: 0
+                        property real naturalHeight: 0
+                        // The newest picture made by the Repeater.
+                        property var current: null
+                        // Fit only scales a large picture down.
+                        readonly property real fitScale: naturalWidth > 0 && naturalHeight > 0 ? Math.min(1, width / naturalWidth, height / naturalHeight) : 1
+                        readonly property real scaleNow: root.fitMode ? fitScale : root.zoom
 
-                        objectName: "artifactsText"
-                        x: Roost.theme.panelPadding
-                        y: Roost.theme.panelPadding
-                        readOnly: true
-                        selectByMouse: true
-                        wrapMode: TextEdit.NoWrap
-                        font: Roost.theme.terminalFont
-                        color: Roost.theme.text
-                        selectionColor: Roost.theme.selection
-                        text: root.viewerKind === "text" ? root.viewText : ""
+                        ScrollBar.vertical: ScrollBar {}
+                        ScrollBar.horizontal: ScrollBar {}
+
+                        // The delegate is made anew when the file or its content
+                        // changes: the picture is read again, not taken from the
+                        // cache of the path.
+                        Repeater {
+                            model: root.viewerKind === "image" ? [root.viewKey] : []
+
+                            Image {
+                                id: shown
+
+                                objectName: "artifactsImage"
+                                onImplicitWidthChanged: imageView.naturalWidth = implicitWidth
+                                onImplicitHeightChanged: imageView.naturalHeight = implicitHeight
+                                // The delegate that is replaced may go after the
+                                // new one is made: only the current one resets
+                                // the size.
+                                Component.onCompleted: imageView.current = shown
+                                Component.onDestruction: {
+                                    if (imageView.current === shown) {
+                                        imageView.current = null;
+                                        imageView.naturalWidth = 0;
+                                        imageView.naturalHeight = 0;
+                                    }
+                                }
+
+                                source: root.selected === null ? "" : root.fileUrl(root.selected.path)
+                                cache: false
+                                asynchronous: true
+                                smooth: imageView.scaleNow < 1 || imageView.scaleNow !== Math.round(imageView.scaleNow)
+                                width: implicitWidth * imageView.scaleNow
+                                height: implicitHeight * imageView.scaleNow
+                                x: Math.max(0, (imageView.contentWidth - width) / 2)
+                                y: Math.max(0, (imageView.contentHeight - height) / 2)
+                            }
+                        }
+
+                        // The wheel of a mouse and Ctrl with the wheel of a touchpad
+                        // zoom; a two-finger scroll of a touchpad pans (the
+                        // Flickable), as does dragging the picture.
+                        WheelHandler {
+                            objectName: "artifactsWheel"
+                            acceptedDevices: PointerDevice.Mouse
+                            onWheel: event => root.zoomBy(Math.pow(1.0015, event.angleDelta.y))
+                        }
+
+                        WheelHandler {
+                            objectName: "artifactsPadWheel"
+                            acceptedDevices: PointerDevice.TouchPad
+                            acceptedModifiers: Qt.ControlModifier
+                            onWheel: event => root.zoomBy(Math.pow(1.0015, event.angleDelta.y))
+                        }
+
+                        // Pinch of a touchpad or a screen.
+                        PinchHandler {
+                            id: pinch
+
+                            objectName: "artifactsPinch"
+                            target: null
+                            property real startScale: 1
+                            onActiveChanged: if (active) {
+                                startScale = imageView.scaleNow;
+                            }
+                            onActiveScaleChanged: if (active) {
+                                root.setZoom(startScale * activeScale);
+                            }
+                        }
+                    }
+
+                    Flickable {
+                        id: markdownView
+
+                        objectName: "artifactsMarkdownView"
+                        anchors.fill: parent
+                        visible: root.viewerKind === "markdown"
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        contentWidth: width
+                        contentHeight: markdown.implicitHeight + 2 * Roost.theme.panelPadding
+
+                        ScrollBar.vertical: ScrollBar {}
+
+                        Text {
+                            id: markdown
+
+                            objectName: "artifactsMarkdown"
+                            x: Roost.theme.panelPadding
+                            y: Roost.theme.panelPadding
+                            width: markdownView.width - 2 * Roost.theme.panelPadding
+                            wrapMode: Text.Wrap
+                            textFormat: Text.MarkdownText
+                            font: Roost.theme.rowFont
+                            color: Roost.theme.text
+                            linkColor: Roost.theme.accent
+                            // Relative pictures and links lie beside the file.
+                            baseUrl: root.selected === null ? "" : root.fileUrl(root.directoryOf(root.selected.path)) + "/"
+                            text: root.viewerKind === "markdown" ? root.viewText : ""
+                            onLinkActivated: link => Qt.openUrlExternally(root.linkUrl(link))
+                        }
+                    }
+
+                    Flickable {
+                        id: textView
+
+                        objectName: "artifactsTextView"
+                        anchors.fill: parent
+                        visible: root.viewerKind === "text"
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        contentWidth: Math.max(width, plain.implicitWidth + 2 * Roost.theme.panelPadding)
+                        contentHeight: plain.implicitHeight + 2 * Roost.theme.panelPadding
+
+                        ScrollBar.vertical: ScrollBar {}
+                        ScrollBar.horizontal: ScrollBar {}
+
+                        TextEdit {
+                            id: plain
+
+                            objectName: "artifactsText"
+                            x: Roost.theme.panelPadding
+                            y: Roost.theme.panelPadding
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.NoWrap
+                            font: Roost.theme.terminalFont
+                            color: Roost.theme.text
+                            selectionColor: Roost.theme.selection
+                            text: root.viewerKind === "text" ? root.viewText : ""
+                        }
                     }
                 }
             }

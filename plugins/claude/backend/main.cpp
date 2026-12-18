@@ -140,7 +140,10 @@ int main(int argc, char** argv) {
     options.JobsDir = parser.isSet(jobsDir) ? parser.value(jobsDir)
                       : qEnvironmentVariableIsSet("ROOST_CLAUDE_JOBS_DIR")
                           ? qEnvironmentVariable("ROOST_CLAUDE_JOBS_DIR")
-                          : QDir::homePath() + "/.claude/jobs";
+                          : (qEnvironmentVariable("CLAUDE_CONFIG_DIR").isEmpty()
+                                 ? QDir::homePath() + "/.claude"
+                                 : qEnvironmentVariable("CLAUDE_CONFIG_DIR")) +
+                                "/jobs";
     options.PollInterval =
         roost::plugin::Milliseconds(parser.value(pollMs), options.PollInterval);
     options.PollTimeout = roost::plugin::Milliseconds(parser.value(timeoutMs),
