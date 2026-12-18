@@ -749,6 +749,10 @@ private slots:
         QVERIFY(second->state() == QProcess::Running);
         const QJsonObject card = OpenedDialog();
         QCOMPARE(card.value("summary").toString(), QString("npm test"));
+        // The card reaches the feed after the reply of open; Answer reads its
+        // id from the feed.
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("npm test"), TIMEOUT_MS);
         QCOMPARE(Decision(Answer(*first, {{"choice", "allow"}}))
                      .value("behavior")
                      .toString(),
