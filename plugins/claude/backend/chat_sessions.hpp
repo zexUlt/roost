@@ -196,7 +196,7 @@ private:
     // The `claude` that the adapter runs; empty when there is none.
     QString ClaudePath() const;
     void OnRuntime(const QJsonObject& runtime);
-    void ApplyListing(Chat& chat, const Session* found);
+    void ApplyListing(Chat& chat, const Session* found, unsigned long long run);
     void ScheduleRead(Chat& chat, bool immediately);
     void StartRead(Chat& chat);
     void OnRead(Chat& chat, AcpRead read);
@@ -214,12 +214,8 @@ private:
     // The pending dialog ends with no decision: the helper exits with no
     // output and the dialog goes on in the terminal.
     void EndDialog(Chat& chat);
-    // The first request of the chat ends the same way; the next one, if any,
-    // is on the card.
-    void EndFirstDialog(Chat& chat);
     // The same for the requests that wait for their chat to open (`Held_`).
     void EndHeld(const QString& transcript);
-    void EndFirstHeld(const QString& transcript);
     // The held request of the transcript of `chat` becomes its dialog.
     void AdoptHeld(Chat& chat);
     // Applies a listing to the held requests.

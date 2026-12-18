@@ -154,8 +154,8 @@ FocusScope {
         if (chat !== null && chat.dialog.id !== undefined) {
             return "Answer above";
         }
-        const detail = chat ? chat.detail : "";
-        return detail === "permission prompt" ? "Claude asks for permission in the terminal" : detail === "input needed" ? "Claude asks a question in the terminal" : "A dialog is open in the terminal";
+        // The state line says where to answer; the field says why it is off.
+        return "Sending is off while a dialog is open";
     }
     readonly property bool canSend: feedShown && !dialogOpen && !sending && (input.text.trim() !== "" || images.length > 0)
     readonly property bool canInterrupt: feedShown && state === "working"

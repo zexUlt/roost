@@ -1281,6 +1281,85 @@ private slots:
                  QString("deny"));
     }
 
+    // Two requests come before a poll, so none was shown open; the terminal
+    // shows the second, then the person answers both there. The listings that
+    // began after the requests show no dialog: no card is left, and the next
+    // request is on the card at once.
+    void TwoRequestsAnsweredInTheTerminalLeaveNoCard() {
+        Agents(Entry("working"));
+        QVERIFY(OpenChat());
+        QVERIFY(WaitForListings(2));
+        QVERIFY(HoldAListing());
+        const int before = Roostd_->Commands();
+        const auto first = StartHelper(Path("roostd.sock"),
+                                       Request("Bash", {{"command", "A"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before, TIMEOUT_MS);
+        const auto second = StartHelper(Path("roostd.sock"),
+                                        Request("Bash", {{"command", "B"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before + 1, TIMEOUT_MS);
+        QVERIFY(AdapterCaughtUp());
+        Agents(Entry("blocked", "permission prompt"));
+        ReleaseListings();
+        QVERIFY(WaitForListings(2));
+        QCOMPARE(Backend_.Dialog().value("summary").toString(), QString("A"));
+        Agents(Entry("working"));
+        QVERIFY(Finished(*first));
+        QVERIFY(Finished(*second));
+        QVERIFY(first->readAllStandardOutput().isEmpty());
+        QVERIFY(second->readAllStandardOutput().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.Dialog().isEmpty(), TIMEOUT_MS);
+        Agents(Entry("blocked", "permission prompt"));
+        const auto third = StartHelper(Path("roostd.sock"),
+                                       Request("Bash", {{"command", "C"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("C"), TIMEOUT_MS);
+        Answer(*third, {{"choice", "deny"}});
+    }
+
+    // The first request was answered in the terminal before any poll showed
+    // it; a listing that began after it shows no dialog and takes it off, so
+    // the next request is the card.
+    void AnUnseenStaleHeadDoesNotHideTheNext() {
+        Agents(Entry("working"));
+        QVERIFY(OpenChat());
+        QVERIFY(WaitForListings(2));
+        const auto first = StartHelper(Path("roostd.sock"),
+                                       Request("Bash", {{"command", "A"}}));
+        QVERIFY(Finished(*first));
+        QVERIFY(first->readAllStandardOutput().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.Dialog().isEmpty(), TIMEOUT_MS);
+        Agents(Entry("blocked", "permission prompt"));
+        const auto second = StartHelper(Path("roostd.sock"),
+                                        Request("Bash", {{"command", "B"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("B"), TIMEOUT_MS);
+        Answer(*second, {{"choice", "deny"}});
+    }
+
+    // The person answers on the card while the listing in flight still shows
+    // the dialog: the status does not say that the session waits until a
+    // listing that began after the answer is applied.
+    void AfterAnAnswerTheStatusDoesNotWaitForTheOlderListing() {
+        QVERIFY(OpenChat());
+        const auto helper = OpenDialog(Request("Bash", {{"command", "A"}}));
+        QVERIFY(helper);
+        QVERIFY(HoldAListing());
+        const QJsonObject decision =
+            Decision(Answer(*helper, {{"choice", "allow"}}));
+        QCOMPARE(decision.value("behavior").toString(), QString("allow"));
+        QJsonObject last;
+        for (const BusEvent& event : Backend_.Events) {
+            if (event.Name == "claude.chat.s1.status") {
+                last = event.Payload;
+            }
+        }
+        QCOMPARE(last.value("state").toString(), QString("working"));
+        QVERIFY(!last.contains("detail"));
+        QVERIFY(!last.contains("dialog"));
+        Agents(Entry("working"));
+        ReleaseListings();
+    }
+
     // What the helper prints is checked against its own request: a stranger
     // that listens on the socket path cannot make Claude Code run another
     // command or add rules.

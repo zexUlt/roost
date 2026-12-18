@@ -316,7 +316,9 @@ struct ChatSessions::Chat {
     QJsonObject LastStatus;
     // The card of the hook's request that waits for the person. `Seen`: the
     // listing has shown the dialog open since, so that its end is told by the
-    // listing and not by the one that was older than the request. Concurrent
+    // listing and not by the one that was older than the request. `Run`: the
+    // listing that began after the arrival and does not show the dialog open
+    // ends the request, as it ends a held one. Concurrent
     // requests of one session (parallel subagents) queue in the order they
     // came: the first is on the card, the next one comes when it is answered
     // or withdrawn.
@@ -326,8 +328,13 @@ struct ChatSessions::Chat {
         QJsonObject Card;
         Reply Settle;
         bool Seen = false;
+        unsigned long long Run = 0;
     };
     std::deque<PendingDialog> Dialogs;
+    // The `Started_` of the answer on the card: until a listing that began
+    // after it is applied, the listing still shows the dialog that is
+    // answered, and the status does not say that the session waits.
+    unsigned long long AnsweredRun = 0;
     // The status line of Claude Code; made with the first open.
     std::unique_ptr<StatusLine> Line;
     // The status line has a setting (it is kept while a warm chat has no line).
@@ -345,12 +352,42 @@ struct ChatSessions::Chat {
 
 // A dialog request of a session whose chat is not open. `Known`: a listing
 // has had the session; a session that is not in a listing of a run that
-// started after the request (`Run`) is one that never will be.
+// started after the request (`Run` of its first one) is one that never will be.
 struct ChatSessions::Held {
     std::deque<Chat::PendingDialog> Dialogs;
     bool Known = false;
-    unsigned long long Run = 0;
 };
+
+namespace {
+
+// Takes the requests off the head of `queue` that the listing `run` ended:
+// answered in the terminal (the dialog was shown open, now it is not), or not
+// shown at all by a listing that began after the request. While the dialog is
+// open the head stays. Returns their replies, to settle with no decision.
+template <typename TQueue>
+auto WithdrawEnded(TQueue& queue, bool open, unsigned long long run,
+                   const QString& transcript) {
+    std::vector<decltype(queue.front().Settle)> settles;
+    while (!queue.empty()) {
+        auto& head = queue.front();
+        if (open) {
+            head.Seen = true;
+            break;
+        }
+        if (!head.Seen && run <= head.Run) {
+            break;
+        }
+        qInfo(
+            "claude-adapter: chat dialog of %s withdrawn: closed in the "
+            "terminal",
+            qUtf8Printable(transcript));
+        settles.push_back(std::move(head.Settle));
+        queue.pop_front();
+    }
+    return settles;
+}
+
+}  // namespace
 
 ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
                            ChatOptions options, QObject* parent)
@@ -514,12 +551,16 @@ void ChatSessions::OnRuntime(const QJsonObject& runtime) {
 }
 
 QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
+    // The person has just answered on the card: the listing that is older
+    // than the answer still shows the dialog.
+    const bool answered = chat.AnsweredRun != 0 && chat.Dialogs.empty();
     const QString state = !chat.Present ? Key("removed")
+                          : answered    ? Key("working")
                           : Waits(chat.State, chat.WaitingFor, chat.Status)
                               ? Key("blocked")
                               : chat.State;
     QJsonObject status{{Key("state"), state}};
-    if (chat.Present && DialogOpen(chat.WaitingFor, chat.Status)) {
+    if (chat.Present && !answered && DialogOpen(chat.WaitingFor, chat.Status)) {
         status.insert(Key("detail"), chat.WaitingFor.isEmpty()
                                          ? Key("dialog open")
                                          : chat.WaitingFor);
@@ -1010,7 +1051,8 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     }
 }
 
-void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
+void ChatSessions::ApplyListing(Chat& chat, const Session* found,
+                                unsigned long long run) {
     if (found == nullptr) {
         chat.Present = false;
         EndDialog(chat);
@@ -1025,13 +1067,22 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found) {
     chat.State = found->State;
     chat.WaitingFor = found->WaitingFor;
     chat.Status = found->Status;
+    if (run > chat.AnsweredRun) {
+        chat.AnsweredRun = 0;
+    }
     if (!chat.Dialogs.empty()) {
-        if (DialogOpen(chat.WaitingFor, chat.Status)) {
-            chat.Dialogs.front().Seen = true;
-        } else if (chat.Dialogs.front().Seen) {
-            // Answered in the terminal: the hook waits for nothing now. The
-            // next request of the session, if any, is on the card.
-            EndFirstDialog(chat);
+        // Answered in the terminal, or not shown by a listing that began after
+        // the request: the hook waits for nothing now. The next request of the
+        // session, if any, is checked the same way and then on the card.
+        const auto settles = WithdrawEnded(
+            chat.Dialogs, DialogOpen(chat.WaitingFor, chat.Status), run,
+            chat.TranscriptId);
+        if (!settles.empty() && !chat.Dialogs.empty()) {
+            qInfo("claude-adapter: chat dialog of %s shown in the open chat",
+                  qUtf8Printable(chat.TranscriptId));
+        }
+        for (const Reply& settle : settles) {
+            settle(QJsonValue());
         }
     }
     if (changed) {
@@ -1094,7 +1145,7 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
     for (auto& [id, chat] : Chats_) {
         // A warm chat is brought up to date by the open that wakes it.
         if (chat->Opens > 0) {
-            ApplyListing(*chat, Find(Listing_, id));
+            ApplyListing(*chat, Find(Listing_, id), run);
             // A request that came while the session was away.
             if (chat->Present && Held_.contains(chat->TranscriptId)) {
                 AdoptHeld(*chat);
@@ -1108,31 +1159,39 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
 }
 
 void ChatSessions::ApplyListingToHeld(unsigned long long run) {
-    // `All`: the session is gone, every request of it ends; else the first.
-    std::vector<std::pair<QString, bool>> ended;
+    std::vector<Reply> settles;
+    std::vector<QString> emptied;
     for (auto& [transcript, held] : Held_) {
         const Session* found = FindByTranscript(Listing_, transcript);
         if (found == nullptr) {
-            if (held->Known || run > held->Run) {
-                ended.emplace_back(transcript, true);
+            // The session is gone: every request of it ends.
+            if (held->Known || run > held->Dialogs.front().Run) {
+                for (Chat::PendingDialog& dialog : held->Dialogs) {
+                    qInfo(
+                        "claude-adapter: chat dialog of %s withdrawn: the "
+                        "session is gone",
+                        qUtf8Printable(transcript));
+                    settles.push_back(std::move(dialog.Settle));
+                }
+                emptied.push_back(transcript);
             }
             continue;
         }
         held->Known = true;
-        if (DialogOpen(found->WaitingFor, found->Status)) {
-            held->Dialogs.front().Seen = true;
-        } else if (held->Dialogs.front().Seen || run > held->Run) {
-            // Answered in the terminal, or a listing that began after the
-            // request shows no dialog: the hook waits for nothing now.
-            ended.emplace_back(transcript, false);
+        for (Reply& settle : WithdrawEnded(
+                 held->Dialogs, DialogOpen(found->WaitingFor, found->Status),
+                 run, transcript)) {
+            settles.push_back(std::move(settle));
+        }
+        if (held->Dialogs.empty()) {
+            emptied.push_back(transcript);
         }
     }
-    for (const auto& [transcript, all] : ended) {
-        if (all) {
-            EndHeld(transcript);
-        } else {
-            EndFirstHeld(transcript);
-        }
+    for (const QString& transcript : emptied) {
+        Held_.erase(transcript);
+    }
+    for (const Reply& settle : settles) {
+        settle(QJsonValue());
     }
 }
 
@@ -1147,25 +1206,6 @@ void ChatSessions::EndHeld(const QString& transcript) {
     for (const Chat::PendingDialog& dialog : dialogs) {
         dialog.Settle(QJsonValue());
     }
-}
-
-void ChatSessions::EndFirstHeld(const QString& transcript) {
-    const auto it = Held_.find(transcript);
-    if (it == Held_.end()) {
-        return;
-    }
-    const Reply settle = std::move(it->second->Dialogs.front().Settle);
-    it->second->Dialogs.pop_front();
-    if (it->second->Dialogs.empty()) {
-        Held_.erase(it);
-    } else {
-        // The next request waits from now: a listing that began before this
-        // moment says nothing about it.
-        it->second->Run = Started_;
-    }
-    qInfo("claude-adapter: chat dialog of %s withdrawn from the held ones",
-          qUtf8Printable(transcript));
-    settle(QJsonValue());
 }
 
 void ChatSessions::AdoptHeld(Chat& chat) {
@@ -1243,7 +1283,7 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         });
         ++slot->Opens;
         MakeStatusLine(*slot);
-        ApplyListing(*slot, found);
+        ApplyListing(*slot, found, Applied_);
         SyncWatcher();
     } else if (slot->Opens == 0) {
         // A warm chat: the list is there, the file is read from the cursor.
@@ -1259,7 +1299,7 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         warm.Problem.clear();
         warm.LastStatus = {};
         MakeStatusLine(warm);
-        ApplyListing(warm, found);
+        ApplyListing(warm, found, Applied_);
         ++warm.Opens;
         SyncWatcher();
         ScheduleRead(warm, true);
@@ -1333,8 +1373,12 @@ bool ChatSessions::Close(const QString& id) {
         if (!chat.Dialogs.empty() && chat.Present &&
             IsTranscriptId(chat.TranscriptId)) {
             EndHeld(chat.TranscriptId);
-            Held_[chat.TranscriptId] = std::make_unique<Held>(
-                Held{std::move(chat.Dialogs), true, Started_});
+            // The chat was closed from now: older listings say nothing.
+            for (Chat::PendingDialog& dialog : chat.Dialogs) {
+                dialog.Run = Started_;
+            }
+            Held_[chat.TranscriptId] =
+                std::make_unique<Held>(Held{std::move(chat.Dialogs), true});
             chat.Dialogs.clear();
             qInfo("claude-adapter: chat dialog of %s held: the chat closed",
                   qUtf8Printable(chat.TranscriptId));
@@ -1412,24 +1456,11 @@ void ChatSessions::EndDialog(Chat& chat) {
     const std::deque<Chat::PendingDialog> dialogs = std::move(chat.Dialogs);
     chat.Dialogs.clear();
     for (const Chat::PendingDialog& dialog : dialogs) {
+        qInfo(
+            "claude-adapter: chat dialog of %s withdrawn: nothing to answer it",
+            qUtf8Printable(chat.TranscriptId));
         dialog.Settle(QJsonValue());
     }
-    PublishStatus(chat);
-}
-
-void ChatSessions::EndFirstDialog(Chat& chat) {
-    if (chat.Dialogs.empty()) {
-        return;
-    }
-    const Reply settle = std::move(chat.Dialogs.front().Settle);
-    chat.Dialogs.pop_front();
-    if (!chat.Dialogs.empty()) {
-        qInfo(
-            "claude-adapter: chat dialog of %s shown in the open chat: the "
-            "one before it is gone",
-            qUtf8Printable(chat.TranscriptId));
-    }
-    settle(QJsonValue());
     PublishStatus(chat);
 }
 
@@ -1456,9 +1487,9 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
         }
         // One after the other: a new request waits behind the one on the card.
         const bool first = chat->Dialogs.empty();
-        chat->Dialogs.push_back(
-            Chat::PendingDialog{id, request, *card, std::move(reply),
-                                DialogOpen(chat->WaitingFor, chat->Status)});
+        chat->Dialogs.push_back(Chat::PendingDialog{
+            id, request, *card, std::move(reply),
+            DialogOpen(chat->WaitingFor, chat->Status), Started_});
         if (first) {
             qInfo("claude-adapter: chat dialog of %s shown in the open chat",
                   qUtf8Printable(transcript));
@@ -1476,8 +1507,12 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
     // it meanwhile, and the listing ends the wait as it does for a chat.
     const Session* found = FindByTranscript(Listing_, transcript);
     Chat::PendingDialog dialog{
-        id, request, *card, std::move(reply),
-        found != nullptr && DialogOpen(found->WaitingFor, found->Status)};
+        id,
+        request,
+        *card,
+        std::move(reply),
+        found != nullptr && DialogOpen(found->WaitingFor, found->Status),
+        Started_};
     const auto held = Held_.find(transcript);
     if (held != Held_.end()) {
         // Behind the one that is held already.
@@ -1487,8 +1522,8 @@ void ChatSessions::Dialog(const QJsonObject& request, Reply reply) {
         Host_.PollSoon();
         return;
     }
-    Held_[transcript] = std::make_unique<Held>(
-        Held{{std::move(dialog)}, found != nullptr, Started_});
+    Held_[transcript] =
+        std::make_unique<Held>(Held{{std::move(dialog)}, found != nullptr});
     qInfo("claude-adapter: chat dialog of %s held: %s",
           qUtf8Printable(transcript),
           found != nullptr ? "the chat is not open"
@@ -1539,8 +1574,16 @@ void ChatSessions::Answer(const QString& id, const QString& dialog,
     }
     const Reply settle = std::move(chat.Dialogs.front().Settle);
     chat.Dialogs.pop_front();
+    if (!chat.Dialogs.empty()) {
+        qInfo("claude-adapter: chat dialog of %s shown in the open chat",
+              qUtf8Printable(chat.TranscriptId));
+    }
+    // The listing that comes next tells that the dialog is gone; until then
+    // the status does not say that the session waits.
+    chat.AnsweredRun = Started_;
     settle(*decision);
     PublishStatus(chat);
+    Host_.PollSoon();
     reply(QJsonValue());
 }
 

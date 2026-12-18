@@ -4016,7 +4016,7 @@ private slots:
         QCOMPARE(In("chatStateText")->property("text").toString(),
                  QString("Waiting for an answer in the terminal"));
         QCOMPARE(input->property("placeholderText").toString(),
-                 QString("Claude asks for permission in the terminal"));
+                 QString("Sending is off while a dialog is open"));
         QVERIFY(testing::SaveSnapshot(Window(), "blocked"));
         // The request of the hook comes: the card replaces the note.
         ShowDialog(PermissionDialog(), 3);
@@ -4030,18 +4030,18 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             In("chatStateText")->property("text").toString(),
             QString("Waiting for an answer in the terminal"), TIMEOUT_MS);
-        // The other names of the dialog.
+        // The other names of the dialog: the field says the same, the state
+        // line is the note.
         Publish(ONE + ".status",
                 {{"rev", 5}, {"state", "blocked"}, {"detail", "input needed"}});
-        QTRY_COMPARE_WITH_TIMEOUT(
-            input->property("placeholderText").toString(),
-            QString("Claude asks a question in the terminal"), TIMEOUT_MS);
         Publish(
             ONE + ".status",
             {{"rev", 6}, {"state", "blocked"}, {"detail", "sandbox request"}});
-        QTRY_COMPARE_WITH_TIMEOUT(input->property("placeholderText").toString(),
-                                  QString("A dialog is open in the terminal"),
-                                  TIMEOUT_MS);
+        Barrier();
+        QCOMPARE(input->property("placeholderText").toString(),
+                 QString("Sending is off while a dialog is open"));
+        QCOMPARE(In("chatStateText")->property("text").toString(),
+                 QString("Waiting for an answer in the terminal"));
         // Working again: it can be sent.
         Publish(ONE + ".status", {{"rev", 7}, {"state", "working"}});
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
