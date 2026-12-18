@@ -71,6 +71,9 @@ struct ChatOptions {
     std::chrono::milliseconds QuotaPoll{90'000};
     std::chrono::milliseconds QuotaBackoffMax{30 * 60'000};
     std::chrono::milliseconds QuotaRequestTimeout{60'000};
+    // The file with the last input of Claude Code's own status line, which
+    // has the plan windows (TurnLimitsFile). Empty: not read.
+    QString TurnLimitsPath;
     // The clock of the limits (Unix epoch seconds); empty: the machine's.
     std::function<qint64()> Clock;
     // Esc is sent at most once in this time.

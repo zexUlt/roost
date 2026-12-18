@@ -2845,6 +2845,81 @@ private slots:
         QVERIFY(!StatusStdin().contains("rate_limits"));
     }
 
+    // The recorded input of Claude Code's own status line (tests/fixtures/
+    // claude_status_line): five_hour 3%, seven_day 25%, both after CLOCK.
+    void WriteTurnLimitsFile() {
+        QFile fixture(QStringLiteral(FIXTURES_DIR) +
+                      "/claude_status_line/input_rate_limits.json");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        QVERIFY(QDir().mkpath(Path("data/claude-limits")));
+        WriteFile(Path("data/claude-limits/status-input.json"),
+                  fixture.readAll());
+    }
+
+    // A login for which `quota/status` has no windows (`setup-token`): the
+    // windows of the file that the status line relay writes are `rate_limits`.
+    void TheWindowsOfTheStatusLineFileAreRateLimitsWhenQuotaHasNone() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        WriteTurnLimitsFile();
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 3.0, TIMEOUT_MS);
+        QCOMPARE(LimitsOnStdin()
+                     .value("seven_day")
+                     .toObject()
+                     .value("resets_at")
+                     .toInteger(),
+                 1798070400);
+        const auto runs = StatusRuns().size();
+        // The empty answer of `quota/status` is handled (the line is written
+        // after SetLimits) and has changed nothing.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("next question after an empty answer"), TIMEOUT_MS);
+        QCOMPARE(FiveHourOnStdin(), 3.0);
+        QCOMPARE(StatusRuns().size(), runs);
+        QVERIFY(Backend_.LogHas("the plan windows come from Claude Code's"));
+    }
+
+    // A file over the limit is not a status line input: one Debug line, no
+    // windows.
+    void AStatusLineFileOverTheLimitIsNotRead() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        QVERIFY(QDir().mkpath(Path("data/claude-limits")));
+        WriteFile(Path("data/claude-limits/status-input.json"),
+                  QByteArray(1024 * 1024 + 1, ' '));
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.LogHas("bytes; not read"),
+                                 TIMEOUT_MS);
+        QVERIFY(!Backend_.LogHas("the plan windows come from Claude Code's"));
+    }
+
+    // The usage read stays the source when it works: its windows, not the
+    // file's, once it has any.
+    void TheWindowsOfQuotaBeatThoseOfTheStatusLineFile() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        WriteTurnLimitsFile();
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        QCOMPARE(LimitsOnStdin()
+                     .value("seven_day")
+                     .toObject()
+                     .value("used_percentage")
+                     .toDouble(),
+                 41.2);
+        // The file is not the source, so nothing says that it is.
+        QCOMPARE(Backend_.CountAtEnd("the plan windows come from Claude "
+                                     "Code's"),
+                 0);
+    }
+
     // The wait doubles (QuotaBackoff in claude_status_line_test); here: no
     // limits, a new session each time, no `quota/status`.
     void AQuotaErrorIsNoRateLimitsAndIsTriedAgain() {

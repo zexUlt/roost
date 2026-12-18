@@ -71,6 +71,14 @@ QuotaWatcher::QuotaWatcher(AcpReader& reader, Options options, QObject* parent)
     // A second early would leave the window in the input for another turn.
     ExpiryTimer_.setTimerType(Qt::PreciseTimer);
     RequestTimer_.setInterval(Options_.RequestTimeout);
+    if (!Options_.TurnLimitsPath.isEmpty()) {
+        TurnFile_ = std::make_unique<TurnLimitsFile>(
+            Options_.TurnLimitsPath, Options_.TurnLimitsDebounce, Options_.Now);
+        connect(TurnFile_.get(), &TurnLimitsFile::Changed, this,
+                [this] { SetTurnLimits(TurnFile_->Limits()); });
+        Turn_ = TurnFile_->Limits();
+        Merge();
+    }
     connect(&PollTimer_, &QTimer::timeout, this, &QuotaWatcher::Poll);
     connect(&RestartTimer_, &QTimer::timeout, this, &QuotaWatcher::Restart);
     connect(&ExpiryTimer_, &QTimer::timeout, this, [this] {
@@ -216,6 +224,7 @@ void QuotaWatcher::OnStatus(const QJsonObject& response) {
     }
     Failures_ = 0;
     const RateLimits limits = ParseQuotaStatus(result, Options_.Now());
+    UsageAnswered_ = true;
     SetLimits(limits);
     if (!limits.Empty()) {
         Empties_ = 0;
@@ -257,6 +266,7 @@ void QuotaWatcher::LogFirstFailure(const QString& reason) {
 
 void QuotaWatcher::Failed(const QString& reason) {
     LogFirstFailure(reason);
+    UsageAnswered_ = true;
     SetLimits({});
     if (!Session_.isEmpty()) {
         Reader_.Request(Key("session/close"), {{Key("sessionId"), Session_}},
@@ -276,6 +286,7 @@ void QuotaWatcher::Reset(bool unexpected) {
     RestartTimer_.stop();
     Request_ = 0;
     Session_.clear();
+    UsageAnswered_ = false;
     SetLimits({});
     if (unexpected) {
         ScheduleRestart();
@@ -358,10 +369,27 @@ void QuotaWatcher::ArmExpiry() {
 }
 
 void QuotaWatcher::SetLimits(RateLimits limits) {
-    if (limits == Limits_) {
+    Usage_ = std::move(limits);
+    Merge();
+}
+
+void QuotaWatcher::SetTurnLimits(RateLimits limits) {
+    Turn_ = std::move(limits);
+    Merge();
+}
+
+void QuotaWatcher::Merge() {
+    RateLimits merged = Usage_.Empty() ? Turn_ : Usage_;
+    if (UsageAnswered_ && Usage_.Empty() && !merged.Empty() &&
+        !std::exchange(LoggedTurn_, true)) {
+        qInfo(
+            "claude-quota: the plan windows come from Claude Code's status "
+            "line, not from quota/status");
+    }
+    if (merged == Limits_) {
         return;
     }
-    Limits_ = std::move(limits);
+    Limits_ = std::move(merged);
     ArmExpiry();
     emit Changed();
 }

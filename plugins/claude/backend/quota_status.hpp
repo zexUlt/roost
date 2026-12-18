@@ -6,10 +6,12 @@
 #include <QTimer>
 
 #include <chrono>
+#include <memory>
 
 #include "claude/backend/acp_reader.hpp"
 #include "claude/backend/slash_commands.hpp"
 #include "claude/backend/status_line.hpp"
+#include "claude/backend/turn_limits.hpp"
 
 namespace roost::claude {
 
@@ -57,13 +59,17 @@ public:
         std::chrono::milliseconds RequestTimeout{60'000};
         // Where the service session is: its cwd, no workspace of a person.
         QString Cwd;
+        // The file of the status line's input (TurnLimitsFile); empty: none.
+        QString TurnLimitsPath;
+        std::chrono::milliseconds TurnLimitsDebounce{300};
         // The clock, in Unix epoch seconds.
         std::function<qint64()> Now;
     };
 
     QuotaWatcher(AcpReader& reader, Options options, QObject* parent = nullptr);
 
-    // Empty when there is no data.
+    // The usage read when it has any window, otherwise the windows of
+    // SetTurnLimits. Empty when there is no data.
     const RateLimits& Limits() const { return Limits_; }
 
     // The commands of Claude Code of the service session, from the adapter's
@@ -103,7 +109,13 @@ private:
     void Restart();
     // The timer of the nearest `resets_at`.
     void ArmExpiry();
+    // The usage read; Merge() makes Limits_ of it and of the turn windows.
     void SetLimits(RateLimits limits);
+    void Merge();
+    // The windows that Claude Code's status line gave (TurnLimitsFile): the
+    // second source, for the login that gives `quota/status` no windows. The
+    // usage read stays the source when it works.
+    void SetTurnLimits(RateLimits limits);
     qint64 Send(const QString& method, const QJsonObject& params,
                 AcpReader::Answer answer);
 
@@ -114,6 +126,10 @@ private:
     QTimer RestartTimer_;
     QTimer ExpiryTimer_;
     QString Session_;
+    std::unique_ptr<TurnLimitsFile> TurnFile_;
+    RateLimits Usage_;
+    RateLimits Turn_;
+    // The merge of the two; what the expiry timer and the owner see.
     RateLimits Limits_;
     std::vector<SlashCommand> Commands_;
     qint64 Request_ = 0;
@@ -125,6 +141,11 @@ private:
     // The Info lines are once for a process of the adapter (Reset).
     bool LoggedNoWindows_ = false;
     bool LoggedFailed_ = false;
+    // The turn windows were the source once in this backend process.
+    bool LoggedTurn_ = false;
+    // quota/status has answered (or failed) in this adapter process: until then
+    // the file's windows are only a start value, not the chosen source.
+    bool UsageAnswered_ = false;
     int Failures_ = 0;
     // Answers with no plan windows in a row (the wait of the next question).
     int Empties_ = 0;

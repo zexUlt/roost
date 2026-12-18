@@ -402,6 +402,8 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
                             .BackoffMax = options.QuotaBackoffMax,
                             .RequestTimeout = options.QuotaRequestTimeout,
                             .Cwd = QDir::homePath(),
+                            .TurnLimitsPath = options.TurnLimitsPath,
+                            .TurnLimitsDebounce = options.StatusLineDebounce,
                             .Now = [this] { return Now(); }}) {
     // The limits changed: every status line runs again, as for a new turn.
     connect(&Quota_, &QuotaWatcher::Changed, this, [this] {

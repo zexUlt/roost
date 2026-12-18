@@ -112,6 +112,17 @@ struct RateLimits {
 // `nowSeconds` are dropped.
 RateLimits ParseQuotaStatus(const QJsonObject& status, qint64 nowSeconds);
 
+// The input that Claude Code gives its `statusLine` command (an untrusted
+// file: https://code.claude.com/docs/en/statusline, "rate_limits"): only
+// `rate_limits.five_hour` and `.seven_day`, each with a finite number
+// `used_percentage` (clamped to 0-100) and an integer `resets_at` (epoch
+// seconds) after `nowSeconds`; `spend_limit` and the rest are ignored.
+// nullopt when `rate_limits` is missing or not an object (the input before
+// the first answer of the API has no such key): the windows then stay as they
+// were. An object, even an empty one, is the new state of both windows.
+std::optional<RateLimits> ParseStatusLineLimits(const QJsonObject& input,
+                                                qint64 nowSeconds);
+
 // What roost knows of the session for the JSON on stdin.
 struct StatusLineSession {
     QString SessionId;
