@@ -1924,6 +1924,48 @@ private slots:
             QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
+    void TheTerminalNoteIsDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    // A dialog of the terminal that has no card: the line of the state says
+    // that the answer is in the terminal (ROOST_TEST_SNAPSHOTS names the
+    // directory).
+    void TheTerminalNoteIsDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QFile file(Dir_->filePath("config/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(settings).toJson());
+        file.close();
+        Boot({{"open", Result(Snapshot(Messages(0, 3), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Publish(ONE + ".status", {{"rev", 2},
+                                  {"state", "blocked"},
+                                  {"detail", "permission prompt"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatStateText")->property("text").toString(),
+            QString("Waiting for an answer in the terminal"), TIMEOUT_MS);
+        QVERIFY(Shown(In("chatStateAnswer")));
+        QVERIFY(SaveCapture(dark ? "dark" : "light"));
+    }
+
     void ScrollingUpAsksForOlderHistory() {
         Boot({{"open",
                Result(Snapshot(Messages(100, 200), "idle", "ready", true))},
@@ -4621,24 +4663,36 @@ private slots:
         QVERIFY(Calls("send").isEmpty());
         QVERIFY(!Enabled("chatInterrupt"));
         QCOMPARE(In("chatStateText")->property("text").toString(),
-                 QString("Waiting for you: permission prompt"));
+                 QString("Waiting for an answer in the terminal"));
         QCOMPARE(input->property("placeholderText").toString(),
-                 QString("Claude asks for permission in the terminal"));
+                 QString("Sending is off while a dialog is open"));
         QVERIFY(testing::SaveSnapshot(Window(), "blocked"));
-        // The other names of the dialog.
-        Publish(ONE + ".status",
-                {{"rev", 3}, {"state", "blocked"}, {"detail", "input needed"}});
+        // The request of the hook comes: the card replaces the note.
+        ShowDialog(PermissionDialog(), 3);
         QTRY_COMPARE_WITH_TIMEOUT(
-            input->property("placeholderText").toString(),
-            QString("Claude asks a question in the terminal"), TIMEOUT_MS);
+            In("chatStateText")->property("text").toString(),
+            QString("Waiting for you: permission prompt"), TIMEOUT_MS);
+        // The request is gone and the session still waits: the note is back.
+        Publish(ONE + ".status", {{"rev", 4},
+                                  {"state", "blocked"},
+                                  {"detail", "permission prompt"}});
+        QTRY_COMPARE_WITH_TIMEOUT(
+            In("chatStateText")->property("text").toString(),
+            QString("Waiting for an answer in the terminal"), TIMEOUT_MS);
+        // The other names of the dialog: the field says the same, the state
+        // line is the note.
+        Publish(ONE + ".status",
+                {{"rev", 5}, {"state", "blocked"}, {"detail", "input needed"}});
         Publish(
             ONE + ".status",
-            {{"rev", 4}, {"state", "blocked"}, {"detail", "sandbox request"}});
-        QTRY_COMPARE_WITH_TIMEOUT(input->property("placeholderText").toString(),
-                                  QString("A dialog is open in the terminal"),
-                                  TIMEOUT_MS);
+            {{"rev", 6}, {"state", "blocked"}, {"detail", "sandbox request"}});
+        Barrier();
+        QCOMPARE(input->property("placeholderText").toString(),
+                 QString("Sending is off while a dialog is open"));
+        QCOMPARE(In("chatStateText")->property("text").toString(),
+                 QString("Waiting for an answer in the terminal"));
         // Working again: it can be sent.
-        Publish(ONE + ".status", {{"rev", 5}, {"state", "working"}});
+        Publish(ONE + ".status", {{"rev", 7}, {"state", "working"}});
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
     }
 

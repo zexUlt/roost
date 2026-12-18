@@ -168,6 +168,20 @@ private:
         return text == nullptr ? QString{} : text->property("text").toString();
     }
 
+    static QRectF SceneRect(const QQuickItem* item) {
+        return item->mapRectToScene(item->boundingRect());
+    }
+
+    // `name` among the children of the header of the slot of `instance`.
+    QQuickItem* InHeader(const QString& instance, const char* name) {
+        QQuickItem* const slot = SlotByInstance(instance);
+        QQuickItem* const header =
+            slot == nullptr ? nullptr
+                            : slot->findChild<QQuickItem*>("panelHeader");
+        return header == nullptr ? nullptr
+                                 : header->findChild<QQuickItem*>(name);
+    }
+
     // The shell of the panel is open and shows its prompt.
     void WaitForShell(const QString& instance) {
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -653,6 +667,65 @@ private slots:
         QVERIFY(ShellId(FIRST) != before);
         ExpectDirectory(FIRST, WorkDirectory());
         QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 1, TIMEOUT_MS);
+    }
+
+    // The title, the directory and Kill are in the header of the layout; the
+    // head of the view is not drawn, and the header takes nothing from the
+    // keyboard.
+    void TheHeaderOfTheLayoutHasTheTitleTheDirectoryAndKill() {
+        BootWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenSession();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SplitWithShell();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(FIRST) != nullptr, TIMEOUT_MS);
+        WaitForShell(FIRST);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!ShellChildVisible(FIRST, "shellHead"));
+        QTRY_VERIFY_WITH_TIMEOUT(InHeader(FIRST, "panelHeaderTitle") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            InHeader(FIRST, "panelHeaderTitle")->property("text").toString(),
+            QString("Shell"), TIMEOUT_MS);
+        QCOMPARE(
+            InHeader(FIRST, "panelHeaderSubtitle")->property("text").toString(),
+            WorkDirectory());
+        auto* const kill =
+            qobject_cast<QQuickItem*>(ShellChild(FIRST, "shellKill"));
+        QVERIFY(kill != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(kill->isVisible(), TIMEOUT_MS);
+        // Kill is laid in the header (a visual child of it), Hide is not shown.
+        bool inHeader = false;
+        for (const QQuickItem* up = kill->parentItem(); up != nullptr;
+             up = up->parentItem()) {
+            inHeader =
+                inHeader || up->objectName() == QLatin1String("panelHeader");
+        }
+        QVERIFY(inHeader);
+        QVERIFY(!ShellChildVisible(FIRST, "shellHide"));
+        // The terminal starts under the header, with no head of its own.
+        QVERIFY(SceneRect(ShellTerminal(FIRST)).top() >=
+                SceneRect(SlotByInstance(FIRST)->findChild<QQuickItem*>(
+                              "panelHeader"))
+                    .bottom());
+        // The button takes no keyboard: after the question is closed (Esc)
+        // the terminal has it.
+        ShellTerminal(FIRST)->forceActiveFocus();
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          SceneRect(kill).center().toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(ShellChildVisible(FIRST, "shellKillDialog"),
+                                 TIMEOUT_MS);
+        Press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!ShellChildVisible(FIRST, "shellKillDialog") &&
+                                     ShellTerminal(FIRST)->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QCOMPARE(ShellsRunning(), 1);
     }
 
     // A shell that exits with a code stays with its exit line; Enter starts a
