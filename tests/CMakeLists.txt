@@ -737,6 +737,8 @@ roost_add_qt_test(claude_run_test plugins/claude_run_test.cpp claude_adapter_lib
 # of the workspace, the JSON on stdin; no process.
 roost_add_qt_test(claude_status_line_test plugins/claude_status_line_test.cpp
     claude_adapter_lib)
+target_compile_definitions(claude_status_line_test PRIVATE
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 # The mapping of `session/update` of the ACP adapter to chat items, on the
 # streams of tests/fixtures/claude_acp/.

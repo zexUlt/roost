@@ -1,0 +1,9 @@
+Recordings of the input that Claude Code 2.1.346 gives its `statusLine`
+command on stdin, anonymized (paths, ids, session name). Not edited by hand.
+
+- input_rate_limits.json: after the first answer of the API; has `rate_limits`.
+- input_before_answer.json: before it; the `rate_limits` key is missing (not
+  `null`).
+
+A test that needs a variant (an expired `resets_at`, a wrong type) builds it
+from one of these in the test, changing one field.

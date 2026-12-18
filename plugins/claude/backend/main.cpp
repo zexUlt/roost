@@ -171,6 +171,9 @@ int main(int argc, char** argv) {
     if (!options.Chat.DataDir.isEmpty()) {
         options.Reading.ImagesDir =
             options.Chat.DataDir + QStringLiteral("/claude-chat-images");
+        options.Reading.TurnLimitsPath =
+            options.Chat.DataDir +
+            QStringLiteral("/claude-limits/status-input.json");
     }
     if (parser.isSet(imagesDir)) {
         options.Reading.ImagesDir = parser.value(imagesDir);

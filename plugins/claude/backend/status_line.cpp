@@ -632,6 +632,36 @@ RateLimits ParseQuotaStatus(const QJsonObject& status, qint64 nowSeconds) {
     return limits;
 }
 
+std::optional<RateLimits> ParseStatusLineLimits(const QJsonObject& input,
+                                                qint64 nowSeconds) {
+    const QJsonValue value = input.value(Key("rate_limits"));
+    if (!value.isObject()) {
+        return std::nullopt;
+    }
+    const QJsonObject object = value.toObject();
+    const auto window =
+        [&](const char* name) -> std::optional<RateLimitWindow> {
+        const QJsonObject meter = object.value(Key(name)).toObject();
+        const QJsonValue percent = meter.value(Key("used_percentage"));
+        const QJsonValue resets = meter.value(Key("resets_at"));
+        if (!percent.isDouble() || !resets.isDouble()) {
+            return std::nullopt;
+        }
+        const double used = percent.toDouble();
+        const double at = resets.toDouble();
+        // 1e15 s is far beyond any date and keeps the cast defined.
+        if (!std::isfinite(used) || !std::isfinite(at) ||
+            at != std::floor(at) || at <= static_cast<double>(nowSeconds) ||
+            at > 1e15) {
+            return std::nullopt;
+        }
+        return RateLimitWindow{.UsedPercentage = std::clamp(used, 0.0, 100.0),
+                               .ResetsAt = static_cast<qint64>(at)};
+    };
+    return RateLimits{.FiveHour = window("five_hour"),
+                      .SevenDay = window("seven_day")};
+}
+
 QByteArray StatusLineJson(const StatusLineSession& session) {
     QJsonObject root{
         {Key("session_id"), session.SessionId},

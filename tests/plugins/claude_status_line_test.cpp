@@ -9,14 +9,19 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "claude/backend/acp_reader.hpp"
 #include "claude/backend/quota_status.hpp"
 #include "claude/backend/status_line.hpp"
+#include "claude/backend/turn_limits.hpp"
 
 constexpr int TIMEOUT_MS = 10000;
+// Before both `resets_at` of the recorded input.
+constexpr qint64 BEFORE_RESET = 1'797'600'000;
 
 using namespace roost::claude;
 
@@ -72,6 +77,45 @@ private:
         WriteText(
             relative + "/.git",
             "gitdir: " + Dir_->filePath(main + "/.git/worktrees/wt") + "\n");
+    }
+
+    // The recordings of the input of Claude Code's `statusLine` command
+    // (tests/fixtures/claude_status_line/README).
+    static QJsonObject Recorded(const char* name) {
+        QFile file(QStringLiteral(FIXTURES_DIR "/claude_status_line/") +
+                   QString::fromLatin1(name));
+        if (!file.open(QIODevice::ReadOnly)) {
+            qFatal("no fixture %s", name);
+        }
+        return QJsonDocument::fromJson(file.readAll()).object();
+    }
+    // The recorded input with one field of `rate_limits` changed.
+    static QJsonObject WithWindow(const char* window, const char* field,
+                                  const QJsonValue& value) {
+        QJsonObject input = Recorded("input_rate_limits.json");
+        QJsonObject limits = input.value("rate_limits").toObject();
+        QJsonObject meter = limits.value(window).toObject();
+        meter.insert(field, value);
+        limits.insert(window, meter);
+        input.insert("rate_limits", limits);
+        return input;
+    }
+    // Whole at once (a rename), as the input of a status line is in the
+    // tests of the watcher; the torn one is WriteText.
+    void WriteInput(const QString& path, const QJsonObject& input) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QSaveFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(input).toJson());
+        QVERIFY(file.commit());
+    }
+    // What the recorded input says (the text of tests/fixtures/...).
+    static RateLimits Recorded5hAnd7d() {
+        return {.FiveHour = RateLimitWindow{3, 1797617400},
+                .SevenDay = RateLimitWindow{25, 1798070400}};
+    }
+    QString LimitsFile() const {
+        return Dir_->filePath("data/claude-limits/status-input.json");
     }
 
 private slots:
@@ -840,6 +884,186 @@ private slots:
         QVERIFY(!json.contains("context_window"));
         QVERIFY(!json.contains("model"));
         QVERIFY(!json.contains("session_name"));
+    }
+
+    void TheRecordedInputGivesItsWindows() {
+        const auto limits = ParseStatusLineLimits(
+            Recorded("input_rate_limits.json"), BEFORE_RESET);
+        QVERIFY(limits);
+        QCOMPARE(*limits, Recorded5hAnd7d());
+    }
+
+    // The input before the first answer of the API has no `rate_limits` key
+    // at all; `null` is taken the same way.
+    void NoRateLimitsKeyOrNullIsNoNews() {
+        QVERIFY(!ParseStatusLineLimits(Recorded("input_before_answer.json"),
+                                       BEFORE_RESET));
+        QJsonObject input = Recorded("input_before_answer.json");
+        input.insert("rate_limits", QJsonValue::Null);
+        QVERIFY(!ParseStatusLineLimits(input, BEFORE_RESET));
+        // The wrong type is no object either.
+        input.insert("rate_limits", "x");
+        QVERIFY(!ParseStatusLineLimits(input, BEFORE_RESET));
+    }
+
+    // An object is the new state of both windows, also when empty: Claude
+    // Code drops a window it no longer knows.
+    void AnObjectReplacesBothWindows() {
+        QJsonObject input = Recorded("input_rate_limits.json");
+        QJsonObject limits = input.value("rate_limits").toObject();
+        limits.remove("seven_day");
+        input.insert("rate_limits", limits);
+        auto parsed = ParseStatusLineLimits(input, BEFORE_RESET);
+        QVERIFY(parsed);
+        QVERIFY(parsed->FiveHour);
+        QVERIFY(!parsed->SevenDay);
+        input.insert("rate_limits", QJsonObject());
+        parsed = ParseStatusLineLimits(input, BEFORE_RESET);
+        QVERIFY(parsed);
+        QVERIFY(parsed->Empty());
+    }
+
+    void TheBoundsOfTheInputAreKept_data() {
+        QTest::addColumn<QString>("field");
+        QTest::addColumn<QJsonValue>("value");
+        QTest::addColumn<bool>("kept");
+        QTest::addColumn<double>("percent");
+        QTest::addColumn<qint64>("resetsAt");
+        QTest::newRow("over 100 is 100") << "used_percentage" << QJsonValue(150)
+                                         << true << 100.0 << qint64(1797617400);
+        QTest::newRow("under 0 is 0") << "used_percentage" << QJsonValue(-5)
+                                      << true << 0.0 << qint64(1797617400);
+        QTest::newRow("a fraction stays")
+            << "used_percentage" << QJsonValue(12.5) << true << 12.5
+            << qint64(1797617400);
+        QTest::newRow("a string percent is dropped")
+            << "used_percentage" << QJsonValue("12") << false << 0.0
+            << qint64(0);
+        QTest::newRow("a string time is dropped")
+            << "resets_at" << QJsonValue("1797617400") << false << 0.0
+            << qint64(0);
+        QTest::newRow("a fractional time is dropped")
+            << "resets_at" << QJsonValue(1797617400.5) << false << 0.0
+            << qint64(0);
+        QTest::newRow("a time at now is dropped")
+            << "resets_at" << QJsonValue(BEFORE_RESET) << false << 0.0
+            << qint64(0);
+        QTest::newRow("a time one second after now stays")
+            << "resets_at" << QJsonValue(BEFORE_RESET + 1) << true << 3.0
+            << BEFORE_RESET + 1;
+        QTest::newRow("a time before now is dropped")
+            << "resets_at" << QJsonValue(BEFORE_RESET - 1) << false << 0.0
+            << qint64(0);
+        QTest::newRow("a huge time is dropped")
+            << "resets_at" << QJsonValue(1e300) << false << 0.0 << qint64(0);
+    }
+
+    void TheBoundsOfTheInputAreKept() {
+        QFETCH(QString, field);
+        QFETCH(QJsonValue, value);
+        QFETCH(bool, kept);
+        QFETCH(double, percent);
+        QFETCH(qint64, resetsAt);
+        const auto limits = ParseStatusLineLimits(
+            WithWindow("five_hour", field.toLatin1().constData(), value),
+            BEFORE_RESET);
+        QVERIFY(limits);
+        QCOMPARE(limits->FiveHour.has_value(), kept);
+        if (kept) {
+            QCOMPARE(limits->FiveHour->UsedPercentage,
+                     field == "used_percentage" ? percent : 3.0);
+            QCOMPARE(limits->FiveHour->ResetsAt, resetsAt);
+        }
+        // The other window is not touched by it.
+        QCOMPARE(limits->SevenDay, Recorded5hAnd7d().SevenDay);
+    }
+
+    void AWindowAfterItsResetIsGone() {
+        const auto limits = ParseStatusLineLimits(
+            Recorded("input_rate_limits.json"), 1'797'700'000);
+        QVERIFY(limits);
+        QVERIFY(!limits->FiveHour);
+        QCOMPARE(limits->SevenDay, Recorded5hAnd7d().SevenDay);
+    }
+
+    // The file is made, replaced, torn, given an input with no windows, and
+    // deleted; the state is waited for, and the inputs that change nothing
+    // are seen through the count of reads.
+    void TheFileOfTheStatusLineIsWatched() {
+        // The directory is not there yet.
+        TurnLimitsFile file(LimitsFile(), std::chrono::milliseconds(10),
+                            [] { return BEFORE_RESET; });
+        QVERIFY(file.Limits().Empty());
+        QSignalSpy changed(&file, &TurnLimitsFile::Changed);
+
+        WriteInput(LimitsFile(), Recorded("input_rate_limits.json"));
+        QTRY_COMPARE_WITH_TIMEOUT(file.Limits(), Recorded5hAnd7d(), TIMEOUT_MS);
+        QCOMPARE(changed.size(), 1);
+
+        // Replaced by another file (a new inode).
+        QJsonObject next = WithWindow("five_hour", "used_percentage", 40);
+        WriteInput(LimitsFile(), next);
+        const std::optional<RateLimitWindow> forty =
+            RateLimitWindow{40, 1797617400};
+        QTRY_COMPARE_WITH_TIMEOUT(file.Limits().FiveHour, forty, TIMEOUT_MS);
+
+        // Written in place (as `tee` does): the watch of the file still holds
+        // after the replacement above.
+        {
+            QFile inPlace(LimitsFile());
+            QVERIFY(inPlace.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            inPlace.write(
+                QJsonDocument(WithWindow("five_hour", "used_percentage", 41))
+                    .toJson());
+        }
+        const std::optional<RateLimitWindow> fortyOne =
+            RateLimitWindow{41, 1797617400};
+        QTRY_COMPARE_WITH_TIMEOUT(file.Limits().FiveHour, fortyOne, TIMEOUT_MS);
+
+        // A torn write is skipped: the windows stay.
+        int reads = file.Reads();
+        WriteText("data/claude-limits/status-input.json",
+                  "{\"rate_limits\": {\"five_hour\": {\"used_perc");
+        QTRY_VERIFY_WITH_TIMEOUT(file.Reads() > reads, TIMEOUT_MS);
+        QCOMPARE(file.Limits().FiveHour, fortyOne);
+
+        // The input before the answer does not wipe them.
+        reads = file.Reads();
+        WriteInput(LimitsFile(), Recorded("input_before_answer.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(file.Reads() > reads, TIMEOUT_MS);
+        QCOMPARE(file.Limits().FiveHour, fortyOne);
+
+        // The file is gone: the windows are too.
+        QVERIFY(QFile::remove(LimitsFile()));
+        QTRY_VERIFY_WITH_TIMEOUT(file.Limits().Empty(), TIMEOUT_MS);
+    }
+
+    void TheFileThatIsThereAtTheStartIsRead() {
+        WriteInput(LimitsFile(), Recorded("input_rate_limits.json"));
+        TurnLimitsFile file(LimitsFile(), std::chrono::milliseconds(10),
+                            [] { return BEFORE_RESET; });
+        QCOMPARE(file.Limits(), Recorded5hAnd7d());
+    }
+
+    // The watcher of the quota takes the file as the second source; the usage
+    // read is SetLimits' (`quota/status_update` of a session), which a test
+    // with no adapter cannot send, so the usage side is the e2e test of the
+    // backend (claude_chat_reader_test).
+    void TheQuotaWatcherTakesTheWindowsOfTheFile() {
+        roost::claude::AcpReader reader([] { return std::nullopt; }, {});
+        QuotaWatcher watcher(
+            reader, {.Cwd = Dir_->path(),
+                     .TurnLimitsPath = LimitsFile(),
+                     .TurnLimitsDebounce = std::chrono::milliseconds(10),
+                     .Now = [] { return BEFORE_RESET; }});
+        QVERIFY(watcher.Limits().Empty());
+        QSignalSpy changed(&watcher, &QuotaWatcher::Changed);
+        WriteInput(LimitsFile(), Recorded("input_rate_limits.json"));
+        QTRY_COMPARE_WITH_TIMEOUT(watcher.Limits(), Recorded5hAnd7d(),
+                                  TIMEOUT_MS);
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(QFile::remove(LimitsFile()));
+        QTRY_VERIFY_WITH_TIMEOUT(watcher.Limits().Empty(), TIMEOUT_MS);
     }
 
 private:
