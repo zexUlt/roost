@@ -452,6 +452,8 @@ private slots:
 
         // A colour that holds every pair clears the warning.
         QVERIFY(first->Edit("focusCustomField", "#6a1b9a"));
+        // Each window takes the document on its own connection, in any order.
+        QTRY_COMPARE_WITH_TIMEOUT(first->Focus(), PURPLE, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(second->Focus(), PURPLE, TIMEOUT_MS);
         QVERIFY(first->Problems().isEmpty());
         QVERIFY(second->Problems().isEmpty());
