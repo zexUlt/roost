@@ -140,6 +140,10 @@ public:
         environment.insert("HOME", root + "/home");
         environment.insert("PATH", root + "/home/bin:/usr/bin:/bin");
         environment.insert("CLAUDE_CONFIG_DIR", root + "/config");
+        // Without a UTF-8 locale (the Linux CI has none) Qt in the adapter
+        // writes four lines of warning to stderr, and they take slots of the
+        // cap of the logged lines.
+        environment.insert("LC_ALL", "C.UTF-8");
         // Only the adapter of the limits gets it (it runs `claude`).
         environment.insert("ROOST_TEST_MARKER", "backend");
         environment.insert("ROOST_CLAUDE_MANAGED_SETTINGS",
