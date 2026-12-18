@@ -755,8 +755,9 @@ private slots:
         QCOMPARE(detailColor(BETA), Given("attention"));
         QCOMPARE(detailColor(GAMMA), Given("textSecondary"));
         QCOMPARE(ColorOf(InRow(none, "headerTitle")), Given("text"));
-        QCOMPARE(ColorOf(panel->findChild<QQuickItem*>("sessionsTitle")),
-                 Given("text"));
+        QCOMPARE(
+            ColorOf(Slot(LIST)->findChild<QQuickItem*>("panelHeaderTitle")),
+            Given("textStrong"));
         const QVariantList categories =
             panel->property("categoryColors").toList();
         QCOMPARE(categories.size(), 8);

@@ -32,7 +32,15 @@ Item {
     readonly property string subtitle: root.read("panelSubtitle")
     readonly property bool active: root.slot.hovered || root.slot.activeFocus || root.slot.headerMenuOpen
 
-    readonly property int leftPadding: 20
+    // The control before the title (`panelLeading`), or null. It stands on
+    // `panelPadding`; the title starts 6 after its icon (not after the square
+    // it sits in), else 20 from the edge.
+    readonly property Item leading: {
+        const item = root.panel !== null ? root.panel["panelLeading"] : null;
+        return item instanceof Item ? item : null;
+    }
+    readonly property real leadingIcon: root.leading !== null && typeof root.leading["iconSize"] === "number" ? root.leading["iconSize"] : 16
+    readonly property int leftPadding: root.leading !== null ? Math.round(Roost.theme.panelPadding + (root.leading.implicitWidth + root.leadingIcon) / 2 + 6) : 20
     readonly property int titleMinimum: 80
     readonly property int buttonStep: Roost.theme.iconButtonSize + Roost.theme.spaceSmall
     // The room of the buttons of the layout: links, Split with…, the menu and
@@ -85,8 +93,16 @@ Item {
     // panel is shown; the previous ones are let go, unless another header took
     // them (a slot that a new one has displaced).
     property Item adopted: null
+    property Item adoptedLeading: null
 
     function adopt() {
+        if (root.adoptedLeading !== null && root.adoptedLeading !== root.leading && root.adoptedLeading.parent === leadingHolder) {
+            root.adoptedLeading.parent = null;
+        }
+        root.adoptedLeading = root.leading;
+        if (root.leading !== null) {
+            root.leading.parent = leadingHolder;
+        }
         if (root.adopted !== null && root.adopted !== root.controls && root.adopted.parent === holder) {
             root.adopted.parent = null;
         }
@@ -104,6 +120,7 @@ Item {
     }
 
     onControlsChanged: adopt()
+    onLeadingChanged: adopt()
     onControlsRoomChanged: writeRoom()
     onPanelChanged: writeRoom()
     Component.onCompleted: {
@@ -115,6 +132,30 @@ Item {
         const value = root.panel !== null ? root.panel[name] : undefined;
         // One line, as the sessions list shows a title (SessionsPanel.oneLine).
         return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ") : "";
+    }
+
+    // The leading control of the panel, on the title line.
+    Item {
+        id: leadingHolder
+
+        x: Roost.theme.panelPadding
+        y: root.titleTop + Math.round((titleLabel.implicitHeight - height) / 2)
+        width: root.leading !== null ? root.leading.implicitWidth : 0
+        height: root.leading !== null ? root.leading.implicitHeight : 0
+
+        Binding {
+            target: root.leading
+            property: "width"
+            value: leadingHolder.width
+            when: root.leading !== null
+        }
+
+        Binding {
+            target: root.leading
+            property: "height"
+            value: leadingHolder.height
+            when: root.leading !== null
+        }
     }
 
     RowLayout {

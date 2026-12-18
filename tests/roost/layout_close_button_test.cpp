@@ -147,7 +147,7 @@ private:
             QRectF(0, 0, item->width(), item->height()));
     }
 
-    // The buttons of the panel that are shown and on (the head's `+ New`, the
+    // The buttons of the panel that are shown and on (the `+` of the list, the
     // pull requests, Show in folder, the shell's Hide and Kill).
     static void Controls(QQuickItem* item, QList<QQuickItem*>& found) {
         for (QQuickItem* child : item->childItems()) {
@@ -326,10 +326,10 @@ private slots:
                     ->findChild<QQuickItem*>("shellKill")
                     ->isVisible(),
             TIMEOUT_MS);
-        // Not the artifacts panel, the terminal and the chat: their close is
-        // in the header, over the body of the panel, which starts under it
-        // (panel_header_test).
-        for (const QString& instance : {"list", "shell"}) {
+        // Not the artifacts panel, the terminal, the chat and the list: their
+        // close is in the header, over the body of the panel, which starts
+        // under it (panel_header_test).
+        for (const QString& instance : {"shell"}) {
             QQuickItem* const button = ButtonOf(instance);
             QVERIFY2(button != nullptr, qPrintable(instance));
             const QRectF close = SceneRect(button);
@@ -355,10 +355,9 @@ private slots:
                     qPrintable(instance));
             }
         }
-        // The test looked at something: the list and the shell have buttons.
-        QVERIFY(shown.contains("list"));
+        // The test looked at something: the shell has buttons.
         QVERIFY(shown.contains("shell"));
-        // For a person: the button beside `+ New` of the list.
+        // For a person: the button beside `+` of the list.
         QVERIFY(HoverOn("list"));
         QVERIFY(SaveSnapshot(Window(), dark ? "list-dark" : "list-light"));
     }
@@ -374,8 +373,8 @@ private slots:
                 "sessionsNewButton");
         QVERIFY(create != nullptr);
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
-        // The point of `+ New` nearest the centre of the close button: where a
-        // button laid over the head would take the click.
+        // The point of `+` (New session) nearest the centre of the close
+        // button: where a button laid over the head would take the click.
         QQuickItem* const close = ButtonOf("list");
         QVERIFY(close != nullptr);
         const QRectF head = SceneRect(create);
@@ -385,7 +384,7 @@ private slots:
                         static_cast<int>(qBound(head.top() + 1, toward.y(),
                                                 head.bottom() - 1)));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier, at);
-        // The click reached `+ New`: the form of a new session is open.
+        // The click reached `+`: the form of a new session is open.
         QTRY_VERIFY_WITH_TIMEOUT(
             PanelByInstance("list") != nullptr &&
                 PanelByInstance("list")->property("newOpen").toBool(),
@@ -603,6 +602,9 @@ private slots:
         QVERIFY(HoverOn("list"));
         QQuickItem* const button = ButtonOf("list");
         QTRY_VERIFY_WITH_TIMEOUT(!button->isEnabled(), TIMEOUT_MS);
+        // The list is the window now: its header's button is laid out in it.
+        QTRY_VERIFY_WITH_TIMEOUT(Center(button).x() < Window()->width(),
+                                 TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), "last"));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
                           Center(button));

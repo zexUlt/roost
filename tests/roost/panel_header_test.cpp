@@ -366,6 +366,61 @@ private:
                                       "M3 3l18 18") == !linked;
     }
 
+    // The header of the list and its parts: see the cases below.
+    void VerifyTheHeaderOfTheList() {
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const slot = SlotByInstance("list");
+        QQuickItem* const header = slot->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr && header->isVisible());
+        QQuickItem* const title = InHeader("list", "panelHeaderTitle");
+        QVERIFY(title != nullptr);
+        QCOMPARE(title->property("text").toString(), QString("Sessions"));
+        QQuickItem* const panel = PanelByInstance("list");
+        const auto under = [](QQuickItem* item, const QQuickItem* top) {
+            for (; item != nullptr; item = item->parentItem()) {
+                if (item == top) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QQuickItem* const toggle = panel->findChild<QQuickItem*>("listsButton");
+        QQuickItem* const create =
+            panel->findChild<QQuickItem*>("sessionsNewButton");
+        QVERIFY(toggle != nullptr && create != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(under(toggle, header) && under(create, header),
+                                 TIMEOUT_MS);
+        QCOMPARE(toggle->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::TabFocus));
+        QCOMPARE(create->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        QCOMPARE(create->property("tip").toString(), QString("New session"));
+        // The toggle, the title, the button, the buttons of the layout.
+        const auto at = [&](QQuickItem* item) {
+            return item->mapToItem(header, QPointF(0, 0)).x();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            at(toggle) < at(title) &&
+                at(title) + title->width() <= at(create) &&
+                at(create) + create->width() <=
+                    at(InHeader("list", "panelMenuButton")),
+            TIMEOUT_MS);
+        // The head has the chips, and the body of the panel starts under the
+        // header.
+        QQuickItem* const head = panel->findChild<QQuickItem*>("sessionsHead");
+        QVERIFY(head != nullptr);
+        QVERIFY(!under(toggle, head) && !under(create, head));
+        QCOMPARE(panel->mapToItem(slot, QPointF(0, 0)).y(), header->height());
+        QVERIFY(SaveSnapshot(Window(), "list"));
+
+        QVERIFY(panel->setProperty("newOpen", true));
+        QTRY_VERIFY_WITH_TIMEOUT(!create->isVisible(), TIMEOUT_MS);
+        QVERIFY(title->isVisible());
+        QVERIFY(SaveSnapshot(Window(), "list-form"));
+    }
+
 private slots:
     void init() {
         Prepare();
@@ -407,13 +462,13 @@ private slots:
         // The slot's minimum is the panel's and the header's.
         QCOMPARE(slot->property("minimumHeight").toReal(),
                  panel->property("minimumHeight").toReal() + header->height());
-        // The list has no `panelTitle`: no header, the body is the slot.
+        // The list has a `panelTitle` too: the header, and the body under it.
         QQuickItem* const list = SlotByInstance("list");
         QQuickItem* const listHeader =
             list->findChild<QQuickItem*>("panelHeader");
-        QVERIFY(listHeader == nullptr || !listHeader->isVisible());
+        QVERIFY(listHeader != nullptr && listHeader->isVisible());
         QCOMPARE(PanelByInstance("list")->mapToItem(list, QPointF(0, 0)).y(),
-                 0.0);
+                 listHeader->height());
         QQuickItem* const corner = [&]() -> QQuickItem* {
             for (QQuickItem* item : slot->parentItem()->childItems()) {
                 if (item->objectName() == QLatin1String("panelClose")) {
@@ -426,6 +481,27 @@ private slots:
         QVERIFY(corner != nullptr);
         QVERIFY(HoverOn("artifacts"));
         QVERIFY(!corner->isVisible());
+    }
+
+    // The header of the list: its title, the lists toggle before it and the
+    // New session button after it; only the chips stay in `sessionsHead`. The
+    // button is not there while the form is open.
+    void TheHeaderOfTheListHasTheToggleTheTitleAndTheNewButton() {
+        BootArtifacts();
+        VerifyTheHeaderOfTheList();
+    }
+
+    void TheHeaderOfTheListInTheDarkTheme() {
+        BootArtifacts(true);
+        VerifyTheHeaderOfTheList();
+    }
+
+    // At its least width, the list asks of the layout.
+    void TheHeaderOfTheListAtTheLeastWidth() {
+        Layout layout = ListAndArtifacts();
+        layout.Root.Sizes = {LayoutSize::Px(100), LayoutSize::Rest()};
+        BootArtifacts(false, layout);
+        VerifyTheHeaderOfTheList();
     }
 
     // The buttons of the header are shown under the pointer, with the keyboard

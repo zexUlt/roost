@@ -63,8 +63,8 @@
 
 | свойство | где | доля | вес |
 |---|---|---|---|
-| `titleFont` | заголовок панели | 20/13 | DemiBold |
-| `headingFont` | заголовок шапки панели (терминал, чат, файлы) | 16/13 | DemiBold |
+| `titleFont` | заголовок окна ОС и страницы (не шапки панели) | 20/13 | DemiBold |
+| `headingFont` | заголовок шапки панели (список, терминал, чат, файлы) | 16/13 | DemiBold |
 | `groupFont` | заголовок группы в списке сессий, заголовок карточки диалога | 14/13 | DemiBold |
 | `rowFont` | строка списка, кнопка | 12/13 | Medium |
 | `metaFont` | мета-строка, фильтры, число сессий в заголовке группы | 11/13 | обычный |
@@ -123,7 +123,7 @@
 | окно настроек: отступ списка категорий от края карточки и от линии (кольцо строки лежит внутри строки, ему места не нужно) | 4 |
 | окно настроек: линия между списком и страницей (`line`, 1, на всю внутреннюю высоту карточки); страница начинается через `panelPadding` после неё | 1 |
 | высота строки палитры | 47 |
-| высота шапки панели (заголовок) | 76; шапка терминала и чата при крупном шрифте — `max(76, titleTop + колонка + space)` |
+| высота шапки панели (заголовок) | 76; шапка при крупном шрифте — `max(76, titleTop + колонка + space)` |
 | шапка панели (`PanelHeader.qml`, 06-panels.md) | высота `max(76, titleTop + колонка заголовка + space)`, `titleTop = max(space, (76 − строка заголовка) / 2)` (заголовок на одной линии с подзаголовком и без), без заливки и линии; слева 20, справа `space`; заголовок `headingFont` `textStrong`, вторая строка `metaFont` `textSecondary`; кнопки связей, Split with…, меню и закрытия `iconButtonSize` (28), значок 16, между ними `spaceSmall`; связи (панель с входами) видны всегда, остальные под указателем, при клавиатуре в панели и при открытом меню из шапки; уже `отступы + 80 + контролы панели (`panelControls`, плюс `space` перед ними) + panelGap + 4 кнопки` — только меню и закрытие |
 | наименьшая ширина заголовка в шапке панели | 80 |
 | наименьшая ширина кнопки pull request в шапке | 64 |
@@ -161,7 +161,7 @@
 | `MenuRow` (`src/qml_api/MenuRow.qml`) | строка меню; `note` — слово после текста, `key` — клавиша команды у правого края (`menuRowKey`, `textMuted`); роль «пункт меню», имя — `text` | высота 34, отступы 12, `rowFont`, `hoverBackground` у выбранной, недоступная — `textMuted` |
 | `MenuSeparatorRow` (`src/qml_api/MenuSeparatorRow.qml`) | разделитель групп меню | линия `line` 1, по 4 сверху и снизу |
 | `Icon` (`src/qml_api/Icon.qml`, `Roost.Api`: его видят оболочка и плагины) | значок Tabler Icons: контур из `paths` (внутренность `<svg>` 24×24), обводка 2 | квадрат `size` (16 в контроле, 14 в строке состояния, 24 во врезке); цвет `color` — токен текста (по умолчанию `textSecondary`), SVG собирается с этим цветом; растр `size × Screen.devicePixelRatio`; сам подсказки и `Accessible.name` не имеет — их задаёт кнопка вокруг |
-| `ListsToggle` (`src/qml_api/ListsToggle.qml`, `Roost.Api`: его видят оболочка и плагины) | кнопка-значок скрытия и показа списков, в голове списка и в полосе скрытых списков; берёт `Tab`, клик клавиатуру не забирает | без заливки и рамки, под мышью `hoverBackground`; квадрат 34, значок 16×16 с растром по `devicePixelRatio`, `textSecondary`, под мышью `text`; кольцо фокуса `cursorRingWidth` цвета `focus`; подсказка через 600 мс |
+| `ListsToggle` (`src/qml_api/ListsToggle.qml`, `Roost.Api`: его видят оболочка и плагины) | кнопка-значок скрытия и показа списков, в шапке списка (`panelLeading`) и в полосе скрытых списков; берёт `Tab`, клик клавиатуру не забирает | без заливки и рамки, под мышью `hoverBackground`; квадрат 34, значок 16×16 с растром по `devicePixelRatio`, `textSecondary`, под мышью `text`; кольцо фокуса `cursorRingWidth` цвета `focus`; подсказка через 600 мс |
 | `ScrollBar` (`src/qml_api/ScrollBar.qml`, `Roost.Api`) | полоса прокрутки всего окна: списки, ленты, `ScrollView` и `Flickable`; клавиатуру не берёт | ширина 6, ручка `radius` 3 цвета `textMuted`, нажатая `textSecondary`, без `opacity`; фона нет; `AlwaysOn`, пока содержимое не помещается (`size < 1`), иначе `AlwaysOff` |
 | `RoostButton` (`src/qml_api/RoostButton.qml`, `Roost.Api`: его видят оболочка и плагины) | кнопка с подписью, `variant`: `normal` (по умолчанию), `primary`, `destructive`, `quiet`, `link`; подпись `text` или `tip`; у кнопки с `key` подсказка «название · клавиша» | как `FormButton`: высота не меньше `minHeight` (34, у `link` 28; вырастает с текстом), отступы 12 (у `link` 4), `rowFont`, `radiusControl`; `normal`: фон `surface`, рамка `line` 1, под мышью `hoverBackground`, нажатая `pressedBackground`, недоступная `controlBackground`; `primary`: `primary`, `primaryHover`, `primaryPressed`, текст `primaryText`; `destructive`: `error`, `errorHover`, `errorPressed`, текст `primaryText`; `quiet`: без фона и рамки, под мышью `hoverBackground`; `link`: текст без фона, `radiusSmall`; кольцо фокуса снаружи с зазором 2 (`focusRing`); Return и Enter нажимают, как Space; роль `Button`, имя, `onPressAction`; указатель — стрелка, у `link` рука |
 | `RoostIconButton` (`src/qml_api/RoostIconButton.qml`, `Roost.Api`) | `RoostButton` `quiet` из одного значка `Icon` (`paths`, 16×16 по умолчанию); `tip` — имя для читателя экрана и подсказка через 600 мс, `key` — клавиша команды | квадрат 28 (владелец задаёт размер), `minHeight` 28; значок `textSecondary`, под мышью `text`, недоступный `textMuted`; `Icon` называется `<objectName>Icon` |

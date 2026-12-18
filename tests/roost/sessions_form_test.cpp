@@ -873,12 +873,15 @@ private slots:
             return;
         }
         QVERIFY(!Form()->isVisible());
-        QCOMPARE(TextOf("sessionsNewButton"), QString("+ New"));
+        QCOMPARE(Part("sessionsNewButton")->property("tip").toString(),
+                 QString("New session"));
+        QVERIFY(Part("sessionsNewButton")->isVisible());
 
         OPEN_FORM();
 
         QVERIFY(Form()->isVisible());
         QVERIFY(!Part("sessionsHead")->isVisible());
+        QVERIFY(!Part("sessionsNewButton")->isVisible());
         QVERIFY(!ListView()->isVisible());
         QCOMPARE(TextOf("sessionsNewBack"), QString("Sessions"));
         // The arrow is the Tabler arrow-left, left of the text.
@@ -1876,9 +1879,9 @@ private slots:
         // The panel at its minimum width.
         QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
         Window()->resize(Window()->width() / 6, Window()->height());
-        QTRY_COMPARE_WITH_TIMEOUT(
-            PanelOf(LIST)->width(),
-            PanelOf(LIST)->property("minimumWidth").toReal(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Slot(LIST)->width(),
+                                  Slot(LIST)->property("minimumWidth").toReal(),
+                                  TIMEOUT_MS);
 
         VerifyFailureKeepsTheDraft("LASTWORD");
 

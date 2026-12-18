@@ -1083,7 +1083,11 @@ private slots:
         }
 
         QCOMPARE(TabNow(), QString("all"));
-        QCOMPARE(TextOf("sessionsTitle"), QString("Sessions"));
+        QCOMPARE(Slot(LIST)
+                     ->findChild<QQuickItem*>("panelHeaderTitle")
+                     ->property("text")
+                     .toString(),
+                 QString("Sessions"));
         Barrier();
         QCOMPARE(Commands(), QStringList{"stop " + GAMMA});
     }

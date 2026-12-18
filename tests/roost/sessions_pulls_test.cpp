@@ -642,9 +642,9 @@ private slots:
         });
         QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
         Window()->resize(Window()->width() / 6, Window()->height());
-        QTRY_COMPARE_WITH_TIMEOUT(
-            PanelOf(LIST)->width(),
-            PanelOf(LIST)->property("minimumWidth").toReal(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Slot(LIST)->width(),
+                                  Slot(LIST)->property("minimumWidth").toReal(),
+                                  TIMEOUT_MS);
         QQuickItem* const mark = Mark(BETA);
         QVERIFY(mark != nullptr);
         QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(BETA)));

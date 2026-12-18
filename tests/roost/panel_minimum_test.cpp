@@ -101,8 +101,11 @@ private:
         return PanelByInstance(instance)->property(name).toDouble();
     }
 
-    // The list's least width as it declares it: it grows with the font.
-    double ListMinimum() { return Declared("list", "minimumWidth"); }
+    // The list's least width as the slot gives it (the panel's own and the
+    // header's, the larger): it grows with the font.
+    double ListMinimum() {
+        return SlotByInstance("list")->property("minimumWidth").toDouble();
+    }
 
     double Wide(const QString& instance) {
         return SlotByInstance(instance)->width();
@@ -295,17 +298,26 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        QQuickItem* head =
-            PanelByInstance("list")->findChild<QQuickItem*>("sessionsHead");
-        QQuickItem* button = head->findChild<QQuickItem*>("sessionsNewButton");
-        const QRectF box(button->mapToItem(head, QPointF(0, 0)),
+        QQuickItem* header =
+            SlotByInstance("list")->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr);
+        QQuickItem* button = PanelByInstance("list")->findChild<QQuickItem*>(
+            "sessionsNewButton");
+        QVERIFY(button != nullptr);
+        const QRectF box(button->mapToItem(header, QPointF(0, 0)),
                          QSizeF(button->width(), button->height()));
         QVERIFY(box.left() >= 0);
-        QVERIFY(box.right() <= head->width());
-        QQuickItem* title = head->findChild<QQuickItem*>("sessionsTitle");
-        const QRectF titleBox(title->mapToItem(head, QPointF(0, 0)),
+        QVERIFY(box.right() <= header->width());
+        QQuickItem* title = header->findChild<QQuickItem*>("panelHeaderTitle");
+        const QRectF titleBox(title->mapToItem(header, QPointF(0, 0)),
                               QSizeF(title->width(), title->height()));
         QVERIFY(titleBox.right() <= box.left());
+        // The menu and the close are right of the new-session button.
+        for (const char* name : {"panelMenuButton", "panelClose"}) {
+            QQuickItem* other = header->findChild<QQuickItem*>(name);
+            QVERIFY(other != nullptr);
+            QVERIFY(other->mapToItem(header, QPointF(0, 0)).x() >= box.right());
+        }
     }
 
     // The lists toggle (its icon), the title and "+ New" share one centre line
@@ -316,24 +328,28 @@ private slots:
             return;
         }
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
-        QQuickItem* head =
-            PanelByInstance("list")->findChild<QQuickItem*>("sessionsHead");
+        QQuickItem* head = SlotByInstance("list");
         QVERIFY(head != nullptr);
-        const auto centreOf = [head](const char* name) {
+        const auto centreOf = [this, head](const char* name) {
+            // The title is in the header, the toggle and the button are the
+            // panel's.
             const QQuickItem* item = head->findChild<QQuickItem*>(name);
+            if (item == nullptr) {
+                item = PanelByInstance("list")->findChild<QQuickItem*>(name);
+            }
             return item == nullptr
                        ? -1.0
                        : item->mapToItem(head, QPointF(0, item->height() / 2))
                              .y();
         };
         QTRY_VERIFY_WITH_TIMEOUT(centreOf("listsButtonIcon") > 0 &&
-                                     centreOf("sessionsTitle") > 0 &&
+                                     centreOf("panelHeaderTitle") > 0 &&
                                      centreOf("sessionsNewButton") > 0,
                                  TIMEOUT_MS);
-        QVERIFY(qAbs(centreOf("listsButtonIcon") - centreOf("sessionsTitle")) <=
-                1.0);
+        QVERIFY(qAbs(centreOf("listsButtonIcon") -
+                     centreOf("panelHeaderTitle")) <= 1.0);
         QVERIFY(qAbs(centreOf("sessionsNewButton") -
-                     centreOf("sessionsTitle")) <= 1.0);
+                     centreOf("panelHeaderTitle")) <= 1.0);
     }
 
     // No panel of a layout is without a minimum (the log is a bottom panel,
@@ -568,7 +584,7 @@ private slots:
         const QQuickItem* view = Root()->findChild<QQuickItem*>("layoutView");
         // The terminal's header is the slot's: it counts in the slot's least.
         const double row = std::max(
-            Declared("list", "minimumHeight"),
+            SlotByInstance("list")->property("minimumHeight").toDouble(),
             SlotByInstance("terminal")->property("minimumHeight").toDouble());
         QTRY_COMPARE_WITH_TIMEOUT(view->property("minimumHeight").toDouble(),
                                   row + 1 + row, TIMEOUT_MS);
@@ -576,8 +592,10 @@ private slots:
         // that says nothing.
         QVERIFY(row > 2 * DEFAULT_MINIMUM);
         QCOMPARE(view->property("minimumWidth").toDouble(),
-                 Declared("list", "minimumWidth") + 1 +
-                     Declared("terminal", "minimumWidth"));
+                 ListMinimum() + 1 +
+                     SlotByInstance("terminal")
+                         ->property("minimumWidth")
+                         .toDouble());
     }
 
     void TheWindowIsNoSmallerThanTheMinimumOfItsLayout() {
