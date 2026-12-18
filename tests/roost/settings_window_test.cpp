@@ -6798,9 +6798,10 @@ private slots:
         // posted (that connection is made first): the answer, read from the
         // socket before the loss, is in the GUI queue before it.
         std::atomic<bool> lost = false;
-        QObject::connect(
+        const QMetaObject::Connection watch = QObject::connect(
             &window->Api->Io(), &IoThread::Disconnected, &window->Api->Io(),
             [&lost] { lost = true; }, Qt::DirectConnection);
+        const auto unwatch = qScopeGuard([&] { QObject::disconnect(watch); });
         // The GUI thread runs no event from the click until both are queued.
         const auto blockUntil = [](const std::function<bool()>& done) {
             const QDeadlineTimer deadline(TIMEOUT_MS);

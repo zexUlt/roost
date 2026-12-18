@@ -764,7 +764,8 @@ ApplicationWindow {
             // `Disconnected`): a success says the list is stored, so the
             // click is not sent again over what changed while roostd was down.
             if (generation !== readGeneration) {
-                if (!err && sameArgs(pendingDisabled, ids)) {
+                // A write of the new connection that is open settles the list itself.
+                if (!err && !disabledWriteOpen && sameArgs(pendingDisabled, ids)) {
                     pendingDisabled = null;
                 }
                 return;
