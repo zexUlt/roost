@@ -17,6 +17,7 @@
 
 #include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/claude_run.hpp"
+#include "claude/backend/status_relay.hpp"
 #include "common/backend_process.hpp"
 
 namespace roost::claude {
@@ -70,6 +71,7 @@ constexpr QLatin1StringView CHAT_DIALOG{"claude.chat.dialog"};
 constexpr QLatin1StringView CHAT_WINDOW{"claude.chat.window"};
 constexpr QLatin1StringView CHAT_ANSWER{"claude.chat.answer"};
 constexpr QLatin1StringView CHAT_DIALOG_PLUGIN{"claude.chat.dialogPlugin"};
+constexpr QLatin1StringView CHAT_LIMITS_RELAY{"claude.chat.limitsRelay"};
 constexpr QLatin1StringView CHAT_COLUMNS{"claude.chat.columns"};
 constexpr QLatin1StringView CHAT_COMMANDS{"claude.chat.commands"};
 constexpr QLatin1StringView FILES_OPEN{"claude.files.open"};
@@ -453,6 +455,9 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
     if (id == CHAT_DIALOG_PLUGIN) {
         return RunDialogPlugin(args);
     }
+    if (id == CHAT_LIMITS_RELAY) {
+        return jsonrpc::Ready(RunLimitsRelay(args));
+    }
     const QString session = object.value(QStringLiteral("session")).toString();
     // `runtime` is an event of the agent, not of a session.
     if (!args.isObject() || !IsSessionId(session) ||
@@ -697,8 +702,8 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
     if (id == CHAT_SETUP || id == CHAT_RUNTIME || id == CHAT_OPEN ||
         id == CHAT_CLOSE || id == CHAT_HISTORY || id == CHAT_SEND ||
         id == CHAT_INTERRUPT || id == CHAT_DIALOG || id == CHAT_WINDOW ||
-        id == CHAT_ANSWER || id == CHAT_DIALOG_PLUGIN || id == CHAT_COLUMNS ||
-        id == CHAT_COMMANDS) {
+        id == CHAT_ANSWER || id == CHAT_DIALOG_PLUGIN ||
+        id == CHAT_LIMITS_RELAY || id == CHAT_COLUMNS || id == CHAT_COMMANDS) {
         return RunChatCommand(id, params.value(QStringLiteral("args")));
     }
     const auto spec = std::ranges::find(
@@ -834,6 +839,49 @@ jsonrpc::Result Adapter::RefuseUntrusted(const RunOutput& output,
     }
     return std::unexpected(jsonrpc::Error::FromCode(
         jsonrpc::EErrorCode::InternalError, reason, data));
+}
+
+jsonrpc::Result Adapter::RunLimitsRelay(const QJsonValue& args) {
+    const QString action =
+        args.toObject().value(QStringLiteral("action")).toString();
+    if (action != QStringLiteral("status") &&
+        action != QStringLiteral("install") &&
+        action != QStringLiteral("remove")) {
+        return InvalidParams(QStringLiteral(
+            "claude.chat.limitsRelay takes {action: status, install or "
+            "remove}"));
+    }
+    const QString settings = UserSettingsPath();
+    const QString file = Options_.Reading.TurnLimitsPath;
+    if (action != QStringLiteral("status") && file.isEmpty()) {
+        return Failed(QStringLiteral("roost has no data directory"));
+    }
+    const RelayResult state =
+        action == QStringLiteral("status")    ? RelayStatus(settings, file)
+        : action == QStringLiteral("install") ? TurnRelayOn(settings, file)
+                                              : TurnRelayOff(settings, file);
+    if (!state) {
+        if (action != QStringLiteral("status")) {
+            qWarning("claude-quota: cannot change %s: %s",
+                     qUtf8Printable(settings), qUtf8Printable(state.error()));
+        }
+        return Failed(state.error());
+    }
+    if (state->Changed) {
+        if (action == QStringLiteral("install")) {
+            qInfo("claude-quota: status line relay turned on in %s",
+                  qUtf8Printable(settings));
+        } else {
+            qInfo(
+                "claude-quota: status line relay turned off in %s; the "
+                "command is back",
+                qUtf8Printable(settings));
+        }
+    }
+    return QJsonObject{
+        {QStringLiteral("state"),
+         state->On ? QStringLiteral("on") : QStringLiteral("off")},
+        {QStringLiteral("hasCommand"), state->HasCommand}};
 }
 
 QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {

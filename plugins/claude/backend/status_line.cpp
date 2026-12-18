@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "claude/backend/status_relay.hpp"
+
 namespace roost::claude {
 
 namespace {
@@ -552,6 +554,16 @@ std::optional<StatusLineSetting> ReadStatusLineSetting(
             lineKnown = true;
             lineManaged = candidate.Managed;
             line = FromValue(settings.value(Key("statusLine")));
+            // The relay of the limits (ADR 017): only the person's own
+            // command runs here, never `tee` and its file.
+            if (line) {
+                if (const auto original = UnwrapRelay(line->Command)) {
+                    line->Command = *original;
+                    if (*original == NO_STATUS_LINE) {
+                        line.reset();
+                    }
+                }
+            }
         }
     }
     if (hooksOff && !(lineManaged && !hooksOffManaged)) {

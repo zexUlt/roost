@@ -740,6 +740,13 @@ roost_add_qt_test(claude_status_line_test plugins/claude_status_line_test.cpp
 target_compile_definitions(claude_status_line_test PRIVATE
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
+# The relay of the status line of Claude Code (wrap, unwrap, the edit of
+# settings.json) and its real run by /bin/sh; temporary directories only.
+roost_add_qt_test(claude_status_relay_test plugins/claude_status_relay_test.cpp
+    claude_adapter_lib)
+target_compile_definitions(claude_status_relay_test PRIVATE
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
 # The mapping of `session/update` of the ACP adapter to chat items, on the
 # streams of tests/fixtures/claude_acp/.
 roost_add_qt_test(chat_items_test plugins/chat_items_test.cpp claude_adapter_lib)
