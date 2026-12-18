@@ -215,11 +215,12 @@ void Initialize(const QJsonValue& id) {
     }
     const int longBytes = ReadJson("quota.json").value("stderrLong").toInt();
     if (IsQuotaInstance() && longBytes > 0) {
-        constexpr int BLOCK = 4096;
-        for (int i = 0; i * BLOCK < longBytes; ++i) {
+        constexpr int blockSize = 4096;
+        for (int i = 0; i * blockSize < longBytes; ++i) {
             const QByteArray head = "block " + QByteArray::number(i) + " ";
             const QByteArray block =
-                head + QByteArray(BLOCK - static_cast<int>(head.size()), 'x');
+                head +
+                QByteArray(blockSize - static_cast<int>(head.size()), 'x');
             std::fwrite(block.constData(), 1,
                         static_cast<std::size_t>(block.size()), stderr);
         }

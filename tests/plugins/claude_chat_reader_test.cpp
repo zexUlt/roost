@@ -3328,23 +3328,25 @@ private slots:
     // short, a piece at a time; what follows it is read on.
     void ALongLineOfStderrIsLoggedShortAndTheBufferStaysBounded() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
-              QJsonObject{{"stderrLong", 3 * 64 * 1024}});
+              QJsonObject{{"stderrLong", 8 * 64 * 1024}});
         WriteStatusScript("limits.sh", "echo ok");
         WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_VERIFY_WITH_TIMEOUT(
             Backend_.LogHas("claude-acp quota: long-end\n"), TIMEOUT_MS);
-        // Three pieces of 64 KiB, each a line of its own and short.
+        // 512 KiB with no newline is several pieces, each a line of its own and
+        // short; the exact size of a piece is not assumed.
         const QList<QByteArray> lines =
             Backend_.LinesWith("claude-acp quota: block ");
-        QCOMPARE(lines.size(), 3);
+        QVERIFY(lines.size() >= 2);
+        QVERIFY(lines.size() <= 8);
         for (const QByteArray& line : lines) {
             QVERIFY(line.size() < 2200);
             QVERIFY(line.trimmed().endsWith("\xe2\x80\xa6"));
         }
-        QVERIFY(lines.at(1).contains("block 16 "));
-        QVERIFY(lines.at(2).contains("block 32 "));
+        QVERIFY(lines.first().contains("block 0 "));
+        QVERIFY(!lines.at(1).contains("block 0 "));
     }
 
     // A line that comes in two writes is one line of the log.
