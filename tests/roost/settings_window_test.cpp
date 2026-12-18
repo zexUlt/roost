@@ -10,6 +10,7 @@
 // say what it would open.
 
 #include <QAccessible>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
@@ -29,11 +30,13 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
+#include <QThread>
 #include <QUrl>
 
 #include <csignal>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -6352,6 +6355,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Document("settings"),
                                   (QJsonObject{{"uiFontSize", 14}}),
                                   TIMEOUT_MS);
+        // The file is written before the answer comes: the restart waits for
+        // it, so that this window holds no click across the restart.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !window->Object->property("disabledWriteOpen").toBool() &&
+                window->Object->property("pendingDisabled").isNull(),
+            TIMEOUT_MS);
 
         QVERIFY(RestartWithPlugins(
             R"({"plugins": {"disabled": ["alpha", "beta", "alpha"]}})"));
@@ -6772,6 +6781,63 @@ private slots:
         QCOMPARE(
             Document("settings").value("plugins").toObject().value("disabled"),
             (QJsonValue(QJsonArray{"beta", "alpha"})));
+    }
+
+    // roostd stored the write, answered it and went. The answer reaches the
+    // window after the read of the loss (it takes more hops of the GUI queue
+    // than `Disconnected`), and it still says the list is stored: the click is
+    // not written again over what changed while roostd was down (by hand
+    // here: beta on).
+    void AWriteAnsweredBeforeRoostdWentIsNotWrittenAgain() {
+        auto window = OpenAlphaAndBeta();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(PluginSwitch(*window, "alpha") != nullptr &&
+                                     PluginSwitch(*window, "beta") != nullptr,
+                                 TIMEOUT_MS);
+        // Set in the IO thread after the queued `Disconnected` of the Api is
+        // posted (that connection is made first): the answer, read from the
+        // socket before the loss, is in the GUI queue before it.
+        std::atomic<bool> lost = false;
+        const QMetaObject::Connection watch = QObject::connect(
+            &window->Api->Io(), &IoThread::Disconnected, &window->Api->Io(),
+            [&lost] { lost = true; }, Qt::DirectConnection);
+        const auto unwatch = qScopeGuard([&] { QObject::disconnect(watch); });
+        // The GUI thread runs no event from the click until both are queued.
+        const auto blockUntil = [](const std::function<bool()>& done) {
+            const QDeadlineTimer deadline(TIMEOUT_MS);
+            while (!done() && !deadline.hasExpired()) {
+                QThread::msleep(5);
+            }
+            return done();
+        };
+        QVERIFY(QMetaObject::invokeMethod(window->Object.get(), "setPluginOn",
+                                          Q_ARG(QVariant, "alpha"),
+                                          Q_ARG(QVariant, false)));
+        QVERIFY(blockUntil([&] {
+            return Document("settings")
+                       .value("plugins")
+                       .toObject()
+                       .value("disabled") == QJsonArray{"beta", "alpha"};
+        }));
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(blockUntil([&] { return lost.load(); }));
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"plugins": {"disabled": ["alpha"]}})"));
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Object->property("documentKnown").toBool() &&
+                !window->Object->property("disabledWriteOpen").toBool() &&
+                window->Object->property("pendingDisabled").isNull(),
+            TIMEOUT_MS);
+        QCOMPARE(
+            Document("settings"),
+            (QJsonObject{
+                {"plugins", QJsonObject{{"disabled", QJsonArray{"alpha"}}}}}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PluginSwitch(*window, "beta") != nullptr &&
+                PluginSwitch(*window, "beta")->property("checked").toBool() &&
+                !PluginSwitch(*window, "alpha")->property("checked").toBool(),
+            TIMEOUT_MS);
     }
 
     // A family picked while the write is open when roostd goes, and not stored:
