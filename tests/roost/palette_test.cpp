@@ -526,7 +526,9 @@ private slots:
             QCOMPARE(Shown(), expected);
         }
         // Spot checks, so that the reference above is not the only witness.
-        Field()->setProperty("text", ">" + QStringLiteral("BTA"));
+        // "BTAC", not "BTA": the built-in "Switch Between Chat and Terminal"
+        // has B, t, a in order too.
+        Field()->setProperty("text", ">" + QStringLiteral("BTAC"));
         QCOMPARE(Shown(), QStringList{"pa.beta"});
         Field()->setProperty("text", ">" + QStringLiteral("pb.g"));
         QCOMPARE(Shown(), QStringList{"pb.gamma"});
@@ -954,7 +956,8 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Type("beta");
+        // "beta c": "beta" alone is also in "Between Chat and Terminal".
+        Type("beta c");
         QCOMPARE(Shown(), QStringList{"pa.beta"});
         Press(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(!IsOpen(), TIMEOUT_MS);

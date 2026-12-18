@@ -123,7 +123,7 @@ Item {
                 instanceId: root.node.instance
                 panelType: root.node.panel
                 chatAgents: root.view.chatAgents
-                askedStore: root.view.terminalAsked
+                askedStore: root.view.viewAsked
                 resolveSource: instance => root.view.slotOf(instance)
                 canClose: root.view.describe(root.node.instance).canClose
                 hasInputs: root.view.describe(root.node.instance).hasInputs

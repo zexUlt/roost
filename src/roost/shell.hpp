@@ -143,6 +143,9 @@ private slots:
     // command or the panel menu (layout_commands.hpp), or the request to show
     // the link editor.
     void OnLayoutEdit(const QString& action, const QVariant& args);
+    // The slot's `chatWantedChanged`: the person chose the chat or the
+    // terminal for the session of the slot (the command chat.toggleView).
+    void OnChatWanted();
     // A command that a person ran starts, and its failure (the service's
     // `Started` and `Failed`): the strip names the command by its title.
     void OnCommandStarted();
@@ -157,7 +160,8 @@ private:
         QString Instance;
         QPointer<QQuickItem> Panel;
         // The chat.view of a terminal that follows the setting of the chat
-        // plugin, while the setting is on; null otherwise.
+        // plugin, while the setting is on or the person chose the chat for the
+        // session of the slot; null otherwise.
         QPointer<QQuickItem> ChatPanel;
         // Why the links of this panel are off, if a declaration is wrong.
         QStringList LinkProblems;
@@ -184,10 +188,13 @@ private:
     void ReadChatSetting();
     bool ChatIsListed() const;
     void ApplyChatSetting(const QJsonValue& document);
-    // Makes the chat panel of the slot if the setting is on and it has none.
+    // Makes the chat panel of the slot if it wants one and has none.
     void MakeChat(Slot& slot);
-    // Gives the terminal of the default layout its chat panel while the
-    // setting is on, and takes it away when it is not.
+    // The slot wants a chat panel: the setting is on, or the person chose the
+    // chat for its session (the slot's `chatWanted`).
+    bool WantsChat(const Slot& slot) const;
+    // Gives the terminal of the default layout its chat panel while it wants
+    // one, and takes it away when it does not.
     void SyncChat();
     // The slot follows the setting: the leaf "terminal" of terminal.view,
     // the terminal of the default layout. A leaf that the user made with

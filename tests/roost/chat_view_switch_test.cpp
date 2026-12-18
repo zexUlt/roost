@@ -497,6 +497,15 @@ private slots:
         return run.result() ? QString() : run.result().error().Message;
     }
 
+private:
+    // The command chat.toggleView acts on the slot with the keyboard.
+    void Toggle() {
+        TheSlot()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(TheSlot()->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(RunError("chat.toggleView"), QString());
+    }
+
+private slots:
     // A layout that is published again makes new slots; the terminal that was
     // asked for stays.
     // The header of the layout follows the panel that the slot shows: its
@@ -563,6 +572,135 @@ private slots:
         QCOMPARE(RunError("layout.toggleLists"), QString());
         QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+    }
+
+    void TheToggleOpensTheChatWithTheSettingOffAndGivesItBack() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QVERIFY(Chat() == nullptr);
+
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 1, TIMEOUT_MS);
+        // The keyboard stays in the slot, in the chat now.
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
+
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Chat() == nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("close"), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(SLOT)->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+
+    void TheToggleShowsTheTerminalWithTheSettingOnAndComesBack() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        // The setting is still on: the chat panel stays, hidden.
+        QVERIFY(Chat() != nullptr);
+
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+    }
+
+    // The choice is of the panel and the session: it survives a new layout,
+    // and another session goes back to the setting.
+    void TheToggleSurvivesANewLayoutAndAnotherSessionGoesBackToTheSetting() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+
+        TerminalWatch watch(PanelByInstance(SLOT));
+        QPointer<QQuickItem> before = TheSlot();
+        QCOMPARE(RunError("layout.toggleLists"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotHolding(Chat()) == TheSlot(), TIMEOUT_MS);
+        // The new layout neither gave the hidden terminal the session nor made
+        // the chat again.
+        QCOMPARE(watch.Sessions, QStringList());
+        QCOMPARE(watch.Statuses, QStringList());
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 1, TIMEOUT_MS);
+
+        // The setting is off: the other session is in the terminal, the chat
+        // panel goes, and the first one, chosen again, is not the chosen one.
+        // The chat never gets the other session: one open, one close.
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(TWO), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Chat() == nullptr, TIMEOUT_MS);
+        // The barrier: roostd answers in order, so with the answer of the next
+        // command on this connection every close sent before it is counted.
+        const QFuture<rpc::Result> sentinel =
+            Api_->Commands().Run("fixture.echo", "sentinel");
+        QTRY_VERIFY_WITH_TIMEOUT(sentinel.isFinished(), TIMEOUT_MS);
+        QVERIFY(sentinel.result().has_value());
+        QCOMPARE(Calls("close"), 1);
+        QCOMPARE(Calls("open"), 1);
+        QCOMPARE(watch.Sessions, QStringList{TWO});
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+    }
+
+    void TheToggleDoesNothingForAnAgentWithoutAChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("claude", ALPHA);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ALPHA), TIMEOUT_MS);
+        TheSlot()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(TheSlot()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(RunError("chat.toggleView").contains("no chat"));
+        WAIT_FOR_EFFECTS();
+        QVERIFY(TerminalShows(ALPHA));
+        QVERIFY(Chat() == nullptr);
+    }
+
+    void TheToggleIsInThePalette() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        TheSlot()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(TheSlot()->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_P,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QObject* palette = Root()->findChild<QObject*>("commandPalette");
+        QVERIFY(palette != nullptr);
+        QQuickItem* field = palette->findChild<QQuickItem*>("paletteField");
+        QVERIFY(field != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            palette->property("visible").toBool() && field->hasActiveFocus(),
+            TIMEOUT_MS);
+        for (const char* letter = "Switch Between Chat"; *letter != '\0';
+             ++letter) {
+            QTest::keyClick(Window(), *letter);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            field->property("text").toString().contains("Switch Between Chat"),
+            TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
     }
 
     // The layout is published again with the chat shown: the terminal that is
@@ -776,6 +914,26 @@ private slots:
         WAIT_FOR_EFFECTS();
         QVERIFY(HasKeyboard(SLOT));
         QVERIFY(!HasKeyboard("chat.view-2"));
+    }
+
+    // The command in the chat beside the terminal refuses and names the
+    // command of the terminal panel.
+    void TheToggleInTheSideChatRefusesAndNamesTheCommand() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        FocusSlot("list");
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
+        const QString error = RunError("chat.toggleView");
+        QVERIFY2(error.contains("no other view") &&
+                     error.contains("Switch Between Chat and Terminal"),
+                 qPrintable(error));
+        QVERIFY(BothShow("chat.view-2", ONE));
     }
 
     // The chat between the list and the terminal (it is made by "Split with…

@@ -531,10 +531,11 @@ private slots:
                          "deleteMenuItem", "selectAllMenuItem"}));
         QCOMPARE(
             layouts.value("View"),
-            QStringList({"shell.palette", "-", "chat.open", "logs.togglePanel",
-                         "layout.toggleLists", "terminal.toggleShell", "-",
-                         "terminal.fontBigger", "terminal.fontSmaller",
-                         "terminal.fontDefault", "-", "fullScreenMenuItem"}));
+            QStringList({"shell.palette", "-", "chat.open", "chat.toggleView",
+                         "logs.togglePanel", "layout.toggleLists",
+                         "terminal.toggleShell", "-", "terminal.fontBigger",
+                         "terminal.fontSmaller", "terminal.fontDefault", "-",
+                         "fullScreenMenuItem"}));
         QCOMPARE(layouts.value("Session"),
                  QStringList({"claude.newSession",
                               "sessions.newSession",
