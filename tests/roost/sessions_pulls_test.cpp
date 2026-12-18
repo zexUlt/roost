@@ -641,6 +641,11 @@ private slots:
                    Children(children, BETA);
         });
         QVERIFY(PanelOf(LIST)->property("minimumWidth").toInt() >= 200);
+        // The least width of the list leaves a row that the words fit in on
+        // some fonts: a larger font of the interface takes the room on all.
+        const qreal base = Singleton_->theme()->defaultUiFont().pointSizeF();
+        QVERIFY(base > 0);
+        Singleton_->theme()->followFonts({{"uiFontSize", base * 1.5}});
         Window()->resize(Window()->width() / 6, Window()->height());
         QTRY_COMPARE_WITH_TIMEOUT(Slot(LIST)->width(),
                                   Slot(LIST)->property("minimumWidth").toReal(),
