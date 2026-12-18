@@ -51,9 +51,10 @@ FocusScope {
     // The cells keep the inset of the terminal panel (20 px left, the card's
     // `cornerInset` right and bottom); else only `cornerInset` at the sides.
     property bool padded: false
-    // The room the head keeps at its right end (the close button of a layout
-    // panel); 0 where there is none.
-    property int closeReserve: 0
+    // The head is drawn here; false where the host shows the title, the
+    // directory and the buttons in its own header (the panel of the layout:
+    // `headControls` is its `panelControls`).
+    property bool headShown: true
 
     readonly property bool running: shellId !== "" && deadText === ""
     readonly property bool dead: deadText !== ""
@@ -67,6 +68,10 @@ FocusScope {
     readonly property int horizontalPadding: Roost.theme.space
     readonly property real lineHeight: probe.implicitHeight
     readonly property real headerHeight: lineHeight + 2 * verticalPadding
+    // What the head takes of the view.
+    readonly property real headTake: headShown ? 1 + headerHeight : 0
+    // Hide and Kill, in the head or in the header of the host.
+    readonly property alias headControls: controlsRow
 
     // The shell is gone and nothing of it stays: the host closes.
     signal gone
@@ -187,14 +192,14 @@ FocusScope {
         id: head
 
         objectName: "shellHead"
-        visible: view.shown
+        visible: view.shown && view.headShown
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.topMargin: 1
+        anchors.topMargin: view.headShown ? 1 : 0
         anchors.leftMargin: view.horizontalPadding
-        anchors.rightMargin: view.horizontalPadding + view.closeReserve
-        height: view.headerHeight
+        anchors.rightMargin: view.horizontalPadding
+        height: view.headShown ? view.headerHeight : 0
         spacing: Roost.theme.spaceSmall
 
         Label {
@@ -207,30 +212,38 @@ FocusScope {
             elide: Text.ElideMiddle
         }
 
-        RoostIconButton {
-            objectName: "shellHide"
-            visible: view.hideVisible
-            Layout.preferredHeight: view.headerHeight
-            implicitWidth: view.headerHeight + 8
-            focusPolicy: Qt.NoFocus
-            tip: "Hide the shell"
-            key: view.hideKey
-            // Tabler Icons, icons/outline/chevron-down.svg.
-            paths: '<path d="M6 9l6 6l6 -6"/>'
-            onClicked: view.hideRequested()
-        }
+        Row {
+            id: controlsRow
 
-        RoostIconButton {
-            objectName: "shellKill"
-            // Nothing is left to kill on the exit line of a shell that stays.
-            enabled: !(view.dead && view.keepEnded)
+            objectName: "shellControls"
             Layout.preferredHeight: view.headerHeight
-            implicitWidth: view.headerHeight + 8
-            focusPolicy: Qt.NoFocus
-            tip: "Kill the shell"
-            // Tabler Icons, icons/outline/trash.svg.
-            paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v3"/>'
-            onClicked: view.askKill()
+            spacing: Roost.theme.spaceSmall
+
+            RoostIconButton {
+                objectName: "shellHide"
+                visible: view.hideVisible
+                implicitHeight: view.headShown ? view.headerHeight : Roost.theme.iconButtonSize
+                implicitWidth: view.headShown ? view.headerHeight + 8 : Roost.theme.iconButtonSize
+                focusPolicy: Qt.NoFocus
+                tip: "Hide the shell"
+                key: view.hideKey
+                // Tabler Icons, icons/outline/chevron-down.svg.
+                paths: '<path d="M6 9l6 6l6 -6"/>'
+                onClicked: view.hideRequested()
+            }
+
+            RoostIconButton {
+                objectName: "shellKill"
+                // Nothing is left to kill on the exit line of a shell that stays.
+                enabled: !(view.dead && view.keepEnded)
+                implicitHeight: view.headShown ? view.headerHeight : Roost.theme.iconButtonSize
+                implicitWidth: view.headShown ? view.headerHeight + 8 : Roost.theme.iconButtonSize
+                focusPolicy: Qt.NoFocus
+                tip: "Kill the shell"
+                // Tabler Icons, icons/outline/trash.svg.
+                paths: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v3"/>'
+                onClicked: view.askKill()
+            }
         }
     }
 
@@ -243,7 +256,7 @@ FocusScope {
         anchors.top: head.bottom
         anchors.leftMargin: view.padded ? 20 : Roost.theme.cornerInset
         anchors.rightMargin: Roost.theme.cornerInset
-        height: Math.max(0, view.height - 1 - view.headerHeight - (view.dead ? deadBar.height : 0) - (view.padded ? Roost.theme.cornerInset : 0))
+        height: Math.max(0, view.height - view.headTake - (view.dead ? deadBar.height : 0) - (view.padded ? Roost.theme.cornerInset : 0))
         focus: true
         font: Roost.theme.terminalFont
         session: view.shellId !== "" ? ({

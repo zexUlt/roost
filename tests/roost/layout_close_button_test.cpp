@@ -326,9 +326,9 @@ private slots:
                     ->findChild<QQuickItem*>("shellKill")
                     ->isVisible(),
             TIMEOUT_MS);
-        // Not the artifacts panel, the terminal, the chat and the list: their
-        // close is in the header, over the body of the panel, which starts
-        // under it (panel_header_test).
+        // Not the artifacts panel, the terminal, the chat, the list and the
+        // shell: their close is in the header, over the body of the panel,
+        // which starts under it (panel_header_test, shell_panel_test).
         for (const QString& instance : {"shell"}) {
             QQuickItem* const button = ButtonOf(instance);
             QVERIFY2(button != nullptr, qPrintable(instance));
@@ -343,8 +343,8 @@ private slots:
                                    .arg(instance, control->objectName())
                                    .arg(QDebug::toString(SceneRect(control)))
                                    .arg(QDebug::toString(close))));
-                shown.insert(instance);
             }
+            shown.insert(instance);
             // The pull requests button is not there without a pull request:
             // its place is the same, and is tested all the same.
             const auto pulls =
