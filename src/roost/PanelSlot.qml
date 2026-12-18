@@ -134,7 +134,7 @@ FocusScope {
     // A control of the header (Tab reached it) is not where the keyboard comes
     // back to: the slot takes the panel as its focus again once it is left.
     onActiveFocusChanged: {
-        if (!root.activeFocus && root.panel !== null && !root.chatShown) {
+        if (!root.activeFocus && root.panel !== null && root.panel.parent === body && !root.chatShown) {
             root.panel.focus = true;
         }
     }

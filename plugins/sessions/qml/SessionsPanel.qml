@@ -59,6 +59,31 @@ FocusScope {
     // width of the panel does not depend on the view.
     readonly property string panelTitle: root.newOpen ? "New session" : sessionsList.viewArchive ? "Archive" : "Sessions"
 
+    // The widest of the titles in the font of the header, so that none is
+    // elided at the least width and the least width does not depend on the view.
+    readonly property real panelTitleMinimum: Math.max(titleSessions.advanceWidth, titleArchive.advanceWidth, titleNew.advanceWidth)
+
+    TextMetrics {
+        id: titleSessions
+
+        font: Roost.theme.headingFont
+        text: "Sessions"
+    }
+
+    TextMetrics {
+        id: titleArchive
+
+        font: Roost.theme.headingFont
+        text: "Archive"
+    }
+
+    TextMetrics {
+        id: titleNew
+
+        font: Roost.theme.headingFont
+        text: "New session"
+    }
+
     property Item panelLeading: Item {
         implicitWidth: Math.max(listsToggle.implicitWidth, newBack.implicitWidth)
         implicitHeight: Math.max(listsToggle.implicitHeight, newBack.implicitHeight)

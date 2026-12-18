@@ -41,7 +41,12 @@ Item {
     }
     readonly property real leadingIcon: root.leading !== null && typeof root.leading["iconSize"] === "number" ? root.leading["iconSize"] : 16
     readonly property int leftPadding: root.leading !== null ? Math.round(Roost.theme.panelPadding + (root.leading.implicitWidth + root.leadingIcon) / 2 + 6) : 20
-    readonly property int titleMinimum: 80
+    // The least room of the title: 80, or what the panel asks for with
+    // `panelTitleMinimum` (a number) so that its own titles stay whole.
+    readonly property int titleMinimum: {
+        const wanted = root.panel !== null ? root.panel["panelTitleMinimum"] : undefined;
+        return typeof wanted === "number" && Number.isFinite(wanted) ? Math.max(80, Math.ceil(wanted)) : 80;
+    }
     readonly property int buttonStep: Roost.theme.iconButtonSize + Roost.theme.spaceSmall
     // The room of the buttons of the layout: links, Split with…, the menu and
     // the close; the narrow header has the last two. A panel with no inputs

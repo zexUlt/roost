@@ -545,6 +545,53 @@ private slots:
         VerifyTheHeaderOfTheList();
     }
 
+    // At the least width, each title of the list is whole in the header, in the
+    // font of the interface that is set (the width is not a number of pixels).
+    void TheTitlesOfTheListAreWholeAtTheLeastWidth_data() {
+        QTest::addColumn<int>("fontSize");
+        QTest::newRow("light") << 0;
+        QTest::newRow("large") << 36;
+    }
+
+    void TheTitlesOfTheListAreWholeAtTheLeastWidth() {
+        QFETCH(int, fontSize);
+        Layout layout = ListAndArtifacts();
+        layout.Root.Sizes = {LayoutSize::Px(100), LayoutSize::Rest()};
+        BootArtifacts(false, layout);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (fontSize > 0) {
+            const QFuture<rpc::Result> set =
+                Api_->Store().Set(QStringLiteral("settings"),
+                                  QJsonObject{{"uiFontSize", fontSize}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
+        QQuickItem* const slot = SlotByInstance("list");
+        QQuickItem* const panel = PanelByInstance("list");
+        QObject* const model = panel->findChild<QObject*>("sessionsModel");
+        QVERIFY(model != nullptr);
+        const auto whole = [&](const QString& text) {
+            QTRY_COMPARE_WITH_TIMEOUT(InHeader("list", "panelHeaderTitle")
+                                          ->property("text")
+                                          .toString(),
+                                      text, TIMEOUT_MS);
+            QQuickItem* const title = InHeader("list", "panelHeaderTitle");
+            QTRY_VERIFY_WITH_TIMEOUT(
+                !title->property("truncated").toBool() &&
+                    title->property("implicitWidth").toReal() <= title->width(),
+                TIMEOUT_MS);
+        };
+        const qreal minimum = slot->property("minimumWidth").toReal();
+        whole("Sessions");
+        QVERIFY(model->setProperty("viewArchive", true));
+        whole("Archive");
+        QVERIFY(model->setProperty("viewArchive", false));
+        QVERIFY(panel->setProperty("newOpen", true));
+        whole("New session");
+        QCOMPARE(slot->property("minimumWidth").toReal(), minimum);
+    }
+
     // The toggle is in the header, over the panel: with the keyboard on it (Tab
     // reaches it) the keys of the list still run, as the slot has the
     // keyboard, and the list has it back when the window gives it back.
@@ -570,9 +617,6 @@ private slots:
                                  TIMEOUT_MS);
         QVERIFY(QMetaObject::invokeMethod(view, "focusInstance",
                                           Q_ARG(QVariant, QString("list"))));
-        QTest::qWait(300);
-        qInfo() << "DBG" << Window()->activeFocusItem()
-                << panel->hasActiveFocus() << toggle->hasActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(
             panel->hasActiveFocus() && !toggle->hasActiveFocus(), TIMEOUT_MS);
     }
