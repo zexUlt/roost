@@ -43,13 +43,17 @@ FocusScope {
     readonly property var markdownExtensions: ["md", "markdown"]
     readonly property var textExtensions: ["txt", "log", "json", "csv"]
 
-    // The files of the session, newest first: {side, group, path, name, mtime,
-    // time, plan}; `side` is "workspace" or "agent", `group` the header of the
-    // folder in its tab; `rawFiles` is the list as the backend sent it ({path, mtime,
+    // The files of the session, newest first: {side, group, groupKey,
+    // groupTitle, path, name, mtime, time, plan}; `side` is "workspace" or
+    // "agent", `group` the header of the folder in its tab, `groupKey` what
+    // tells the folders apart (the folder for the workspace: two folders can
+    // have one header), `groupTitle` its whole path for the tooltip; `rawFiles` is the list as the backend sent it ({path, mtime,
     // size, kind?: "plan" or "job", jobPath?}), kept to be shown again when
     // the cwd changes.
     property var files: []
     property var rawFiles: []
+    // {groupKey: {label, title}} of the folders of `files`.
+    property var groupInfo: ({})
     // The backend has answered the open of the session (or sent a change):
     // until then the empty list is not an answer, and no empty text is shown.
     property bool loaded: false
@@ -88,9 +92,9 @@ FocusScope {
         const list = files.filter(file => file.side === side && (matcher === null || matcher(file.name)));
         const newest = {};
         for (const file of list) {
-            newest[file.group] = Math.max(newest[file.group] ?? 0, file.mtime);
+            newest[file.groupKey] = Math.max(newest[file.groupKey] ?? 0, file.mtime);
         }
-        list.sort((a, b) => a.group === b.group ? b.mtime - a.mtime : newest[b.group] - newest[a.group] || (a.group < b.group ? -1 : 1));
+        list.sort((a, b) => a.groupKey === b.groupKey ? b.mtime - a.mtime : newest[b.groupKey] - newest[a.groupKey] || (a.groupKey < b.groupKey ? -1 : 1));
         return list;
     }
 
@@ -183,7 +187,7 @@ FocusScope {
     // The title of the shown session in Roost.sessions, "" when not listed.
     property string sessionTitle: ""
 
-    readonly property real minimumWidth: listLeast + 1 + Roost.theme.panelPadding + Roost.theme.space + 80 + 2 * (Roost.theme.iconButtonSize + Roost.theme.spaceSmall)
+    readonly property real minimumWidth: listLeast + 1 + Roost.theme.panelPadding + Roost.theme.space + 80 + 2 * (Roost.theme.iconButtonSize + Roost.theme.spaceSmall) + fitButton.implicitWidth + sizeButton.implicitWidth + 2 * Roost.theme.spaceSmall
     readonly property real minimumHeight: 2 * Roost.theme.panelPadding + Math.ceil(10 * metrics.lineSpacing)
 
     function extensionOf(path) {
@@ -220,7 +224,7 @@ FocusScope {
         return fileUrl(directoryOf(selected.path)) + "/" + link;
     }
 
-    // The tab and the header of the folder of a file. The job folder and the
+    // The tab, the header and the key of the folder of a file. The job folder and the
     // plans are the Agent tab: `plans` for the plans, `job` (`job/<sub>`) for
     // the job folder, which lies in ~/.claude/jobs/<id>, a long path that tells
     // nothing (`jobPath` is the path inside it). The rest is the Workspace tab:
@@ -231,33 +235,39 @@ FocusScope {
         if (kind === "plan") {
             return {
                 "side": "agent",
-                "group": "plans"
+                "group": "plans",
+                "key": "plans"
             };
         }
         if (jobPath) {
             const sub = directoryOf(jobPath);
+            const group = sub === "" ? "job" : "job/" + sub;
             return {
                 "side": "agent",
-                "group": sub === "" ? "job" : "job/" + sub
+                "group": group,
+                "key": group
             };
         }
         const directory = directoryOf(path);
         if (cwd !== "" && directory === cwd) {
             return {
                 "side": "workspace",
-                "group": cwd.slice(cwd.lastIndexOf("/") + 1) || "/"
+                "group": cwd.slice(cwd.lastIndexOf("/") + 1) || "/",
+                "key": directory
             };
         }
         if (cwd !== "" && directory.startsWith(cwd + "/")) {
             return {
                 "side": "workspace",
-                "group": directory.slice(cwd.length + 1)
+                "group": directory.slice(cwd.length + 1),
+                "key": directory
             };
         }
         const home = ArtifactFiles.homePath();
         return {
             "side": "workspace",
-            "group": home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/")) ? "~" + directory.slice(home.length) : directory
+            "group": home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/")) ? "~" + directory.slice(home.length) : directory,
+            "key": directory
         };
     }
 
@@ -279,6 +289,8 @@ FocusScope {
             entries.push({
                 "side": place.side,
                 "group": place.group,
+                "groupKey": place.key,
+                "groupTitle": directoryOf(path),
                 "path": path,
                 "name": path.slice(path.lastIndexOf("/") + 1),
                 "mtime": Number(file.mtime),
@@ -287,6 +299,14 @@ FocusScope {
                 "plan": file.kind === "plan"
             });
         }
+        const titles = {};
+        for (const entry of entries) {
+            titles[entry.groupKey] = {
+                "label": entry.group,
+                "title": entry.groupTitle
+            };
+        }
+        groupInfo = titles;
         // The new `files` makes `shownFiles`, which reselects.
         files = entries;
     }
@@ -375,6 +395,7 @@ FocusScope {
         openedRef = null;
         files = [];
         rawFiles = [];
+        groupInfo = {};
         loaded = false;
         openError = "";
         selectedPath = "";
@@ -581,13 +602,13 @@ FocusScope {
                 visible: root.session && root.openError === ""
                 font: Roost.theme.metaFont
                 color: Roost.theme.textSecondary
-                text: "Images, documents and other files that the session writes in its working directory appear here."
+                text: "Files that the session writes in its working directory, its plans and the files in its own folder appear here."
             }
         }
     }
 
-    // The list grows with the font: not narrower than 28 letters of rowFont.
-    readonly property real listLeast: Math.max(200, Math.ceil(28 * metrics.averageCharacterWidth))
+    // The list grows with the font: not narrower than 20 letters of rowFont.
+    readonly property real listLeast: Math.max(200, Math.ceil(20 * metrics.averageCharacterWidth))
     readonly property real listWidth: Math.round(Math.min(Math.max(320, listLeast), Math.max(listLeast, root.width * 0.35)))
     readonly property var tabsModel: [
         {
@@ -602,6 +623,8 @@ FocusScope {
         }
     ]
 
+    // Counts the writes of the tab to the store.
+    property int tabSaves: 0
     // Set when the person has chosen a tab: the saved one no longer replaces it.
     property bool tabTouched: false
 
@@ -614,14 +637,22 @@ FocusScope {
         if (target !== null && (keyboard || tabRepeater.itemAt(0).activeFocus || tabRepeater.itemAt(1).activeFocus)) {
             target.forceActiveFocus(Qt.TabFocusReason);
         }
-        tab = name;
         tabTouched = true;
+        if (tab === name) {
+            return;
+        }
+        tab = name;
         if (instanceId !== "" && Roost.store !== null) {
+            tabSaves++;
             Roost.store.patch("artifacts", {
                 "view": {
                     [instanceId]: {
                         "tab": name
                     }
+                }
+            }, error => {
+                if (error) {
+                    console.warn("artifacts: the tab was not saved:", root.errorText(error));
                 }
             });
         }
@@ -652,9 +683,18 @@ FocusScope {
         }
     }
 
-    onQueryChanged: Accessible.announce(shownWorkspace.length + " in Workspace, " + shownAgent.length + " in Agent", Accessible.Polite)
+    // What was last announced for the filter: the counts of the tabs for the
+    // query now, said after the lists are filtered anew.
+    property string announcement: ""
 
-    readonly property string emptyTabText: query.trim() !== "" && totalOfTab > 0 ? "No files match \"" + query.trim() + "\". Esc clears the filter." : tab === "agent" ? "No files yet. The agent's plans and the files in its own folder appear here." : "No files yet. Files the session writes in its working directory appear here."
+    function announceCounts() {
+        announcement = shownWorkspace.length + " in Workspace, " + shownAgent.length + " in Agent";
+        Accessible.announce(announcement, Accessible.Polite);
+    }
+
+    onQueryChanged: Qt.callLater(announceCounts)
+
+    readonly property string emptyTabText: query.trim() !== "" && totalOfTab > 0 ? "No file names match \"" + query.trim() + "\". Esc clears the filter." : tab === "agent" ? "No files yet. The agent's plans and the files in its own folder appear here." : "No files yet. Files the session writes in its working directory appear here."
 
     Connections {
         target: Roost
@@ -838,7 +878,7 @@ FocusScope {
                     Layout.leftMargin: Roost.theme.panelPadding
                     Layout.rightMargin: Roost.theme.panelPadding
                     Layout.topMargin: Roost.theme.space
-                    implicitHeight: plateRow.implicitHeight + 2 * Roost.theme.spaceSmall
+                    implicitHeight: plateRow.implicitHeight + 2 * Roost.theme.space
                     radius: Roost.theme.radiusControl
                     color: Roost.theme.canvas
                     Accessible.role: Accessible.PageTabList
@@ -847,30 +887,30 @@ FocusScope {
                     Row {
                         id: plateRow
 
-                        x: Roost.theme.spaceSmall
-                        y: Roost.theme.spaceSmall
-                        width: parent.width - 2 * Roost.theme.spaceSmall
-                        spacing: Roost.theme.spaceSmall
+                        // The ring of a segment (2 + cursorRingWidth) stays inside
+                        // the plate and off the other segment.
+                        x: Roost.theme.space
+                        y: Roost.theme.space
+                        width: parent.width - 2 * Roost.theme.space
+                        spacing: Roost.theme.space
 
                         Repeater {
                             id: tabRepeater
 
                             model: root.tabsModel
 
-                            TabButton {
+                            RoostTab {
                                 id: tabButton
 
                                 required property var modelData
                                 required property int index
-                                readonly property bool current: root.tab === modelData.name
 
                                 objectName: "artifactsTab"
+                                current: root.tab === modelData.name
                                 focusPolicy: current ? Qt.TabFocus : Qt.NoFocus
-                                width: (plateRow.width - Roost.theme.spaceSmall) / 2
-                                text: modelData.label + " " + modelData.count
-                                font: Roost.theme.withWeight(Roost.theme.rowFont, Roost.theme.rowFont.weight, true)
-                                horizontalPadding: 12
-                                verticalPadding: 6 // grid-exception: 18-style.md, plate of a tab
+                                width: (plateRow.width - Roost.theme.space) / 2
+                                label: modelData.label
+                                count: modelData.count
                                 onClicked: root.showTab(modelData.name, false)
                                 Keys.onLeftPressed: root.showTab("workspace", true)
                                 Keys.onRightPressed: root.showTab("agent", true)
@@ -883,30 +923,6 @@ FocusScope {
                                 Accessible.role: Accessible.PageTab
                                 Accessible.name: modelData.label + ", " + modelData.count + (modelData.count === 1 ? " file" : " files")
                                 Accessible.selected: current
-
-                                contentItem: Text {
-                                    text: tabButton.text
-                                    font: tabButton.font
-                                    elide: Text.ElideRight
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    color: tabButton.current ? Roost.theme.focus : tabButton.hovered ? Roost.theme.text : Roost.theme.textSecondary
-                                }
-
-                                background: Rectangle {
-                                    radius: Roost.theme.radiusControl
-                                    color: tabButton.current ? Roost.theme.surface : tabButton.hovered ? Roost.theme.hoverBackground : "transparent"
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        anchors.margins: -(2 + Roost.theme.cursorRingWidth)
-                                        visible: tabButton.visualFocus
-                                        radius: parent.radius + 2 + Roost.theme.cursorRingWidth
-                                        color: "transparent"
-                                        border.width: Roost.theme.cursorRingWidth
-                                        border.color: Roost.theme.focus
-                                    }
-                                }
                             }
                         }
                     }
@@ -960,7 +976,7 @@ FocusScope {
                         ScrollBar.vertical: ScrollBar {}
 
                         // The headers are no stops of the cursor.
-                        section.property: "group"
+                        section.property: "groupKey"
                         section.criteria: ViewSection.FullString
                         section.delegate: Item {
                             id: groupHead
@@ -970,7 +986,12 @@ FocusScope {
                             width: ListView.view.width
                             height: Math.max(24, Math.ceil(groupLabel.implicitHeight) + Roost.theme.space + Roost.theme.spaceSmall)
                             Accessible.role: Accessible.Heading
-                            Accessible.name: section
+                            readonly property var info: root.groupInfo[section] ?? {
+                                "label": section,
+                                "title": section
+                            }
+
+                            Accessible.name: info.label
 
                             Label {
                                 id: groupLabel
@@ -985,10 +1006,11 @@ FocusScope {
                                 elide: Text.ElideMiddle
                                 font: Roost.theme.withWeight(Roost.theme.metaFont, Font.DemiBold)
                                 color: Roost.theme.textSecondary
-                                text: groupHead.section
+                                text: groupHead.info.label
 
-                                ToolTip.visible: truncated && groupTip.hovered
-                                ToolTip.text: groupHead.section
+                                ToolTip.visible: groupTip.hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: groupHead.info.title
 
                                 HoverHandler {
                                     id: groupTip
@@ -1093,6 +1115,9 @@ FocusScope {
                     Label {
                         objectName: "artifactsNoChoice"
                         anchors.centerIn: parent
+                        width: parent.width - 2 * Roost.theme.panelPadding
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
                         visible: root.selected === null
                         font: Roost.theme.metaFont
                         color: Roost.theme.textMuted

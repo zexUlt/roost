@@ -36,6 +36,7 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -1125,8 +1126,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
         Query(" zzz ");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsTabEmpty"), TIMEOUT_MS);
-        QCOMPARE(In("artifactsTabEmpty")->property("text").toString(),
-                 QString("No files match \"zzz\". Esc clears the filter."));
+        QCOMPARE(
+            In("artifactsTabEmpty")->property("text").toString(),
+            QString("No file names match \"zzz\". Esc clears the filter."));
         QCOMPARE(Tabs().first(), QString("Workspace 0"));
         QVERIFY(Names().isEmpty());
         WaitGroups({});
@@ -1180,7 +1182,8 @@ private slots:
         Type("plan");
         QTRY_COMPARE_WITH_TIMEOUT(
             Names(), (QStringList{"plan-a.md", "plan-b.txt"}), TIMEOUT_MS);
-        // The bare keys of the panel are typed, not run: `r` and `1` are text.
+        // The bare keys of the panel are typed, not run: `-` (zoom out) is
+        // text.
         Type("-b", "plan-b");
         QCOMPARE(Panel()->property("query").toString(), QString("plan-b"));
         QTest::keyClick(Window(), Qt::Key_Escape);
@@ -1192,6 +1195,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsList"),
                                   TIMEOUT_MS);
         // Down, then Enter, from the filter with a query.
+        UrlSink sink;
         for (const Qt::Key key : {Qt::Key_Down, Qt::Key_Return}) {
             Type("notes");
             QTest::keyClick(Window(), key);
@@ -1200,7 +1204,7 @@ private slots:
             QCOMPARE(Panel()->property("query").toString(), QString("notes"));
             QCOMPARE(Names().size(), 2);
             // Enter did not open the file: that is the key of the list.
-            QCOMPARE(Panel()->property("query").toString(), QString("notes"));
+            QVERIFY(sink.Urls.isEmpty());
             // Esc in the list clears the query and keeps the keyboard there.
             QTest::keyClick(Window(), Qt::Key_Escape);
             QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("query").toString(),
@@ -1277,6 +1281,129 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(onTab("Workspace"), TIMEOUT_MS);
     }
 
+    // The keyboard on the last tab with Right, or on the first with Left, stays
+    // there and writes nothing to the store.
+    void AnArrowAtTheEndOfTheTabsWritesNothing() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Tabs().size(), 2, TIMEOUT_MS);
+        const auto tabItem = [&](const QString& label) {
+            for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+                if (Panel()->isAncestorOf(item) &&
+                    item->property("text").toString().startsWith(label)) {
+                    return item;
+                }
+            }
+            return static_cast<QQuickItem*>(nullptr);
+        };
+        const auto saves = [&] {
+            return Panel()->property("tabSaves").toInt();
+        };
+        QCOMPARE(saves(), 0);
+        tabItem("Workspace")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(Window(), Qt::Key_Left);
+        QCOMPARE(saves(), 0);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("agent"), TIMEOUT_MS);
+        QCOMPARE(saves(), 1);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        QCOMPARE(TabNow(), QString("agent"));
+        QCOMPARE(saves(), 1);
+        QVERIFY(tabItem("Agent")->hasActiveFocus());
+    }
+
+    // The counts that are announced are those of the query just set: they are
+    // said after the lists are filtered anew.
+    void TheAnnouncementNamesTheCountsOfTheQuery() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Tabs().size(), 2, TIMEOUT_MS);
+        const auto said = [&](const QString& query, const QString& text) {
+            Query(query);
+            QTRY_COMPARE_WITH_TIMEOUT(
+                Panel()->property("announcement").toString(), text, TIMEOUT_MS);
+        };
+        said("md", "1 in Workspace, 1 in Agent");
+        said("c", "1 in Workspace, 0 in Agent");
+        said("", "3 in Workspace, 1 in Agent");
+    }
+
+    // The folder is told by its path, not by its header: the cwd `myproj` and
+    // its subfolder `myproj` are two groups, each with its whole path as the
+    // tooltip.
+    void TwoFoldersWithOneHeaderAreTwoGroups() {
+        WorkName_ = "myproj";
+        QVERIFY(WriteFile(Work("top.md"), MARKDOWN));
+        QVERIFY(WriteFile(Work("myproj/inner.md"), MARKDOWN));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Boot(Files({Entry(Work("top.md"), now),
+                    Entry(Work("myproj/inner.md"), now - 1000)}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        WaitGroups({"myproj", "myproj"});
+        const QVariantMap info = Panel()->property("groupInfo").toMap();
+        QCOMPARE(info.size(), 2);
+        QSet<QString> titles;
+        for (const QVariant& group : info) {
+            titles.insert(group.toMap().value("title").toString());
+        }
+        QCOMPARE(titles,
+                 (QSet<QString>{Canonical(Work()), Canonical(Work("myproj"))}));
+    }
+
+    // With a picture chosen the head keeps `Fit` and `100%` as words, and the
+    // title still has its 80 at the least width of the panel.
+    void ThePictureHeadKeepsTheTitleAtTheLeastWidth() {
+        Boot(Files(Fixture({"a-long-name-of-a-file.md", "b.png"})));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        Choose("b.png");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsFit"), TIMEOUT_MS);
+        Shell_->SetLayout(MakeLayout(false, Window()->width() - 330));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpenIcon"), TIMEOUT_MS);
+        QVERIFY(Shown("artifactsFit"));
+        QVERIFY(Shown("artifactsActualSize"));
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsViewerTitle")->width() >= 80,
+                                 TIMEOUT_MS);
+    }
+
+    // Nothing chosen: the text wraps inside the viewer, a frame off the edge,
+    // at a large font too.
+    void NoFileChosenFitsTheViewerAtALargeFont() {
+        QVERIFY(
+            WriteFile(Dir_->filePath("config/settings.json"),
+                      QJsonDocument(QJsonObject{{"uiFontSize", 26}}).toJson()));
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        Shell_->SetLayout(MakeLayout(false, Window()->width() - 330));
+        Query("zzz");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsNoChoice"), TIMEOUT_MS);
+        QQuickItem* label = In("artifactsNoChoice");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            label->width(),
+            label->parentItem()->width() - 2 * roost::Theme::panelPadding(),
+            TIMEOUT_MS);
+        // Text.Wrap.
+        QCOMPARE(label->property("wrapMode").toInt(), 4);
+        QVERIFY(SaveSnapshot(Window(), "no-file-chosen-big"));
+    }
+
     // The tab chosen is kept in the document of the plugin under the id of the
     // panel; a panel made anew shows it, and the query is not kept.
     void TheChosenTabIsKept() {
@@ -1314,6 +1441,9 @@ private slots:
         }
         Open();
         QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        // A picture: `Fit` and `100%` are in the head too.
+        Choose("b.png");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsFit"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpen"), TIMEOUT_MS);
         QVERIFY(Shown("artifactsReveal"));
         QVERIFY(!Shown("artifactsOpenIcon"));
@@ -1453,10 +1583,26 @@ private slots:
         Query("*.png");
         shot("4-filter-miss");
         Query("design");
+        for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+            if (Panel()->isAncestorOf(item) &&
+                item->property("text").toString().startsWith("Workspace")) {
+                item->forceActiveFocus(Qt::TabFocusReason);
+            }
+        }
+        shot("6-tab-focus");
         In("artifactsList")->forceActiveFocus(Qt::TabFocusReason);
         // The panel near its least width.
         Window()->resize(240 + 420, Window()->height());
         shot("5-narrow");
+        // The least width of the panel, with the keyboard on a tab.
+        Window()->resize(240 + 330, Window()->height());
+        for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+            if (Panel()->isAncestorOf(item) &&
+                item->property("text").toString().startsWith("Agent")) {
+                item->forceActiveFocus(Qt::TabFocusReason);
+            }
+        }
+        shot("7-least-tab-focus");
     }
 
     // Pictures of the panel in ROOST_TEST_SNAPSHOTS, for a person to look at;

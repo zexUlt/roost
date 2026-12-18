@@ -400,6 +400,22 @@ private slots:
         QVERIFY(files.List(Cwd(), Config(), "own-id").empty());
     }
 
+    // `jobs` itself a symlink (a moved job store): the folder of the job is
+    // still found, its files are canonical beyond the link.
+    void AJobsFolderThatIsASymlinkStillHasItsJobFolder() {
+        Make(Elsewhere() + "/store/own-id/plan.md", Between(8, 9));
+        QVERIFY(QDir().mkpath(Config()));
+        QVERIFY(QFile::link(Elsewhere() + "/store", Config() + "/jobs"));
+        SessionFiles files;
+        Feed(files, 8, 9,
+             {{Cwd().toUtf8() + "/notes.md",
+               (Config() + "/jobs/own-id/plan.md").toUtf8()}});
+        const std::vector<SessionFile> list =
+            files.List(Cwd(), Config(), "own-id");
+        QCOMPARE(list.size(), 1U);
+        QCOMPARE(list[0].JobPath, "plan.md");
+    }
+
     // The job folder named by the variable of the shell, in a Bash command.
     void TheJobDirVariableInACommandIsExpanded() {
         const QString job = Config() + "/jobs/own-id";

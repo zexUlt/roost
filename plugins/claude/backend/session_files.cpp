@@ -221,8 +221,11 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
                           jobId.startsWith(u'.')
                       ? QString()
                       : QDir(config + u"/jobs/" + jobId).canonicalPath();
-    // A job folder that is a symlink out of `config`/jobs is no job folder.
-    if (!job.startsWith(config + u"/jobs/")) {
+    // A job folder that is a symlink out of `config`/jobs is no job folder;
+    // `jobs` itself may be a link, so its canonical path is the root.
+    const QString jobs =
+        config.isEmpty() ? QString() : QDir(config + u"/jobs").canonicalPath();
+    if (jobs.isEmpty() || !job.startsWith(jobs + u'/')) {
         job.clear();
     }
     std::vector<SessionFile> found;
