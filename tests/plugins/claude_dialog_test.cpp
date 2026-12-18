@@ -729,8 +729,8 @@ private slots:
     }
 
     // The chat that closed stays loaded (warm): its dialog is held, a newer
-    // request replaces it (the older helper gets no decision), and the chat
-    // opens with the newer card.
+    // request queues behind it (both helpers wait), and the chat opens with the
+    // older card and shows the newer one after it.
     void AWarmChatHoldsANewDialogUntilItOpens() {
         QVERIFY(OpenChat());
         const auto first =
@@ -743,18 +743,27 @@ private slots:
         QVERIFY(first->state() == QProcess::Running);
         const auto second = HeldHelper(Request("Bash", {{"command", "ls"}}));
         QVERIFY(second);
-        QVERIFY(Finished(*first));
-        QVERIFY(first->readAllStandardOutput().isEmpty());
         QVERIFY(Backend_.Dialog().isEmpty());
         QVERIFY(WaitForListings(2));
+        QVERIFY(first->state() == QProcess::Running);
         QVERIFY(second->state() == QProcess::Running);
         const QJsonObject card = OpenedDialog();
-        QCOMPARE(card.value("summary").toString(), QString("ls"));
+        QCOMPARE(card.value("summary").toString(), QString("npm test"));
+        // The card reaches the feed after the reply of open; Answer reads its
+        // id from the feed.
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("npm test"), TIMEOUT_MS);
+        QCOMPARE(Decision(Answer(*first, {{"choice", "allow"}}))
+                     .value("behavior")
+                     .toString(),
+                 QString("allow"));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("ls"), TIMEOUT_MS);
         QVERIFY(
             Backend_
                 .Run("claude.chat.answer",
                      QJsonObject{{"session", "s1"},
-                                 {"dialog", card.value("id")},
+                                 {"dialog", Backend_.Dialog().value("id")},
                                  {"answer", QJsonObject{{"choice", "allow"}}}})
                 .contains("result"));
         QVERIFY(Finished(*second));
@@ -767,18 +776,23 @@ private slots:
     }
 
     // A chat that was never opened holds the request the same way, and a
-    // newer request of the session replaces it.
+    // newer request of the session queues behind it.
     void ARequestOfANeverOpenedChatAppearsWhenItOpens() {
         QVERIFY(StartBackend());
         const auto older = HeldHelper(Request("Bash", {{"command", "pwd"}}));
         QVERIFY(older);
         const auto helper = HeldHelper(Request("Bash", {{"command", "ls"}}));
         QVERIFY(helper);
-        QVERIFY(Finished(*older));
-        QVERIFY(older->readAllStandardOutput().isEmpty());
         QVERIFY(WaitForListings(2));
+        QVERIFY(older->state() == QProcess::Running);
         QVERIFY(helper->state() == QProcess::Running);
-        QCOMPARE(OpenedDialog().value("summary").toString(), QString("ls"));
+        QCOMPARE(OpenedDialog().value("summary").toString(), QString("pwd"));
+        QCOMPARE(Decision(Answer(*older, {{"choice", "allow"}}))
+                     .value("behavior")
+                     .toString(),
+                 QString("allow"));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("ls"), TIMEOUT_MS);
     }
 
     // The listing does not show a dialog for the request even after it: the
@@ -1243,24 +1257,138 @@ private slots:
         Answer(*plain, {{"choice", "deny"}});
     }
 
-    // A dialog of the chat that the listing never showed (answered in the
-    // terminal) does not keep the slot: the next one replaces it, and the old
-    // helper gets no decision.
-    void ANewDialogReplacesAStuckOne() {
+    // Two requests of one session at once (parallel subagents): the second
+    // waits behind the first, which keeps its card and gets its answer; the
+    // second card comes after, and it is answered too. Neither gets `null`.
+    void ConcurrentRequestsOfASessionAreShownInTurn() {
         QVERIFY(OpenChat());
         const auto first = OpenDialog(Request("Bash", {{"command", "first"}}));
         QVERIFY(first);
         const QString firstId = Backend_.Dialog().value("id").toString();
+        const int before = Roostd_->Commands();
         const auto second = StartHelper(
             Path("roostd.sock"), Request("Bash", {{"command", "second"}}));
-        QVERIFY(Finished(*first));
-        QVERIFY(first->readAllStandardOutput().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before, TIMEOUT_MS);
+        QVERIFY(AdapterCaughtUp());
+        QCOMPARE(Backend_.Dialog().value("id").toString(), firstId);
+        QCOMPARE(first->state(), QProcess::Running);
+        QCOMPARE(second->state(), QProcess::Running);
+        QCOMPARE(Decision(Answer(*first, {{"choice", "allow"}}))
+                     .value("behavior")
+                     .toString(),
+                 QString("allow"));
         QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
                                   QString("second"), TIMEOUT_MS);
         QVERIFY(Backend_.Dialog().value("id").toString() != firstId);
+        QCOMPARE(Decision(Answer(*second, {{"choice", "deny"}}))
+                     .value("behavior")
+                     .toString(),
+                 QString("deny"));
+    }
+
+    // The last applied listing shows the answered dialog open; a run that
+    // read the file before the next request arrived says "working" and is
+    // applied after it. That run is older than the request and takes nothing
+    // off: the request is not "closed in the terminal".
+    void NextRequestSurvivesAListingOlderThanIt() {
+        Agents(Entry("blocked", "permission prompt"));
+        QVERIFY(OpenChat());
+        QVERIFY(WaitForListings(2));
+        Agents(Entry("working"));
+        QVERIFY(HoldAListing());
+        const int before = Roostd_->Commands();
+        const auto next = StartHelper(Path("roostd.sock"),
+                                      Request("Bash", {{"command", "B"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before, TIMEOUT_MS);
+        QVERIFY(AdapterCaughtUp());
+        Agents(Entry("blocked", "permission prompt"));
+        ReleaseListings();
+        QVERIFY(WaitForListings(2));
+        QCOMPARE(Backend_.Dialog().value("summary").toString(), QString("B"));
+        QCOMPARE(next->state(), QProcess::Running);
+        QCOMPARE(Decision(Answer(*next, {{"choice", "allow"}}))
+                     .value("behavior")
+                     .toString(),
+                 QString("allow"));
+    }
+
+    // Two requests come before a poll, so none was shown open; the terminal
+    // shows the second, then the person answers both there. The listings that
+    // began after the requests show no dialog: no card is left, and the next
+    // request is on the card at once.
+    void TwoRequestsAnsweredInTheTerminalLeaveNoCard() {
+        Agents(Entry("working"));
+        QVERIFY(OpenChat());
+        QVERIFY(WaitForListings(2));
+        QVERIFY(HoldAListing());
+        const int before = Roostd_->Commands();
+        const auto first = StartHelper(Path("roostd.sock"),
+                                       Request("Bash", {{"command", "A"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before, TIMEOUT_MS);
+        const auto second = StartHelper(Path("roostd.sock"),
+                                        Request("Bash", {{"command", "B"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(Roostd_->Commands() > before + 1, TIMEOUT_MS);
+        QVERIFY(AdapterCaughtUp());
+        Agents(Entry("blocked", "permission prompt"));
+        ReleaseListings();
+        QVERIFY(WaitForListings(2));
+        QCOMPARE(Backend_.Dialog().value("summary").toString(), QString("A"));
+        Agents(Entry("working"));
+        QVERIFY(Finished(*first));
+        QVERIFY(Finished(*second));
+        QVERIFY(first->readAllStandardOutput().isEmpty());
+        QVERIFY(second->readAllStandardOutput().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.Dialog().isEmpty(), TIMEOUT_MS);
+        Agents(Entry("blocked", "permission prompt"));
+        const auto third = StartHelper(Path("roostd.sock"),
+                                       Request("Bash", {{"command", "C"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("C"), TIMEOUT_MS);
+        Answer(*third, {{"choice", "deny"}});
+    }
+
+    // The first request was answered in the terminal before any poll showed
+    // it; a listing that began after it shows no dialog and takes it off, so
+    // the next request is the card.
+    void AnUnseenStaleHeadDoesNotHideTheNext() {
+        Agents(Entry("working"));
+        QVERIFY(OpenChat());
+        QVERIFY(WaitForListings(2));
+        const auto first = StartHelper(Path("roostd.sock"),
+                                       Request("Bash", {{"command", "A"}}));
+        QVERIFY(Finished(*first));
+        QVERIFY(first->readAllStandardOutput().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.Dialog().isEmpty(), TIMEOUT_MS);
+        Agents(Entry("blocked", "permission prompt"));
+        const auto second = StartHelper(Path("roostd.sock"),
+                                        Request("Bash", {{"command", "B"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Dialog().value("summary").toString(),
+                                  QString("B"), TIMEOUT_MS);
+        Answer(*second, {{"choice", "deny"}});
+    }
+
+    // The person answers on the card while the listing in flight still shows
+    // the dialog: the status does not say that the session waits until a
+    // listing that began after the answer is applied.
+    void AfterAnAnswerTheStatusDoesNotWaitForTheOlderListing() {
+        QVERIFY(OpenChat());
+        const auto helper = OpenDialog(Request("Bash", {{"command", "A"}}));
+        QVERIFY(helper);
+        QVERIFY(HoldAListing());
         const QJsonObject decision =
-            Decision(Answer(*second, {{"choice", "allow"}}));
+            Decision(Answer(*helper, {{"choice", "allow"}}));
         QCOMPARE(decision.value("behavior").toString(), QString("allow"));
+        QJsonObject last;
+        for (const BusEvent& event : Backend_.Events) {
+            if (event.Name == "claude.chat.s1.status") {
+                last = event.Payload;
+            }
+        }
+        QCOMPARE(last.value("state").toString(), QString("working"));
+        QVERIFY(!last.contains("detail"));
+        QVERIFY(!last.contains("dialog"));
+        Agents(Entry("working"));
+        ReleaseListings();
     }
 
     // What the helper prints is checked against its own request: a stranger
