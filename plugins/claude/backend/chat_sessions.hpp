@@ -147,10 +147,10 @@ public:
     // The request of the `PermissionRequest` hook of the roost plugin
     // (chat_dialogs.hpp) for the chat whose transcript id is its `session_id`.
     // `reply` gets {hookSpecificOutput} once the person answers on the card,
-    // or null when a newer dialog of the session replaces it, the dialog
-    // closes in the terminal first, the session leaves the listing, or the
-    // chat closes. A session whose chat is not open holds the request until
-    // the chat opens.
+    // or null when the dialog closes in the terminal first, the session leaves
+    // the listing, or the chat closes. Requests of one session come to the
+    // card one after the other, in the order they came. A session whose chat
+    // is not open holds the requests until the chat opens.
     void Dialog(const QJsonObject& request, Reply reply);
     // The window of the model that the `Stop` hook of the plugin reports for
     // the chats of transcript `session_id` (status line, design.md §7);
@@ -196,7 +196,7 @@ private:
     // The `claude` that the adapter runs; empty when there is none.
     QString ClaudePath() const;
     void OnRuntime(const QJsonObject& runtime);
-    void ApplyListing(Chat& chat, const Session* found);
+    void ApplyListing(Chat& chat, const Session* found, unsigned long long run);
     void ScheduleRead(Chat& chat, bool immediately);
     void StartRead(Chat& chat);
     void OnRead(Chat& chat, AcpRead read);
@@ -214,7 +214,7 @@ private:
     // The pending dialog ends with no decision: the helper exits with no
     // output and the dialog goes on in the terminal.
     void EndDialog(Chat& chat);
-    // The same for a request that waits for its chat to open (`Held_`).
+    // The same for the requests that wait for their chat to open (`Held_`).
     void EndHeld(const QString& transcript);
     // The held request of the transcript of `chat` becomes its dialog.
     void AdoptHeld(Chat& chat);
