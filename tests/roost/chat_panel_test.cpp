@@ -3803,6 +3803,21 @@ private slots:
         Click(options.at(2));
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
         QCOMPARE(NameOf(tabs.at(1)), QString("Size, answered"));
+        // The card is laid out again by the last answer; a click before that
+        // frame goes to where the button was, not where it is.
+        // Its field of Other goes away and the button moves up: wait until
+        // the button has the same place in two frames one after another.
+        QPointF place;
+        int rested = 0;
+        while (rested < 2) {
+            NextFrame();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QPointF now = In("chatDialogSubmit")->mapToScene(QPointF());
+            rested = now == place ? rested + 1 : 0;
+            place = now;
+        }
         Click(In("chatDialogSubmit"));
         QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 1, TIMEOUT_MS);
         QCOMPARE(
