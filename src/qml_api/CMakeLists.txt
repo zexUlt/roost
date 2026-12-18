@@ -54,6 +54,7 @@ qt_add_qml_module(roost_qml_api
         RoostIconButton.qml
         RoostMenu.qml
         RoostSwitch.qml
+        RoostTab.qml
         ScrollBar.qml
         SettingsGroup.qml
         SettingsRow.qml

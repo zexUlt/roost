@@ -78,6 +78,10 @@ QJsonObject FilesSessions::ToJson(const std::vector<SessionFile>& files) {
         if (file.Plan) {
             entry.insert(Key("kind"), QStringLiteral("plan"));
         }
+        if (!file.JobPath.isEmpty()) {
+            entry.insert(Key("kind"), QStringLiteral("job"));
+            entry.insert(Key("jobPath"), file.JobPath);
+        }
         array.append(entry);
     }
     return {{Key("files"), array}};
@@ -136,7 +140,7 @@ void FilesSessions::Refresh(Entry& entry, bool publish) {
         }
     }
     const QJsonObject now =
-        ToJson(entry.Files.List(entry.Cwd, ConfigDirectory()));
+        ToJson(entry.Files.List(entry.Cwd, ConfigDirectory(), entry.Id));
     if (now == entry.Last) {
         return;
     }

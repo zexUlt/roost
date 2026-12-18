@@ -405,6 +405,28 @@ private:
                           center.toPoint());
     }
 
+    // A click on an item of a card that is laid out again. Until the frame
+    // after another question is shown or a field goes away, the items keep
+    // the places of the old layout: the options of the new question lie over
+    // the tabs and take a click aimed at a tab (#1000), and an item that moves
+    // gets a click where it was. Waits for frames until the item has the same
+    // place in two of them one after another.
+    void ClickWhenStill(QQuickItem* item) {
+        QVERIFY(item != nullptr);
+        QPointF place(-1, -1);
+        int rested = 0;
+        while (rested < 2) {
+            NextFrame();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QPointF now = item->mapToScene(QPointF());
+            rested = now == place ? rested + 1 : 0;
+            place = now;
+        }
+        Click(item);
+    }
+
     // Opens the context menu of the item: a right click at its centre.
     void RightClick(QQuickItem* item) {
         QVERIFY(item != nullptr);
@@ -3383,17 +3405,17 @@ private slots:
         // The pick moved the card to the second question.
         QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
                                   TIMEOUT_MS);
-        Click(options.at(2));
+        ClickWhenStill(options.at(2));
         Click(options.at(3));
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
         // A single select takes one option: blue replaces red.
-        Click(tabs.at(0));
+        ClickWhenStill(tabs.at(0));
         QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 0,
                                   TIMEOUT_MS);
-        Click(options.at(1));
+        ClickWhenStill(options.at(1));
         QTRY_VERIFY_WITH_TIMEOUT(!options.at(0)->property("checked").toBool(),
                                  TIMEOUT_MS);
-        Click(tabs.at(1));
+        ClickWhenStill(tabs.at(1));
         QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
                                   TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
@@ -3746,12 +3768,12 @@ private slots:
         QVERIFY(!tabs.at(2)->property("activeFocusOnTab").toBool());
         // A click shows a tab; the keyboard stays on the strip if it was
         // there, and is not taken if it was elsewhere.
-        Click(tabs.at(2));
+        ClickWhenStill(tabs.at(2));
         at(2);
         ItemsNamed("chatDialogOption")
             .at(0)
             ->forceActiveFocus(Qt::TabFocusReason);
-        Click(tabs.at(0));
+        ClickWhenStill(tabs.at(0));
         QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 0,
                                   TIMEOUT_MS);
         QVERIFY(!tabs.contains(Window()->activeFocusItem()));
@@ -3854,25 +3876,11 @@ private slots:
                                   Q_ARG(QVariant, true));
         QCOMPARE(NameOf(tabs.at(1)), QString("Size, not answered"));
         QVERIFY(!Enabled("chatDialogSubmit"));
-        Click(options.at(2));
+        ClickWhenStill(options.at(2));
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
         QCOMPARE(NameOf(tabs.at(1)), QString("Size, answered"));
-        // The card is laid out again by the last answer; a click before that
-        // frame goes to where the button was, not where it is.
-        // Its field of Other goes away and the button moves up: wait until
-        // the button has the same place in two frames one after another.
-        QPointF place;
-        int rested = 0;
-        while (rested < 2) {
-            NextFrame();
-            if (QTest::currentTestFailed()) {
-                return;
-            }
-            const QPointF now = In("chatDialogSubmit")->mapToScene(QPointF());
-            rested = now == place ? rested + 1 : 0;
-            place = now;
-        }
-        Click(In("chatDialogSubmit"));
+        // The last answer hides the field of Other and the button moves up.
+        ClickWhenStill(In("chatDialogSubmit"));
         QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 1, TIMEOUT_MS);
         QCOMPARE(
             LastAnswer().value("answer").toObject(),

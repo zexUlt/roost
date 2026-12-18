@@ -18,6 +18,7 @@
 #include <QFontMetricsF>
 #include <QImage>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
 #include <QQmlIncubator>
@@ -35,6 +36,7 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -92,12 +94,17 @@ bool WriteFile(const QString& path, const QByteArray& content) {
 
 // What the backend sends for a file of the case.
 // The backend sends canonical paths, the cwd of a session may be a symlink.
-QJsonObject Entry(const QString& path, qint64 mtime, bool plan = false) {
+QJsonObject Entry(const QString& path, qint64 mtime, bool plan = false,
+                  const QString& jobPath = {}) {
     QJsonObject entry{{"path", QFileInfo(path).canonicalFilePath()},
                       {"mtime", mtime},
                       {"size", QFileInfo(path).size()}};
     if (plan) {
         entry.insert("kind", "plan");
+    }
+    if (!jobPath.isEmpty()) {
+        entry.insert("kind", "job");
+        entry.insert("jobPath", jobPath);
     }
     return entry;
 }
@@ -132,6 +139,15 @@ public slots:
     void Opened(const QUrl& url) { Urls.append(url.toLocalFile()); }
 };
 
+// The key of artifacts.filter: Cmd+F on macOS (Qt: Control), Ctrl+Shift+F
+// elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers FILTER_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifiers FILTER_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
+
 }  // namespace
 
 class ArtifactsPanelTest : public LayoutWindow {
@@ -152,8 +168,39 @@ private:
     std::optional<ScopedEnv> Config_;
 
     QString PluginDir() const { return Dir_->filePath("plugins/fixchat"); }
+    // The cwd of the sessions: `work`, or the name a case gives it.
+    QString WorkName_ = QStringLiteral("work");
     QString Work(const QString& name = {}) const {
-        return QDir(Dir_->filePath("work")).filePath(name);
+        return QDir(Dir_->filePath(WorkName_)).filePath(name);
+    }
+
+    // The list, the panel linked to it and, with `terminal`, a terminal that
+    // the list feeds.
+    Layout MakeLayout(bool terminal, int listPx) {
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        LayoutNode artifacts;
+        artifacts.Instance = "artifacts";
+        artifacts.Panel = ARTIFACTS;
+        artifacts.Links.insert(
+            "session", {.From = "list", .Output = "selected", .Problem = {}});
+        Layout layout;
+        layout.Root.Kind = ELayoutNodeKind::Split;
+        layout.Root.Horizontal = true;
+        layout.Root.Children = {std::move(list), std::move(artifacts)};
+        layout.Root.Sizes = {LayoutSize::Px(listPx), LayoutSize::Rest()};
+        if (terminal) {
+            LayoutNode shell;
+            shell.Instance = "terminal";
+            shell.Panel = "terminal.view";
+            shell.Links.insert(
+                "session",
+                {.From = "list", .Output = "selected", .Problem = {}});
+            layout.Root.Children.push_back(std::move(shell));
+            layout.Root.Sizes.push_back(LayoutSize::Rest());
+        }
+        return layout;
     }
 
     // The window with the list and the panel linked to it; the sessions of
@@ -175,30 +222,7 @@ private:
         if (QTest::currentTestFailed()) {
             return;
         }
-        LayoutNode list;
-        list.Instance = "list";
-        list.Panel = LIST;
-        LayoutNode artifacts;
-        artifacts.Instance = "artifacts";
-        artifacts.Panel = ARTIFACTS;
-        artifacts.Links.insert(
-            "session", {.From = "list", .Output = "selected", .Problem = {}});
-        Layout layout;
-        layout.Root.Kind = ELayoutNodeKind::Split;
-        layout.Root.Horizontal = true;
-        layout.Root.Children = {std::move(list), std::move(artifacts)};
-        layout.Root.Sizes = {LayoutSize::Px(240), LayoutSize::Rest()};
-        if (terminal) {
-            LayoutNode shell;
-            shell.Instance = "terminal";
-            shell.Panel = "terminal.view";
-            shell.Links.insert(
-                "session",
-                {.From = "list", .Output = "selected", .Problem = {}});
-            layout.Root.Children.push_back(std::move(shell));
-            layout.Root.Sizes.push_back(LayoutSize::Rest());
-        }
-        Shell_->SetLayout(layout);
+        Shell_->SetLayout(MakeLayout(terminal, 240));
         QTRY_VERIFY_WITH_TIMEOUT(
             PanelByInstance("list") != nullptr && Panel() != nullptr,
             TIMEOUT_MS);
@@ -247,7 +271,8 @@ private:
     QStringList Rows(const QString& label) {
         QStringList texts;
         for (QQuickItem* item : ItemsNamed(label)) {
-            if (Panel()->isAncestorOf(item)) {
+            // The list keeps the headers it has dropped, hidden, to reuse them.
+            if (Panel()->isAncestorOf(item) && item->isVisible()) {
                 texts.append(item->property("text").toString());
             }
         }
@@ -264,9 +289,76 @@ private:
 
     QString Kind() { return Panel()->property("viewerKind").toString(); }
 
+    // The tab chips as the panel shows them: "Workspace 3", "Agent 1".
+    QStringList Tabs() {
+        QStringList texts;
+        for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+            if (Panel()->isAncestorOf(item)) {
+                texts.append(item->property("text").toString());
+            }
+        }
+        return texts;
+    }
+    QStringList Groups() { return Rows("artifactsGroup"); }
+    // The headers are made and dropped by the list as it scrolls and changes:
+    // the list waits for the ones it shows now.
+    void WaitGroups(const QStringList& groups) {
+        QTRY_COMPARE_WITH_TIMEOUT(Groups(), groups, TIMEOUT_MS);
+    }
+    QString TabNow() { return Panel()->property("tab").toString(); }
+
+    // A click on the tab with this name ("workspace" or "agent").
+    void ClickTab(const QString& name) {
+        const QString label = name == "agent" ? "Agent " : "Workspace ";
+        QQuickItem* tab = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+                    if (Panel()->isAncestorOf(item) &&
+                        item->property("text").toString().startsWith(label) &&
+                        item->width() > 0) {
+                        tab = item;
+                    }
+                }
+                return tab != nullptr;
+            }(),
+            TIMEOUT_MS);
+        if (tab == nullptr) {  // the analyzer does not see QTRY's return
+            return;
+        }
+        const QPointF center =
+            tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          center.toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), name, TIMEOUT_MS);
+    }
+
+    // The item that has the keyboard, by its object name.
+    QString KeyboardIn() {
+        QQuickItem* item = Window()->activeFocusItem();
+        // The list gives the keyboard to its current row.
+        return item == nullptr                        ? QString()
+               : item->objectName() == "artifactsRow" ? QString("artifactsList")
+                                                      : item->objectName();
+    }
+
+    // The filter has the text and the panel has settled on it.
+    void Type(const QString& text, const QString& expected = {}) {
+        QQuickItem* filter = In("artifactsFilter");
+        QVERIFY(filter != nullptr);
+        filter->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(filter->hasActiveFocus(), TIMEOUT_MS);
+        for (const QChar letter : text) {
+            QTest::keyClick(Window(), letter.toLatin1());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("query").toString(),
+                                  expected.isEmpty() ? text : expected,
+                                  TIMEOUT_MS);
+    }
+
     // Selects the row with this name, as a click does.
     void Choose(const QString& name) {
-        const QVariantList files = Panel()->property("files").toList();
+        const QVariantList files = Panel()->property("shownFiles").toList();
         int index = -1;
         for (int i = 0; i < files.size(); ++i) {
             if (files.at(i).toMap().value("name").toString() == name) {
@@ -289,6 +381,9 @@ private:
                 return row != nullptr;
             }(),
             TIMEOUT_MS);
+        if (row == nullptr) {  // the analyzer does not see QTRY's return
+            return;
+        }
         const QPointF center =
             row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
@@ -350,8 +445,67 @@ private:
         return entries;
     }
 
+    // The tab kept for the panel, as the document of the store keeps it.
+    QString SavedTab() {
+        const QFuture<rpc::Result> read = Api_->Store().Get("artifacts");
+        if (!QTest::qWaitFor([&] { return read.isFinished(); }, TIMEOUT_MS) ||
+            !read.result()) {
+            return {};
+        }
+        return read.result()
+            ->toObject()
+            .value("document")
+            .toObject()
+            .value("view")
+            .toObject()
+            .value("artifacts")
+            .toObject()
+            .value("tab")
+            .toString();
+    }
+
+    // Three files in the cwd and one plan: the Workspace tab has the files, the
+    // Agent tab the plan.
+    QJsonArray TabsFixture() {
+        QJsonArray list = Fixture({"a.png", "b.md", "c.log"});
+        const QString plan = Dir_->filePath("home/.claude/plans/plan-t.md");
+        if (!WriteFile(plan, MARKDOWN)) {
+            qWarning() << "the fixture file could not be written:" << plan;
+            return {};
+        }
+        list.append(
+            Entry(plan, QDateTime::currentMSecsSinceEpoch() - 5000, true));
+        return list;
+    }
+
+    // Files for the filter: names in two folders, in order of age.
+    QJsonArray FilterFixture() {
+        QJsonArray list;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        qint64 age = 0;
+        for (const QString& name : {"Notes.MD", "plan-a.md", "plan-b.txt",
+                                    "report.csv", "sub/Notes2.md"}) {
+            if (!WriteFile(Work(name), name.endsWith(".csv")
+                                           ? QByteArray("a,b\n1,2\n")
+                                           : MARKDOWN)) {
+                qWarning() << "the fixture file could not be written:" << name;
+                return {};
+            }
+            list.append(Entry(Work(name), now - 1000 * age++));
+        }
+        return list;
+    }
+
+    // Sets the query of the filter as the field would, and waits for the list.
+    void Query(const QString& query) {
+        Panel()->setProperty("query", query);
+        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("query").toString(), query,
+                                  TIMEOUT_MS);
+    }
+
 private slots:
     void init() {
+        WorkName_ = "work";
         Prepare();
         QVERIFY(QDir().mkpath(Work()));
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));
@@ -375,13 +529,41 @@ private slots:
         Home_.reset();
     }
 
-    // The newest file is first, with its folder relative to the cwd; the plan
-    // has the badge, the others do not.
-    void TheListIsNewestFirstAndAPlanHasABadge() {
+    // A file of the job folder of the session lies in ~/.claude/jobs/<id>: its
+    // folder is the header `job`, `job/tmp` for a subfolder, not that path. The
+    // job folder is the Agent tab.
+    void AJobFileIsUnderTheShortJobFolderOfTheAgentTab() {
+        const QString plan = Dir_->filePath("home/.claude/jobs/job-id/plan.md");
+        const QString scratch =
+            Dir_->filePath("home/.claude/jobs/job-id/tmp/scratch.md");
+        QVERIFY(WriteFile(plan, MARKDOWN));
+        QVERIFY(WriteFile(scratch, MARKDOWN));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Boot(Files({Entry(plan, now, false, "plan.md"),
+                    Entry(scratch, now - 1000, false, "tmp/scratch.md")}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Workspace 0", "Agent 2"}), TIMEOUT_MS);
+        ClickTab("agent");
+        QTRY_COMPARE_WITH_TIMEOUT(Groups(), (QStringList{"job", "job/tmp"}),
+                                  TIMEOUT_MS);
+        QCOMPARE(Names(), (QStringList{"plan.md", "scratch.md"}));
+        // The row is the name and the time: the folder is in the header.
+        QCOMPARE(Rows("artifactsTime").size(), 2);
+        QVERIFY(Rows("artifactsDetail").isEmpty());
+        QVERIFY(SaveSnapshot(Window(), "job"));
+    }
+
+    // The Workspace tab groups by folder under the cwd, the cwd itself under
+    // its own name, the groups by their newest file, the files of a group
+    // newest first. A plan is the Agent tab, under `plans`.
+    void TheListIsGroupedByFolderNewestFirst() {
         const QJsonArray entries = Fixture({"old.png", "notes.md", "run.log"});
         QVERIFY(WriteFile(Work("sub/dir/report.txt"), LOG_TEXT));
         QJsonArray list = entries;
-        // The newest: the plan, outside the order of the backend's array.
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         list.prepend(Entry(Work("sub/dir/report.txt"), now + 500));
         // A plan lies in the config of the agent, outside the cwd.
@@ -393,41 +575,20 @@ private slots:
             return;
         }
         Open();
-        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("files").toList().size(), 5,
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Workspace 4", "Agent 1"}), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             Names(),
-            (QStringList{"plan-1.md", "report.txt", "old.png", "notes.md",
-                         "run.log"}),
+            (QStringList{"report.txt", "old.png", "notes.md", "run.log"}),
             TIMEOUT_MS);
-        // Folders relative to the cwd; the time of day or a date.
-        const QStringList details = Rows("artifactsDetail");
-        QCOMPARE(details.size(), 5);
-        QVERIFY2(details.at(0).startsWith("~/.claude/plans · "),
-                 qPrintable(details.at(0)));
-        QVERIFY2(details.at(1).startsWith("sub/dir · "),
-                 qPrintable(details.at(1)));
-        // A file in the cwd shows only the time.
-        QVERIFY2(
-            !details.at(2).contains(" · ") && !details.at(2).startsWith("."),
-            qPrintable(details.at(2)));
-        // One badge, in the row of the plan.
-        QList<QQuickItem*> badges;
-        for (QQuickItem* badge : ItemsNamed("artifactsPlanBadge")) {
-            if (badge->isVisible()) {
-                badges.append(badge);
-            }
-        }
-        QCOMPARE(badges.size(), 1);
-        QQuickItem* planRow = badges.first()->parentItem();
-        while (planRow != nullptr && planRow->objectName() != "artifactsRow") {
-            planRow = planRow->parentItem();
-        }
-        QVERIFY(planRow != nullptr);
-        QCOMPARE(planRow->findChild<QQuickItem*>("artifactsName")
-                     ->property("text")
-                     .toString(),
-                 QString("plan-1.md"));
+        // The cwd is `work`; `sub/dir` has the newest file, so it is first.
+        WaitGroups({"sub/dir", "work"});
+        // A file in the cwd shows only its time.
+        QVERIFY(Rows("artifactsDetail").isEmpty());
+        ClickTab("agent");
+        QTRY_COMPARE_WITH_TIMEOUT(Names(), (QStringList{"plan-1.md"}),
+                                  TIMEOUT_MS);
+        WaitGroups({"plans"});
         // The plan is Markdown: rendered.
         QTRY_COMPARE_WITH_TIMEOUT(Kind(), QString("markdown"), TIMEOUT_MS);
         // The session was opened with its id.
@@ -757,9 +918,9 @@ private slots:
                  QJsonValue(TWO));
     }
 
-    // The cwd comes (or changes) after the list: the folders are shown again
-    // from the list as it was sent, with the plan badge.
-    void ThePlanBadgeSurvivesARefreshOfTheCwd() {
+    // The cwd comes (or changes) after the list: the groups are made again
+    // from the list as it was sent, a plan stays in the Agent tab.
+    void ThePlacesSurviveARefreshOfTheCwd() {
         const QString plan = Dir_->filePath("home/.claude/plans/plan-2.md");
         QVERIFY(WriteFile(plan, MARKDOWN));
         QVERIFY(WriteFile(Work("sub/note.txt"), LOG_TEXT));
@@ -770,30 +931,21 @@ private slots:
             return;
         }
         Open();
-        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
-        const auto badges = [&] {
-            int count = 0;
-            for (QQuickItem* badge : ItemsNamed("artifactsPlanBadge")) {
-                count += badge->isVisible() && Panel()->isAncestorOf(badge);
-            }
-            return count;
-        };
-        QTRY_COMPARE_WITH_TIMEOUT(badges(), 1, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Rows("artifactsDetail").at(1).left(6),
-                                  QString("sub · "), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Workspace 1", "Agent 1"}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Groups(), (QStringList{"sub"}), TIMEOUT_MS);
         // Another cwd, then the real one again: refreshCwd shows the list anew.
         Panel()->setProperty("cwd", "/elsewhere");
         QMetaObject::invokeMethod(Panel(), "refreshCwd");
-        QTRY_COMPARE_WITH_TIMEOUT(Rows("artifactsDetail").at(1).left(6),
-                                  QString("sub · "), TIMEOUT_MS);
-        QCOMPARE(badges(), 1);
-        QVERIFY(Panel()
-                    ->property("files")
-                    .toList()
-                    .at(0)
-                    .toMap()
-                    .value("plan")
-                    .toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(Groups(), (QStringList{"sub"}), TIMEOUT_MS);
+        QCOMPARE(Tabs(), (QStringList{"Workspace 1", "Agent 1"}));
+        for (const QVariant& file : Panel()->property("files").toList()) {
+            const QVariantMap entry = file.toMap();
+            QCOMPARE(entry.value("plan").toBool(),
+                     entry.value("name").toString() == "plan-2.md");
+            QCOMPARE(entry.value("side").toString(),
+                     entry.value("plan").toBool() ? "agent" : "workspace");
+        }
     }
 
     // The panel goes: its list is closed.
@@ -890,6 +1042,575 @@ private slots:
         QVERIFY(!SlotByInstance("artifacts")->hasActiveFocus());
     }
 
+    // The tabs count their files, each keeps its chosen file, and an empty tab
+    // says so.
+    void TheTabsCountTheirFilesAndKeepTheirChoice() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Workspace 3", "Agent 1"}), TIMEOUT_MS);
+        QCOMPARE(TabNow(), QString("workspace"));
+        Choose("c.log");
+        ClickTab("agent");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Panel()->property("selected").value<QVariantMap>().value("name"),
+            QVariant("plan-t.md"), TIMEOUT_MS);
+        ClickTab("workspace");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Panel()->property("selected").value<QVariantMap>().value("name"),
+            QVariant("c.log"), TIMEOUT_MS);
+        // A click on a tab does not take the keyboard from the list.
+        QVERIFY(KeyboardIn() != "artifactsTab");
+        // The files go: the tab of the plan has nothing, and says so.
+        Publish(Files(QJsonArray{TabsFixture().at(0)}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Workspace 1", "Agent 0"}), TIMEOUT_MS);
+        ClickTab("agent");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsTabEmpty"), TIMEOUT_MS);
+        QCOMPARE(In("artifactsTabEmpty")->property("text").toString(),
+                 QString("No files yet. The agent's plans and the files in its "
+                         "own folder appear here."));
+        QVERIFY(Names().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsNoChoice"), TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "agent-empty"));
+    }
+
+    // The filter matches the name, case-blind: the text alone is a substring,
+    // with `*` or `?` it is a pattern for the whole name; the groups with no
+    // match are hidden and the counts follow.
+    void TheFilterMatchesTheNameNotThePath() {
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        WaitGroups({"work", "sub"});
+        const auto shows = [&](const QString& query, const QStringList& names,
+                               const QStringList& groups) {
+            Query(query);
+            QTRY_COMPARE_WITH_TIMEOUT(Names(), names, TIMEOUT_MS);
+            WaitGroups(groups);
+            QCOMPARE(Tabs().first(), QString("Workspace %1").arg(names.size()));
+        };
+        // A substring, in any case.
+        shows("PLAN", {"plan-a.md", "plan-b.txt"}, {"work"});
+        shows("notes", {"Notes.MD", "Notes2.md"}, {"work", "sub"});
+        // The folder is not the name: `sub` is the folder of one file.
+        shows("sub", {}, {});
+        shows("work", {}, {});
+        // A pattern is the whole name: `*.md` ends with .md, `lan*` is not a
+        // start, `plan?a*` has one character in the middle.
+        shows("*.md", {"Notes.MD", "plan-a.md", "Notes2.md"}, {"work", "sub"});
+        shows("lan*", {}, {});
+        shows("plan*", {"plan-a.md", "plan-b.txt"}, {"work"});
+        shows("plan?a*", {"plan-a.md"}, {"work"});
+        shows("plan?", {}, {});
+        // The dot is a dot, not any character.
+        shows("notes.m*", {"Notes.MD"}, {"work"});
+        shows("report*csv", {"report.csv"}, {"work"});
+        shows("report*c.v", {}, {});
+        // The query is trimmed; an empty one shows everything.
+        shows("  plan-b  ", {"plan-b.txt"}, {"work"});
+        shows(
+            "   ",
+            {"Notes.MD", "plan-a.md", "plan-b.txt", "report.csv", "Notes2.md"},
+            {"work", "sub"});
+    }
+
+    // A filter with no match says so, with the words of the query, and the
+    // count of the tab is 0.
+    void AFilterWithNoMatchSaysSo() {
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        Query(" zzz ");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsTabEmpty"), TIMEOUT_MS);
+        QCOMPARE(
+            In("artifactsTabEmpty")->property("text").toString(),
+            QString("No file names match \"zzz\". Esc clears the filter."));
+        QCOMPARE(Tabs().first(), QString("Workspace 0"));
+        QVERIFY(Names().isEmpty());
+        WaitGroups({});
+        QVERIFY(SaveSnapshot(Window(), "no-match"));
+        Query("notes");
+        QVERIFY(SaveSnapshot(Window(), "match"));
+    }
+
+    // A file that the filter hides is not forgotten: the cursor goes to the
+    // first match, and the choice comes back with the empty filter, unless
+    // another file was chosen meanwhile.
+    void TheChoiceThatTheFilterHidesComesBack() {
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        const auto chosen = [&] {
+            return Panel()
+                ->property("selected")
+                .value<QVariantMap>()
+                .value("name")
+                .toString();
+        };
+        Choose("plan-b.txt");
+        Query("notes");
+        QTRY_COMPARE_WITH_TIMEOUT(chosen(), QString("Notes.MD"), TIMEOUT_MS);
+        Query("");
+        QTRY_COMPARE_WITH_TIMEOUT(chosen(), QString("plan-b.txt"), TIMEOUT_MS);
+        // Another file chosen under the filter stays.
+        Query("notes");
+        QTRY_COMPARE_WITH_TIMEOUT(chosen(), QString("Notes.MD"), TIMEOUT_MS);
+        Choose("Notes2.md");
+        Query("");
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        QCOMPARE(chosen(), QString("Notes2.md"));
+    }
+
+    // In the filter: typing filters at once, Esc clears the text and keeps the
+    // keyboard, Esc on the empty field gives it to the list; Down and Enter
+    // give it to the list with the query kept. In the list Esc clears the
+    // query and keeps the cursor.
+    void TheKeysOfTheFilter() {
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        Type("plan");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Names(), (QStringList{"plan-a.md", "plan-b.txt"}), TIMEOUT_MS);
+        // The bare keys of the panel are typed, not run: `-` (zoom out) is
+        // text.
+        Type("-b", "plan-b");
+        QCOMPARE(Panel()->property("query").toString(), QString("plan-b"));
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("query").toString(),
+                                  QString(), TIMEOUT_MS);
+        QCOMPARE(KeyboardIn(), QString("artifactsFilter"));
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsList"),
+                                  TIMEOUT_MS);
+        // Down, then Enter, from the filter with a query.
+        UrlSink sink;
+        for (const Qt::Key key : {Qt::Key_Down, Qt::Key_Return}) {
+            Type("notes");
+            QTest::keyClick(Window(), key);
+            QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsList"),
+                                      TIMEOUT_MS);
+            QCOMPARE(Panel()->property("query").toString(), QString("notes"));
+            QCOMPARE(Names().size(), 2);
+            // Enter did not open the file: that is the key of the list.
+            QVERIFY(sink.Urls.isEmpty());
+            // Esc in the list clears the query and keeps the keyboard there.
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("query").toString(),
+                                      QString(), TIMEOUT_MS);
+            QCOMPARE(KeyboardIn(), QString("artifactsList"));
+            QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        }
+    }
+
+    // artifacts.filter: the real key puts the keyboard in the field with its
+    // text selected, from the list of the panel.
+    void TheFilterKeyFocusesTheField() {
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        Query("pl");
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        Choose("plan-b.txt");
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsList"),
+                                  TIMEOUT_MS);
+        Press(Qt::Key_F, FILTER_MODIFIERS);
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsFilter"),
+                                  TIMEOUT_MS);
+        QCOMPARE(In("artifactsFilter")->property("selectedText").toString(),
+                 QString("pl"));
+    }
+
+    // Tab goes filter, the current tab, the list: one stop on the strip, and
+    // the arrows switch the tab and keep the keyboard on the strip.
+    void TheTabsAreOneStopAndTheArrowsSwitch() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Tabs().size(), 2, TIMEOUT_MS);
+        const auto onTab = [&](const QString& label) {
+            QQuickItem* item = Window()->activeFocusItem();
+            return item != nullptr && item->objectName() == "artifactsTab" &&
+                   item->property("text").toString().startsWith(label);
+        };
+        In("artifactsFilter")->forceActiveFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsFilter"),
+                                  TIMEOUT_MS);
+        // The buttons of the viewer head lie between the filter and the tabs
+        // (the order of the eye); the tabs come before the list.
+        for (int step = 0; step < 6 && !onTab("Workspace"); ++step) {
+            QTest::keyClick(Window(), Qt::Key_Tab);
+            QTRY_VERIFY_WITH_TIMEOUT(KeyboardIn() != "artifactsFilter",
+                                     TIMEOUT_MS);
+        }
+        QVERIFY(onTab("Workspace"));
+        // The other tab is no stop: the next Tab is the list.
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsList"),
+                                  TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(onTab("Workspace"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("agent"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(onTab("Agent"), TIMEOUT_MS);
+        // At the end the arrow stays; Home goes to the first.
+        QTest::keyClick(Window(), Qt::Key_Right);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("workspace"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(onTab("Workspace"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_End);
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("agent"), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Left);
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("workspace"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(onTab("Workspace"), TIMEOUT_MS);
+    }
+
+    // The keyboard on the last tab with Right, or on the first with Left, stays
+    // there and writes nothing to the store.
+    void AnArrowAtTheEndOfTheTabsWritesNothing() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Tabs().size(), 2, TIMEOUT_MS);
+        const auto tabItem = [&](const QString& label) {
+            for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+                if (Panel()->isAncestorOf(item) &&
+                    item->property("text").toString().startsWith(label)) {
+                    return item;
+                }
+            }
+            return static_cast<QQuickItem*>(nullptr);
+        };
+        const auto saves = [&] {
+            return Panel()->property("tabSaves").toInt();
+        };
+        QCOMPARE(saves(), 0);
+        tabItem("Workspace")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(Window(), Qt::Key_Left);
+        QCOMPARE(saves(), 0);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("agent"), TIMEOUT_MS);
+        QCOMPARE(saves(), 1);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        QCOMPARE(TabNow(), QString("agent"));
+        QCOMPARE(saves(), 1);
+        QVERIFY(tabItem("Agent")->hasActiveFocus());
+    }
+
+    // The counts that are announced are those of the query just set: they are
+    // said after the lists are filtered anew.
+    void TheAnnouncementNamesTheCountsOfTheQuery() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Tabs().size(), 2, TIMEOUT_MS);
+        const auto said = [&](const QString& query, const QString& text) {
+            Query(query);
+            QTRY_COMPARE_WITH_TIMEOUT(
+                Panel()->property("announcement").toString(), text, TIMEOUT_MS);
+        };
+        said("md", "1 in Workspace, 1 in Agent");
+        said("c", "1 in Workspace, 0 in Agent");
+        said("", "3 in Workspace, 1 in Agent");
+    }
+
+    // The folder is told by its path, not by its header: the cwd `myproj` and
+    // its subfolder `myproj` are two groups, each with its whole path as the
+    // tooltip.
+    void TwoFoldersWithOneHeaderAreTwoGroups() {
+        WorkName_ = "myproj";
+        QVERIFY(WriteFile(Work("top.md"), MARKDOWN));
+        QVERIFY(WriteFile(Work("myproj/inner.md"), MARKDOWN));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Boot(Files({Entry(Work("top.md"), now),
+                    Entry(Work("myproj/inner.md"), now - 1000)}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        WaitGroups({"myproj", "myproj"});
+        const QVariantMap info = Panel()->property("groupInfo").toMap();
+        QCOMPARE(info.size(), 2);
+        QSet<QString> titles;
+        for (const QVariant& group : info) {
+            titles.insert(group.toMap().value("title").toString());
+        }
+        QCOMPARE(titles,
+                 (QSet<QString>{Canonical(Work()), Canonical(Work("myproj"))}));
+    }
+
+    // With a picture chosen the head keeps `Fit` and `100%` as words, and the
+    // title still has its 80 at the least width of the panel.
+    void ThePictureHeadKeepsTheTitleAtTheLeastWidth() {
+        Boot(Files(Fixture({"a-long-name-of-a-file.md", "b.png"})));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        Choose("b.png");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsFit"), TIMEOUT_MS);
+        Shell_->SetLayout(MakeLayout(false, Window()->width() - 330));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpenIcon"), TIMEOUT_MS);
+        QVERIFY(Shown("artifactsFit"));
+        QVERIFY(Shown("artifactsActualSize"));
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsViewerTitle")->width() >= 80,
+                                 TIMEOUT_MS);
+    }
+
+    // Nothing chosen: the text wraps inside the viewer, a frame off the edge,
+    // at a large font too.
+    void NoFileChosenFitsTheViewerAtALargeFont() {
+        QVERIFY(
+            WriteFile(Dir_->filePath("config/settings.json"),
+                      QJsonDocument(QJsonObject{{"uiFontSize", 26}}).toJson()));
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 5, TIMEOUT_MS);
+        Shell_->SetLayout(MakeLayout(false, Window()->width() - 330));
+        Query("zzz");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsNoChoice"), TIMEOUT_MS);
+        QQuickItem* label = In("artifactsNoChoice");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            label->width(),
+            label->parentItem()->width() - 2 * roost::Theme::panelPadding(),
+            TIMEOUT_MS);
+        // Text.Wrap.
+        QCOMPARE(label->property("wrapMode").toInt(), 4);
+        QVERIFY(SaveSnapshot(Window(), "no-file-chosen-big"));
+    }
+
+    // The tab chosen is kept in the document of the plugin under the id of the
+    // panel; a panel made anew shows it, and the query is not kept.
+    void TheChosenTabIsKept() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Tabs().size(), 2, TIMEOUT_MS);
+        QCOMPARE(SavedTab(), QString());
+        ClickTab("agent");
+        QTRY_COMPARE_WITH_TIMEOUT(SavedTab(), QString("agent"), TIMEOUT_MS);
+        Query("zzz");
+        // The panel goes and comes again: a new one reads the document.
+        LayoutNode only;
+        only.Instance = "list";
+        only.Panel = LIST;
+        Layout alone;
+        alone.Root = std::move(only);
+        Shell_->SetLayout(alone);
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() == nullptr, TIMEOUT_MS);
+        Shell_->SetLayout(MakeLayout(false, 250));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel() != nullptr && Panel()->width() > 300,
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("agent"), TIMEOUT_MS);
+        QCOMPARE(Panel()->property("query").toString(), QString());
+    }
+
+    // The buttons with words are pictures when the title would be left with
+    // less than 80; with room they have their words.
+    void TheViewerButtonsAreIconsWhenTheHeadIsNarrow() {
+        Boot(Files(Fixture({"a-long-name-of-a-file.md", "b.png"})));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        // A picture: `Fit` and `100%` are in the head too.
+        Choose("b.png");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsFit"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpen"), TIMEOUT_MS);
+        QVERIFY(Shown("artifactsReveal"));
+        QVERIFY(!Shown("artifactsOpenIcon"));
+        QVERIFY(!Shown("artifactsRevealIcon"));
+        // The head with the words would leave the title 44: below 80, so the
+        // buttons are pictures, though the title is not yet squeezed to
+        // nothing.
+        const double words =
+            In("artifactsViewerHead")->property("wordsWidth").toDouble();
+        const double list = Panel()->property("listWidth").toDouble();
+        QVERIFY(words > 0 && list > 0);
+        Shell_->SetLayout(
+            MakeLayout(false, Window()->width() - int(list + 1 + words + 72)));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpenIcon"), TIMEOUT_MS);
+        QVERIFY(!Shown("artifactsOpen"));
+        // With the words 80 would be there: a head 40 wider keeps them.
+        Shell_->SetLayout(
+            MakeLayout(false, Window()->width() - int(list + 1 + words + 128)));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpen"), TIMEOUT_MS);
+        QVERIFY(!Shown("artifactsOpenIcon"));
+        // The slot of the list is wide: the panel is left with its least.
+        Shell_->SetLayout(MakeLayout(false, Window()->width() - 330));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpenIcon"), TIMEOUT_MS);
+        QVERIFY(Shown("artifactsRevealIcon"));
+        QVERIFY(!Shown("artifactsOpen"));
+        QVERIFY(!Shown("artifactsReveal"));
+        // The title keeps its 80.
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsViewerTitle")->width() >= 80,
+                                 TIMEOUT_MS);
+        // The icon does what the word did.
+        UrlSink sink;
+        QQuickItem* icon = In("artifactsRevealIcon");
+        const QPointF center =
+            icon->mapToScene(QPointF(icon->width() / 2, icon->height() / 2));
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                          center.toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(sink.Urls, (QStringList{Canonical(Work())}),
+                                  TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "narrow-head"));
+    }
+
+    // Pictures of the Files tabs, the groups and the filter in
+    // ROOST_TEST_SNAPSHOTS, for a person to look at; nothing is checked.
+    void PicturesOfTheFilesTabs_data() {
+        QTest::addColumn<QString>("look");
+        QTest::newRow("light") << QString("light");
+        QTest::newRow("dark") << QString("dark");
+        QTest::newRow("bigfont") << QString("bigfont");
+    }
+    void PicturesOfTheFilesTabs() {
+        QFETCH(QString, look);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (look == "dark") {
+            const QByteArray dark = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38", "promptBackground": "#1c2f4d",
+    "controlBorder": "#6b7a89", "divider": "#2b3540",
+    "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
+            QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), dark));
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (look == "bigfont") {
+            settings["uiFontSize"] = 26;
+        }
+        QVERIFY(WriteFile(Dir_->filePath("config/settings.json"),
+                          QJsonDocument(settings).toJson()));
+        WorkName_ = "roost";
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray list;
+        int age = 0;
+        const QString job = Dir_->filePath("home/.claude/jobs/" + ONE);
+        const auto add = [&](const QString& path, const QByteArray& content,
+                             bool plan = false) {
+            if (path.endsWith(".png")) {
+                QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+                QVERIFY(SavePicture(path, 480, 300));
+            } else {
+                QVERIFY(WriteFile(path, content));
+            }
+            list.append(Entry(path, now - 1000 * 60 * 7 * age++, plan,
+                              path.startsWith(job + "/")
+                                  ? path.mid(int(job.size()) + 1)
+                                  : QString()));
+        };
+        add(job + "/plan.md", MARKDOWN);
+        add(job + "/tmp/shots/chart.png", {});
+        add(Work("docs/design/06-panels.md"), MARKDOWN);
+        add(Work("docs/design/18-style.md"), MARKDOWN);
+        add(job + "/tmp/shots/diagram.png", {});
+        add(Dir_->filePath("home/.claude/plans/sorted-hopping-quokka.md"),
+            MARKDOWN, true);
+        add(Work("docs/design/21-ui.md"), MARKDOWN);
+        add(Work(".claude/rules/ux.md"), MARKDOWN);
+        add(Work("docs/design/19-ux.md"), MARKDOWN);
+        add(Work("CLAUDE.md"), MARKDOWN);
+        add(Work("build/dev/Testing/Temporary/LastTestsFailed.log"), LOG_TEXT);
+        add(Work("docs/design/16-keymap.md"), MARKDOWN);
+        add(job + "/tmp/shots/notes.txt", LOG_TEXT);
+        Boot(Files(list));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Window()->resize(1040, 720);
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("files").toList().size(),
+                                  list.size(), TIMEOUT_MS);
+        const auto shot = [&](const QString& step) {
+            NextFrame();
+            NextFrame();
+            QVERIFY(SaveSnapshot(Window(), look + "-" + step));
+        };
+        In("artifactsList")->forceActiveFocus(Qt::TabFocusReason);
+        shot("1-workspace");
+        ClickTab("agent");
+        shot("2-agent");
+        ClickTab("workspace");
+        Query("ux");
+        In("artifactsFilter")->forceActiveFocus(Qt::TabFocusReason);
+        shot("3-filter-hit");
+        Query("*.png");
+        shot("4-filter-miss");
+        Query("design");
+        for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+            if (Panel()->isAncestorOf(item) &&
+                item->property("text").toString().startsWith("Workspace")) {
+                item->forceActiveFocus(Qt::TabFocusReason);
+            }
+        }
+        shot("6-tab-focus");
+        In("artifactsList")->forceActiveFocus(Qt::TabFocusReason);
+        // The panel near its least width.
+        Window()->resize(240 + 420, Window()->height());
+        shot("5-narrow");
+        // The least width of the panel, with the keyboard on a tab.
+        Window()->resize(240 + 330, Window()->height());
+        for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+            if (Panel()->isAncestorOf(item) &&
+                item->property("text").toString().startsWith("Agent")) {
+                item->forceActiveFocus(Qt::TabFocusReason);
+            }
+        }
+        shot("7-least-tab-focus");
+    }
+
     // Pictures of the panel in ROOST_TEST_SNAPSHOTS, for a person to look at;
     // without it nothing is saved.
     void PicturesOfTheViewers() {
@@ -904,12 +1625,19 @@ private slots:
             return;
         }
         Open();
-        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 7, TIMEOUT_MS);
-        for (const auto& [name, step] :
-             {std::pair{"plan-b.md", "plan"}, std::pair{"chart.png", "image"},
-              std::pair{"summary.md", "markdown"},
-              std::pair{"build.log", "text"},
-              std::pair{"page.html", "external"}}) {
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 6, TIMEOUT_MS);
+        ClickTab("agent");
+        QTRY_COMPARE_WITH_TIMEOUT(Names(), (QStringList{"plan-b.md"}),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Kind(), QString("markdown"), TIMEOUT_MS);
+        NextFrame();
+        QVERIFY(SaveSnapshot(Window(), "plan"));
+        ClickTab("workspace");
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 6, TIMEOUT_MS);
+        for (const auto& [name, step] : {std::pair{"chart.png", "image"},
+                                         std::pair{"summary.md", "markdown"},
+                                         std::pair{"build.log", "text"},
+                                         std::pair{"page.html", "external"}}) {
             Choose(name);
             QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("viewNote").toString(),
                                       QString(), TIMEOUT_MS);
