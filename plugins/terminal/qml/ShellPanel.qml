@@ -19,7 +19,7 @@ FocusScope {
     property var panelState: ({})
 
     readonly property real minimumWidth: 200
-    readonly property real minimumHeight: 3 * view.lineHeight + 1
+    readonly property real minimumHeight: 3 * view.lineHeight
 
     // The header of the layout shows these.
     readonly property string panelTitle: view.terminal.title !== "" ? view.terminal.title : "Shell"

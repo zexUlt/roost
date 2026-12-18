@@ -669,8 +669,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(ShellsRunning(), 1, TIMEOUT_MS);
     }
 
-    // A shell that exits with a code stays with its exit line; Enter starts a
-    // new one in the same directory. Kill asks, then the line says it.
     // The title, the directory and Kill are in the header of the layout; the
     // head of the view is not drawn, and the header takes nothing from the
     // keyboard.
@@ -713,7 +711,9 @@ private slots:
         QVERIFY(!ShellChildVisible(FIRST, "shellHide"));
         // The terminal starts under the header, with no head of its own.
         QVERIFY(SceneRect(ShellTerminal(FIRST)).top() >=
-                SceneRect(InHeader(FIRST, "panelHeaderTitle")).bottom());
+                SceneRect(SlotByInstance(FIRST)->findChild<QQuickItem*>(
+                              "panelHeader"))
+                    .bottom());
         // The button takes no keyboard: after the question is closed (Esc)
         // the terminal has it.
         ShellTerminal(FIRST)->forceActiveFocus();
@@ -728,6 +728,8 @@ private slots:
         QCOMPARE(ShellsRunning(), 1);
     }
 
+    // A shell that exits with a code stays with its exit line; Enter starts a
+    // new one in the same directory. Kill asks, then the line says it.
     void TheExitLineAndKillAreTheOnesOfTheShellArea() {
         BootWindow();
         if (QTest::currentTestFailed()) {
