@@ -412,14 +412,16 @@ private:
                                                             slot->height() / 2))
                                        .toPoint());
         QTRY_VERIFY_WITH_TIMEOUT(close->isVisible(), TIMEOUT_MS);
-        const QRectF button = pulls->mapRectToScene(
-            QRectF(0, 0, pulls->width(), pulls->height()));
-        const QRectF cross = close->mapRectToScene(
-            QRectF(0, 0, close->width(), close->height()));
-        QVERIFY2(
-            button.right() < cross.left(),
-            qPrintable(
-                QStringLiteral("%1 %2").arg(button.right()).arg(cross.left())));
+        // The button may still be settling (full to compact by the room).
+        const auto gap = [&] {
+            return close->mapToScene(QPointF(0, 0)).x() -
+                   pulls
+                       ->mapRectToScene(
+                           QRectF(0, 0, pulls->width(), pulls->height()))
+                       .right();
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(gap() > 0, qPrintable(QString::number(gap())),
+                                  TIMEOUT_MS);
     }
 
     // A click in the middle of the item once it is laid out: a button of a
