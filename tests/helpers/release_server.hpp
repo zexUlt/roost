@@ -48,6 +48,9 @@ public:
         bool Hold = false;
         // Extra header lines, each ending in "\r\n".
         QByteArray Headers;
+        // Promise more bytes than the body has and close: a transfer cut after
+        // the head.
+        bool Cut = false;
 
         // What the REST API answers an IP whose limit is used up.
         static Route RateLimited(int status = 403) {
@@ -63,6 +66,9 @@ public:
         }
         static Route Failing(int status, const QByteArray& body) {
             return Route{status, body, {}, false, {}};
+        }
+        static Route Cutting(const QByteArray& body) {
+            return Route{200, body, {}, false, {}, true};
         }
         static Route Redirecting(const QByteArray& location) {
             return Route{302, {}, location, false, {}};
