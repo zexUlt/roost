@@ -32,12 +32,28 @@ Item {
     readonly property string subtitle: root.read("panelSubtitle")
     readonly property bool active: root.slot.hovered || root.slot.activeFocus || root.slot.headerMenuOpen
 
-    readonly property int leftPadding: 20
-    readonly property int titleMinimum: 80
+    // The control before the title (`panelLeading`), or null. It stands on
+    // `panelPadding`; the title starts 6 after its icon (not after the square
+    // it sits in), else 20 from the edge.
+    readonly property Item leading: {
+        const item = root.panel !== null ? root.panel["panelLeading"] : null;
+        return item instanceof Item ? item : null;
+    }
+    readonly property real leadingIcon: root.leading !== null && typeof root.leading["iconSize"] === "number" ? root.leading["iconSize"] : 16
+    readonly property int leftPadding: root.leading !== null ? Math.round(Roost.theme.panelPadding + (root.leading.implicitWidth + root.leadingIcon) / 2 + 6) : 20
+    // The least room of the title: 80, or what the panel asks for with
+    // `panelTitleMinimum` (a number) so that its own titles stay whole.
+    readonly property int titleMinimum: {
+        const wanted = root.panel !== null ? root.panel["panelTitleMinimum"] : undefined;
+        return typeof wanted === "number" && Number.isFinite(wanted) ? Math.max(80, Math.ceil(wanted)) : 80;
+    }
     readonly property int buttonStep: Roost.theme.iconButtonSize + Roost.theme.spaceSmall
     // The room of the buttons of the layout: links, Split with…, the menu and
-    // the close; the narrow header has the last two.
-    readonly property int fullButtonsWidth: 4 * Roost.theme.iconButtonSize + 3 * Roost.theme.spaceSmall
+    // the close; the narrow header has the last two. A panel with no inputs
+    // has no place for the links button, so that its own controls stand right
+    // before the others.
+    readonly property int linksStep: root.hasInputs ? root.buttonStep : 0
+    readonly property int fullButtonsWidth: 3 * Roost.theme.iconButtonSize + 2 * Roost.theme.spaceSmall + root.linksStep
     readonly property int narrowButtonsWidth: 2 * Roost.theme.iconButtonSize + Roost.theme.spaceSmall
     readonly property real fixedWidth: root.leftPadding + root.titleMinimum + Roost.theme.panelGap + Roost.theme.space
     // The controls of the shown panel (`panelControls`), or null, and the room
@@ -85,8 +101,16 @@ Item {
     // panel is shown; the previous ones are let go, unless another header took
     // them (a slot that a new one has displaced).
     property Item adopted: null
+    property Item adoptedLeading: null
 
     function adopt() {
+        if (root.adoptedLeading !== null && root.adoptedLeading !== root.leading && root.adoptedLeading.parent === leadingHolder) {
+            root.adoptedLeading.parent = null;
+        }
+        root.adoptedLeading = root.leading;
+        if (root.leading !== null) {
+            root.leading.parent = leadingHolder;
+        }
         if (root.adopted !== null && root.adopted !== root.controls && root.adopted.parent === holder) {
             root.adopted.parent = null;
         }
@@ -104,6 +128,7 @@ Item {
     }
 
     onControlsChanged: adopt()
+    onLeadingChanged: adopt()
     onControlsRoomChanged: writeRoom()
     onPanelChanged: writeRoom()
     Component.onCompleted: {
@@ -115,6 +140,30 @@ Item {
         const value = root.panel !== null ? root.panel[name] : undefined;
         // One line, as the sessions list shows a title (SessionsPanel.oneLine).
         return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ") : "";
+    }
+
+    // The leading control of the panel, on the title line.
+    Item {
+        id: leadingHolder
+
+        x: Roost.theme.panelPadding
+        y: root.titleTop + Math.round((titleLabel.implicitHeight - height) / 2)
+        width: root.leading !== null ? root.leading.implicitWidth : 0
+        height: root.leading !== null ? root.leading.implicitHeight : 0
+
+        Binding {
+            target: root.leading
+            property: "width"
+            value: leadingHolder.width
+            when: root.leading !== null
+        }
+
+        Binding {
+            target: root.leading
+            property: "height"
+            value: leadingHolder.height
+            when: root.leading !== null
+        }
     }
 
     RowLayout {
@@ -233,7 +282,7 @@ Item {
                 // The menu of the panel types, under the button.
                 RoostIconButton {
                     objectName: "panelSplit"
-                    x: root.buttonStep
+                    x: root.linksStep
                     visible: !root.narrow && root.active
                     focusPolicy: Qt.NoFocus
                     tip: "Split with…"
@@ -244,7 +293,7 @@ Item {
 
                 RoostIconButton {
                     objectName: "panelMenuButton"
-                    x: root.narrow ? 0 : 2 * root.buttonStep
+                    x: root.narrow ? 0 : root.linksStep + root.buttonStep
                     visible: root.active
                     focusPolicy: Qt.NoFocus
                     tip: "Panel menu"
@@ -257,7 +306,7 @@ Item {
                 // panel cannot be closed: the button is off).
                 RoostIconButton {
                     objectName: "panelClose"
-                    x: root.narrow ? root.buttonStep : 3 * root.buttonStep
+                    x: root.narrow ? root.buttonStep : root.linksStep + 2 * root.buttonStep
                     visible: root.active
                     enabled: root.slot.canClose
                     focusPolicy: Qt.NoFocus

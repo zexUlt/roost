@@ -12,8 +12,9 @@ import RoostSessions
 // writes the session under the cursor to `selected`, the output of the panel;
 // Enter on a folded header unfolds it. Moving does not change `selected`:
 // opening a session is not free. A tap on a header folds or unfolds it. The
-// head shows the title (Sessions, or Archive), the button "+ New", the search
-// field and the tabs with their counts.
+// header of the layout shows the title (Sessions, or Archive), the button of
+// the lists and the button "New session"; the head of the panel has the tabs
+// with their counts.
 //
 // The keys of the list are commands (plugin.json of `sessions` and of `claude`,
 // mostly `when: "sessions.list"`), so that the keymap table owns the keys, the
@@ -26,7 +27,7 @@ import RoostSessions
 // keys from the table. Only Enter and Esc are the panel's own keys. The
 // command `sessions.search` is run by the window too (LayoutView.qml): it opens
 // the command palette on the sessions, which is the search of the list (the list
-// has no search field of its own). "+ New" opens the form of a new
+// has no search field of its own). "New session" opens the form of a new
 // session in place of the list: a task, a name and a category; its draft lives
 // in the panel. The commands of the agent of the session (`<agent>.<verb>`,
 // Roost.commands) that cannot be taken back (remove, respawn, respawn all and
@@ -41,17 +42,101 @@ FocusScope {
     // A SessionRef, {agent, id}, or null; the output of the panel.
     property var selected: null
 
-    // The narrowest the window may make the list: the width its rows and head
-    // are laid out for (the shell reads it, and `<` stops at it too).
-    // Not less than the wider of the two titles needs beside "+ New" (the
-    // window does not resize when the view changes; the metrics of a platform
-    // differ: on Linux "Sessions" is a pixel wider than 200 leaves it, #692).
-    // The button of the lists takes its width and a gap before the title.
-    readonly property real minimumWidth: Math.max(200, Math.ceil(titleColumn.x + Math.max(title.implicitWidth, otherTitle.implicitWidth) + 8 + newButton.width + Roost.theme.panelCloseReserve))
+    // The narrowest the window may make the list: the width its rows and chips
+    // are laid out for (the shell reads it, and `<` stops at it too). The
+    // header of the layout counts its own width (the toggle, the title, the
+    // button, the menu and the close) on top of this.
+    readonly property real minimumWidth: 200
 
-    // The lowest it may be: the head whole with room below it, so that the
-    // head is never cut by the panel (#698).
+    // The lowest it may be: the chips whole with room below them, so that
+    // they are never cut by the panel (#698). The header is not counted here.
     readonly property real minimumHeight: head.implicitHeight + 2 * Roost.theme.panelPadding
+
+    // The header of the layout (PanelHeader.qml) shows these: the title, the
+    // button that hides the lists before it (the arrow back to the list while
+    // the form is open), and "New session" at the right end (not while the
+    // form is open). Both places count their width always, so that the least
+    // width of the panel does not depend on the view.
+    readonly property string panelTitle: root.newOpen ? "New session" : sessionsList.viewArchive ? "Archive" : "Sessions"
+
+    // The widest of the titles in the font of the header, so that none is
+    // elided at the least width and the least width does not depend on the view.
+    readonly property real panelTitleMinimum: Math.max(titleSessions.advanceWidth, titleArchive.advanceWidth, titleNew.advanceWidth)
+
+    TextMetrics {
+        id: titleSessions
+
+        font: Roost.theme.headingFont
+        text: "Sessions"
+    }
+
+    TextMetrics {
+        id: titleArchive
+
+        font: Roost.theme.headingFont
+        text: "Archive"
+    }
+
+    TextMetrics {
+        id: titleNew
+
+        font: Roost.theme.headingFont
+        text: "New session"
+    }
+
+    property Item panelLeading: Item {
+        implicitWidth: Math.max(listsToggle.implicitWidth, newBack.implicitWidth)
+        implicitHeight: Math.max(listsToggle.implicitHeight, newBack.implicitHeight)
+
+        ListsToggle {
+            id: listsToggle
+
+            objectName: "listsButton"
+            anchors.centerIn: parent
+            visible: !root.newOpen
+        }
+
+        // Cancel of the form, as Esc: the draft goes, the list has the keyboard.
+        RoostIconButton {
+            id: newBack
+
+            objectName: "sessionsNewBack"
+            anchors.centerIn: parent
+            visible: root.newOpen
+            implicitWidth: Roost.theme.controlHeight
+            minHeight: Roost.theme.controlHeight
+            focusPolicy: Qt.TabFocus
+            tip: "Back to the list"
+            KeyNavigation.tab: newTaskField
+            KeyNavigation.backtab: newCreate
+            Keys.onEscapePressed: root.closeNewForm()
+            onClicked: root.closeNewForm()
+            // Tabler Icons, icons/outline/arrow-left.svg (THIRD_PARTY_LICENSES).
+            paths: '<path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>'
+        }
+    }
+
+    property Item panelControls: Item {
+        implicitWidth: newButton.implicitWidth
+        implicitHeight: newButton.implicitHeight
+
+        RoostIconButton {
+            id: newButton
+
+            objectName: "sessionsNewButton"
+            visible: !root.newOpen
+            variant: "primary"
+            focusPolicy: Qt.NoFocus
+            tip: "New session"
+            key: {
+                Roost.keymapRevision;
+                return Roost.keyOf("sessions.newSession");
+            }
+            // Tabler Icons, icons/outline/plus.svg (THIRD_PARTY_LICENSES).
+            paths: '<path d="M12 5l0 14"/><path d="M5 12l14 0"/>'
+            onClicked: root.openNewForm()
+        }
+    }
 
     // The view of the list, for the titles of the window's menu items of
     // sessions.toggleCompact and sessions.toggleArchive (they say what the
@@ -656,7 +741,7 @@ FocusScope {
         updateDrop();
     }
 
-    // The form of a new session ("+ New"), shown in place of the list. Its
+    // The form of a new session ("New session"), shown in place of the list. Its
     // draft is kept here, in the panel, while the form is open, whatever
     // takes the keyboard: Cancel, Esc and Create end it.
     property bool newOpen: false
@@ -2347,8 +2432,8 @@ FocusScope {
         }
     }
 
-    // The head: the title and "+ New", and the filter chips with the counts of
-    // the view.
+    // The head: the filter chips with the counts of the view. The title, the
+    // button of the lists and "New session" are in the header of the layout.
     Column {
         id: head
 
@@ -2359,70 +2444,6 @@ FocusScope {
         visible: !root.newOpen
         // The rows are cut at the panel edge, not drawn over its neighbour.
         clip: true
-
-        // 76 high, or as high as the title's line with the padding above and below
-        // when a large font of the interface needs more (as the head of the
-        // terminal).
-        Item {
-            width: parent.width
-            height: Math.max(76, titleColumn.height + 2 * Roost.theme.panelPadding)
-
-            // Hides the session lists of the window; the strip they collapse
-            // into has the same button to show them.
-            ListsToggle {
-                id: listsToggle
-
-                objectName: "listsButton"
-                x: Roost.theme.panelPadding
-                anchors.verticalCenter: parent.verticalCenter
-            }
-
-            Column {
-                id: titleColumn
-
-                objectName: "sessionsTitleColumn"
-                // 6 from the icon (not from the square it sits in), as the
-                // words after the icon of a head button in the terminal head.
-                x: listsToggle.x + (listsToggle.width + listsToggle.iconSize) / 2 + 6
-                anchors.verticalCenter: parent.verticalCenter
-                // The title takes what the button leaves.
-                width: Math.min(title.implicitWidth, Math.max(0, newButton.x - 8 - x))
-
-                Label {
-                    id: title
-
-                    objectName: "sessionsTitle"
-                    width: parent.width
-                    elide: Text.ElideRight
-                    color: root.textColor
-                    font: Roost.theme.titleFont
-                    text: sessionsList.viewArchive ? "Archive" : "Sessions"
-                }
-            }
-
-            // The other title, to measure it as the real title is laid out
-            // (the minimum width holds both).
-            Label {
-                id: otherTitle
-
-                visible: false
-                font: Roost.theme.titleFont
-                text: sessionsList.viewArchive ? "Sessions" : "Archive"
-            }
-
-            RoostButton {
-                id: newButton
-
-                objectName: "sessionsNewButton"
-                variant: "primary"
-                anchors.right: parent.right
-                // Before the close button of the layout, not under it.
-                anchors.rightMargin: Roost.theme.panelCloseReserve
-                anchors.verticalCenter: parent.verticalCenter
-                text: "+ New"
-                onClicked: root.openNewForm()
-            }
-        }
 
         // The current chip and the open title are DemiBold: `font:` cannot be
         // combined with `font.weight:` on one item, and a Control around them
@@ -3331,7 +3352,7 @@ FocusScope {
     }
 
     // The form of a new session, in place of the head and the list. Tab and
-    // Shift+Tab walk its controls; Esc, or the link back, cancels it. The
+    // Shift+Tab walk its controls; Esc, or the arrow back in the header, cancels it. The
     // draft is kept in `draft*` of the panel.
     FocusScope {
         id: newForm
@@ -3392,47 +3413,11 @@ FocusScope {
                 width: newScroll.width
                 height: newFields.y + newFields.height + 20
 
-                RoostButton {
-                    id: newBack
-
-                    variant: "link"
-                    objectName: "sessionsNewBack"
-                    x: 16
-                    y: 18
-                    leftPadding: Roost.theme.spaceSmall + 16 + Roost.theme.spaceSmall
-                    text: "Sessions"
-                    KeyNavigation.tab: newTaskField
-                    KeyNavigation.backtab: newCreate
-                    onClicked: root.closeNewForm()
-
-                    // Tabler Icons, icons/outline/arrow-left.svg (THIRD_PARTY_LICENSES).
-                    Icon {
-                        objectName: "sessionsNewBackIcon"
-                        x: 4
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: parent.hovered ? Roost.theme.text : Roost.theme.textSecondary
-                        paths: '<path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>'
-                    }
-                }
-
-                Label {
-                    id: newTitle
-
-                    objectName: "sessionsNewTitle"
-                    x: 20
-                    anchors.top: newBack.bottom
-                    anchors.topMargin: 16
-                    color: root.textColor
-                    font: Roost.theme.titleFont
-                    text: "New session"
-                }
-
                 Column {
                     id: newFields
 
                     x: 20
-                    anchors.top: newTitle.bottom
-                    anchors.topMargin: 20
+                    y: 8
                     width: parent.width - 40
                     spacing: Roost.theme.space
 

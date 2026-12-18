@@ -99,7 +99,10 @@ private:
     }
 
     QString Title() {
-        return Part("sessionsTitle")->property("text").toString();
+        return Slot(LIST)
+            ->findChild<QQuickItem*>("panelHeaderTitle")
+            ->property("text")
+            .toString();
     }
 
     // The items below `item` with the object name, by their visual parents:
@@ -145,7 +148,7 @@ private:
     int ListWidth() { return static_cast<int>(Slot(LIST)->width()); }
 
     // The list's least width as the panel declares it: it grows with the font.
-    int WidthMin() { return PanelOf(LIST)->property("minimumWidth").toInt(); }
+    int WidthMin() { return Slot(LIST)->property("minimumWidth").toInt(); }
     // The part of the row's delegate, whatever the row; null if it is not made.
     QQuickItem* InRow(int viewRow, const QString& name) {
         QQuickItem* item = ViewItem(viewRow);
@@ -1448,8 +1451,8 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), WidthMin(), TIMEOUT_MS);
 
-        // Whatever is drawn in the head stays inside the panel: the button
-        // and the tabs fit.
+        // Whatever is drawn in the header and the head stays inside the panel:
+        // the button, the title and the tabs fit.
         const qreal panel = PanelOf(LIST)->width();
         QCOMPARE(panel, static_cast<qreal>(WidthMin()));
         const auto right = [&](QQuickItem* item) {
@@ -1458,7 +1461,8 @@ private slots:
         };
         QVERIFY(right(Part("sessionsNewButton")) <= panel);
         QVERIFY(Part("sessionsHead")->clip());
-        QVERIFY(right(Part("sessionsTitle")) <= panel);
+        QVERIFY(right(Slot(LIST)->findChild<QQuickItem*>("panelHeaderTitle")) <=
+                panel);
         QCOMPARE(TabItems().size(), 3);
         for (QQuickItem* tab : TabItems()) {
             QVERIFY2(right(tab) <= panel,

@@ -336,7 +336,7 @@ private:
                 .toPoint());
     }
 
-    // "+ New", then waits until the task has the keyboard.
+    // The `+` button, then waits until the task has the keyboard.
     void OpenForm() {
         if (!FormOpen()) {
             Click(Part("sessionsNewButton"));

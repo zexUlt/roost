@@ -775,12 +775,12 @@ private slots:
     }
 
     // The width the layout stores for the second list (230 by default), or the
-    // least width it declares when that is more (it grows with the font, and
-    // with the room the close button of the panel takes in its head).
+    // least width of its slot when that is more (the panel's own and the
+    // header's; it grows with the font).
     double StoredOrLeast(double stored = 230.0) {
         return std::max(
             stored,
-            PanelByInstance("list2")->property("minimumWidth").toDouble());
+            SlotByInstance("list2")->property("minimumWidth").toDouble());
     }
 
     void ADragWhenNoShownChildFillsKeepsTheSizeOfTheOneThatTakesTheRoom() {

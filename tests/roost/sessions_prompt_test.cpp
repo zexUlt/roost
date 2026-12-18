@@ -95,7 +95,10 @@ private:
     QString TabNow() { return List()->property("tab").toString(); }
 
     QString Title() {
-        return Part("sessionsTitle")->property("text").toString();
+        return Slot(LIST)
+            ->findChild<QQuickItem*>("panelHeaderTitle")
+            ->property("text")
+            .toString();
     }
 
     bool HelpOpen() { return PanelOf(LIST)->property("helpOpen").toBool(); }

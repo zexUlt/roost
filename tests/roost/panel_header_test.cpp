@@ -22,6 +22,7 @@
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
 #include "helpers/snapshot.hpp"
+#include "qml_api/theme.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -366,6 +367,101 @@ private:
                                       "M3 3l18 18") == !linked;
     }
 
+    // The header of the list and its parts: see the cases below.
+    void VerifyTheHeaderOfTheList() {
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const slot = SlotByInstance("list");
+        QQuickItem* const header = slot->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr && header->isVisible());
+        QQuickItem* const title = InHeader("list", "panelHeaderTitle");
+        QVERIFY(title != nullptr);
+        QCOMPARE(title->property("text").toString(), QString("Sessions"));
+        QQuickItem* const panel = PanelByInstance("list");
+        const auto under = [](QQuickItem* item, const QQuickItem* top) {
+            for (; item != nullptr; item = item->parentItem()) {
+                if (item == top) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QQuickItem* const toggle = panel->findChild<QQuickItem*>("listsButton");
+        QQuickItem* const create =
+            panel->findChild<QQuickItem*>("sessionsNewButton");
+        QVERIFY(toggle != nullptr && create != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(under(toggle, header) && under(create, header),
+                                 TIMEOUT_MS);
+        QVERIFY(toggle != nullptr &&
+                toggle->property("focusPolicy").toInt() == Qt::TabFocus);
+        QVERIFY(create != nullptr &&
+                create->property("focusPolicy").toInt() == Qt::NoFocus);
+        QVERIFY(create != nullptr &&
+                create->property("tip").toString() == "New session");
+        // The toggle, the title, the button, the buttons of the layout.
+        const auto at = [&](QQuickItem* item) {
+            return item->mapToItem(header, QPointF(0, 0)).x();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            at(toggle) < at(title) &&
+                at(title) + title->width() <= at(create) &&
+                at(create) + create->width() <=
+                    at(InHeader("list", "panelMenuButton")),
+            TIMEOUT_MS);
+        // The head has the chips, and the body of the panel starts under the
+        // header.
+        QQuickItem* const head = panel->findChild<QQuickItem*>("sessionsHead");
+        QVERIFY(head != nullptr);
+        QVERIFY(!under(toggle, head) && !under(create, head));
+        QCOMPARE(panel->mapToItem(slot, QPointF(0, 0)).y(), header->height());
+        QVERIFY(SaveSnapshot(Window(), "list"));
+
+        // The button stands right before the buttons of the layout that the
+        // panel shows (it has no inputs: no place for the links button), and
+        // the title takes the width that is left.
+        QVERIFY(HoverOn("list"));
+        QQuickItem* const split = InHeader("list", "panelSplit");
+        QVERIFY(split != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            at(split) - (at(create) + create->width()) == Theme::panelGap(),
+            TIMEOUT_MS);
+        const qreal minimum = slot->property("minimumWidth").toReal();
+        const qreal toggleAt = at(toggle);
+
+        // With the form open the header says New session and has the arrow
+        // back in the place of the toggle; the slot is as wide at least.
+        QVERIFY(panel->setProperty("newOpen", true));
+        QTRY_VERIFY_WITH_TIMEOUT(!create->isVisible(), TIMEOUT_MS);
+        QVERIFY(title->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(title->property("text").toString(),
+                                  QString("New session"), TIMEOUT_MS);
+        QQuickItem* const back =
+            panel->findChild<QQuickItem*>("sessionsNewBack");
+        QVERIFY(back != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            back->isVisible() && under(back, header) && !toggle->isVisible(),
+            TIMEOUT_MS);
+        QCOMPARE(back->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::TabFocus));
+        QCOMPARE(back->property("tip").toString(), QString("Back to the list"));
+        QCOMPARE(at(back), toggleAt);
+        QCOMPARE(slot->property("minimumWidth").toReal(), minimum);
+        // The form has neither its own link back nor its own heading.
+        QVERIFY(panel->findChild<QQuickItem*>("sessionsNewTitle") == nullptr);
+        QVERIFY(SaveSnapshot(Window(), "list-form"));
+
+        // The arrow closes the form, and the list is as it was.
+        Click(back, Window());
+        QTRY_VERIFY_WITH_TIMEOUT(!panel->property("newOpen").toBool(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            create->isVisible() && toggle->isVisible() && !back->isVisible(),
+            TIMEOUT_MS);
+        QCOMPARE(title->property("text").toString(), QString("Sessions"));
+        QCOMPARE(slot->property("minimumWidth").toReal(), minimum);
+    }
+
 private slots:
     void init() {
         Prepare();
@@ -407,13 +503,13 @@ private slots:
         // The slot's minimum is the panel's and the header's.
         QCOMPARE(slot->property("minimumHeight").toReal(),
                  panel->property("minimumHeight").toReal() + header->height());
-        // The list has no `panelTitle`: no header, the body is the slot.
+        // The list has a `panelTitle` too: the header, and the body under it.
         QQuickItem* const list = SlotByInstance("list");
         QQuickItem* const listHeader =
             list->findChild<QQuickItem*>("panelHeader");
-        QVERIFY(listHeader == nullptr || !listHeader->isVisible());
+        QVERIFY(listHeader != nullptr && listHeader->isVisible());
         QCOMPARE(PanelByInstance("list")->mapToItem(list, QPointF(0, 0)).y(),
-                 0.0);
+                 listHeader->height());
         QQuickItem* const corner = [&]() -> QQuickItem* {
             for (QQuickItem* item : slot->parentItem()->childItems()) {
                 if (item->objectName() == QLatin1String("panelClose")) {
@@ -426,6 +522,103 @@ private slots:
         QVERIFY(corner != nullptr);
         QVERIFY(HoverOn("artifacts"));
         QVERIFY(!corner->isVisible());
+    }
+
+    // The header of the list: its title, the lists toggle before it and the
+    // New session button after it; only the chips stay in `sessionsHead`. The
+    // button is not there while the form is open.
+    void TheHeaderOfTheListHasTheToggleTheTitleAndTheNewButton() {
+        BootArtifacts();
+        VerifyTheHeaderOfTheList();
+    }
+
+    void TheHeaderOfTheListInTheDarkTheme() {
+        BootArtifacts(true);
+        VerifyTheHeaderOfTheList();
+    }
+
+    // At its least width, the list asks of the layout.
+    void TheHeaderOfTheListAtTheLeastWidth() {
+        Layout layout = ListAndArtifacts();
+        layout.Root.Sizes = {LayoutSize::Px(100), LayoutSize::Rest()};
+        BootArtifacts(false, layout);
+        VerifyTheHeaderOfTheList();
+    }
+
+    // At the least width, each title of the list is whole in the header, in the
+    // font of the interface that is set (the width is not a number of pixels).
+    void TheTitlesOfTheListAreWholeAtTheLeastWidth_data() {
+        QTest::addColumn<int>("fontSize");
+        QTest::newRow("light") << 0;
+        QTest::newRow("large") << 36;
+    }
+
+    void TheTitlesOfTheListAreWholeAtTheLeastWidth() {
+        QFETCH(int, fontSize);
+        Layout layout = ListAndArtifacts();
+        layout.Root.Sizes = {LayoutSize::Px(100), LayoutSize::Rest()};
+        BootArtifacts(false, layout);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (fontSize > 0) {
+            const QFuture<rpc::Result> set =
+                Api_->Store().Set(QStringLiteral("settings"),
+                                  QJsonObject{{"uiFontSize", fontSize}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
+        QQuickItem* const slot = SlotByInstance("list");
+        QQuickItem* const panel = PanelByInstance("list");
+        QObject* const model = panel->findChild<QObject*>("sessionsModel");
+        QVERIFY(model != nullptr);
+        const auto whole = [&](const QString& text) {
+            QTRY_COMPARE_WITH_TIMEOUT(InHeader("list", "panelHeaderTitle")
+                                          ->property("text")
+                                          .toString(),
+                                      text, TIMEOUT_MS);
+            QQuickItem* const title = InHeader("list", "panelHeaderTitle");
+            QTRY_VERIFY_WITH_TIMEOUT(
+                !title->property("truncated").toBool() &&
+                    title->property("implicitWidth").toReal() <= title->width(),
+                TIMEOUT_MS);
+        };
+        const qreal minimum = slot->property("minimumWidth").toReal();
+        whole("Sessions");
+        QVERIFY(model->setProperty("viewArchive", true));
+        whole("Archive");
+        QVERIFY(model->setProperty("viewArchive", false));
+        QVERIFY(panel->setProperty("newOpen", true));
+        whole("New session");
+        QCOMPARE(slot->property("minimumWidth").toReal(), minimum);
+    }
+
+    // The toggle is in the header, over the panel: with the keyboard on it (Tab
+    // reaches it) the keys of the list still run, as the slot has the
+    // keyboard, and the list has it back when the window gives it back.
+    void TheKeyboardOnTheToggleStillRunsTheListKeysAndComesBack() {
+        BootArtifacts();
+        QQuickItem* const panel = PanelByInstance("list");
+        QQuickItem* const toggle = panel->findChild<QQuickItem*>("listsButton");
+        QVERIFY(toggle != nullptr);
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(QMetaObject::invokeMethod(view, "focusInstance",
+                                          Q_ARG(QVariant, QString("list"))));
+        QTRY_VERIFY_WITH_TIMEOUT(panel->hasActiveFocus(), TIMEOUT_MS);
+        toggle->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(toggle->hasActiveFocus() &&
+                                     SlotByInstance("list")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        const int row = CursorRow();
+        Press(Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(CursorRow(), row + 1, TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "focusInstance", Q_ARG(QVariant, QString("artifacts"))));
+        QTRY_VERIFY_WITH_TIMEOUT(!SlotByInstance("list")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(view, "focusInstance",
+                                          Q_ARG(QVariant, QString("list"))));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            panel->hasActiveFocus() && !toggle->hasActiveFocus(), TIMEOUT_MS);
     }
 
     // The buttons of the header are shown under the pointer, with the keyboard

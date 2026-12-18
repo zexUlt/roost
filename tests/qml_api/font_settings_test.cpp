@@ -422,7 +422,7 @@ private slots:
         auto* const text =
             Slot(LIST)->findChild<QQuickItem*>("placeholderText");
         auto* const panelText =
-            PanelOf(LIST)->findChild<QQuickItem*>("sessionsTitle");
+            Slot(LIST)->findChild<QQuickItem*>("panelHeaderTitle");
         // The chips of the strip, the prompt input beside its label (a
         // TextInput takes no font from the window) and the text of the bug
         // report dialog (a TextEdit) are not Controls: each is bound.
@@ -468,9 +468,9 @@ private slots:
         QVERIFY(sizeOf(button) > buttonBefore);
         QCOMPARE(sizeOf(text), Singleton_->theme()->metaFont().pointSizeF());
         QVERIFY(sizeOf(text) > placeholderBefore);
-        // The title and the chips are on the type scale: the font of the
+        // The header title and the chips are on the type scale: the font of the
         // theme, a share of the size of the window.
-        QCOMPARE(fontOf(panelText), Singleton_->theme()->titleFont());
+        QCOMPARE(fontOf(panelText), Singleton_->theme()->headingFont());
         // The current chip is DemiBold: the size is the share, not the weight.
         QCOMPARE(sizeOf(tab), Singleton_->theme()->metaFont().pointSizeF());
         QCOMPARE(fontOf(prompt), Singleton_->theme()->rowFont());
@@ -557,7 +557,7 @@ private slots:
         const Theme* const theme = Singleton_->theme();
         auto* const button = Root()->findChild<QQuickItem*>("retryButton");
         auto* const title =
-            PanelOf(LIST)->findChild<QQuickItem*>("sessionsTitle");
+            Slot(LIST)->findChild<QQuickItem*>("panelHeaderTitle");
         QVERIFY(button != nullptr && title != nullptr);
         const auto familyOf = [](const QQuickItem* item) {
             return item->property("font").value<QFont>().family();
