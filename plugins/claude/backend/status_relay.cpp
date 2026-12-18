@@ -460,6 +460,21 @@ RelayResult TurnRelayOn(const QString& settings, const QString& file,
                       .Changed = changed};
 }
 
+namespace {
+
+// The input file and the temporaries a run stopped by TERM left beside it.
+void RemoveInput(const QString& file) {
+    QFile::remove(file);
+    const QFileInfo info(file);
+    QDir dir = info.dir();
+    for (const QString& left :
+         dir.entryList({info.fileName() + TMP + u'*'}, QDir::Files)) {
+        dir.remove(left);
+    }
+}
+
+}  // namespace
+
 RelayResult TurnRelayOff(const QString& settings, const QString& file,
                          const std::function<void()>& beforeWrite) {
     const auto loaded = Load(settings);
@@ -470,7 +485,7 @@ RelayResult TurnRelayOff(const QString& settings, const QString& file,
         loaded->Command ? UnwrapRelay(*loaded->Command) : std::nullopt;
     if (!original) {
         // The person took the wrapper off: the input it left is stale.
-        QFile::remove(file);
+        RemoveInput(file);
         return StateOf(*loaded, file);
     }
     const auto done =
@@ -480,7 +495,7 @@ RelayResult TurnRelayOff(const QString& settings, const QString& file,
     if (!done) {
         return std::unexpected(done.error());
     }
-    QFile::remove(file);
+    RemoveInput(file);
     return RelayState{.On = false,
                       .HasCommand = *original != NO_STATUS_LINE,
                       .Changed = true};

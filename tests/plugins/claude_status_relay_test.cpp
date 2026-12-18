@@ -12,8 +12,6 @@
 #include <QTemporaryDir>
 #include <QTest>
 
-#include <signal.h>
-
 #include "claude/backend/status_relay.hpp"
 
 constexpr int TIMEOUT_MS = 10000;
@@ -269,10 +267,8 @@ private slots:
         QCOMPARE(Temporaries(), QStringList());
         process.terminate();
         QVERIFY(process.waitForFinished(TIMEOUT_MS));
+        // The original had the shell's pid, so TERM ended the original itself.
         QCOMPARE(process.exitStatus(), QProcess::CrashExit);
-        // Nothing is left of the original under another pid.
-        QTRY_VERIFY_WITH_TIMEOUT(::kill(static_cast<pid_t>(pid), 0) != 0,
-                                 TIMEOUT_MS);
     }
 
     // An open quote or a trailing backslash is the original's own trouble: the
@@ -422,10 +418,13 @@ private slots:
         // The person took the wrapper off by hand; the input stays stale.
         WriteFile(Settings(), WithCommand("echo hi", 2));
         WriteFile(Limits(), Recorded());
+        // A run stopped by TERM in the middle of `cat` leaves its temporary.
+        WriteFile(Limits() + ".tmp.4242", "{\"half");
         const auto off = TurnRelayOff(Settings(), Limits());
         QVERIFY2(off.has_value(), Why(off).constData());
         QCOMPARE(*off, (RelayState{.On = false, .HasCommand = true}));
         QVERIFY(!QFileInfo::exists(Limits()));
+        QCOMPARE(Temporaries(), QStringList());
         QVERIFY(!off->Changed);
         // And with no settings.json at all.
         QVERIFY(QFile::remove(Settings()));
