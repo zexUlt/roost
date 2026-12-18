@@ -566,8 +566,10 @@ private slots:
         WaitForLayout({{"list", "terminal"}, {"list2", "terminal-2"}});
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), 320.0, TIMEOUT_MS);
         const QQuickItem* view = Root()->findChild<QQuickItem*>("layoutView");
-        const double row = std::max(Declared("list", "minimumHeight"),
-                                    Declared("terminal", "minimumHeight"));
+        // The terminal's header is the slot's: it counts in the slot's least.
+        const double row = std::max(
+            Declared("list", "minimumHeight"),
+            SlotByInstance("terminal")->property("minimumHeight").toDouble());
         QTRY_COMPARE_WITH_TIMEOUT(view->property("minimumHeight").toDouble(),
                                   row + 1 + row, TIMEOUT_MS);
         // A head and the empty state under it are more than the 40 of a panel

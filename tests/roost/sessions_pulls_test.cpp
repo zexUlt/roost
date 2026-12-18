@@ -391,35 +391,61 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(TerminalItem()->hasActiveFocus(), TIMEOUT_MS);
     }
 
+    // True when `item` is in the header of the layout (PanelHeader.qml) of the
+    // slot: the button of a panel is a visual child of it.
+    static bool InHeaderOf(const QQuickItem* slot, const QQuickItem* item) {
+        const QQuickItem* header = slot->findChild<QQuickItem*>("panelHeader");
+        return header != nullptr && header->isAncestorOf(item);
+    }
+
     // The pointer on the terminal slot shows the close button of the layout
-    // (LayoutNode.qml); the button of the pull requests in the head ends before
-    // it, with room between them.
+    // (the header of the slot); the button of the pull requests in the header
+    // ends before it, with room between them.
     void TheCloseButtonOfTheLayoutIsBesideTheButton(QQuickItem* pulls) {
         QQuickItem* const slot = Slot(TERMINAL);
         QVERIFY(slot != nullptr && pulls != nullptr);
-        QQuickItem* close = nullptr;
-        for (QQuickItem* item : slot->parentItem()->childItems()) {
-            if (item->objectName() == QLatin1String("panelClose")) {
-                close = item;
-            }
-        }
+        QQuickItem* const close = slot->findChild<QQuickItem*>("panelClose");
         QVERIFY(close != nullptr);
+        QVERIFY(InHeaderOf(slot, pulls));
         QTest::mouseMove(Window(), slot->mapToScene(QPointF(2, 2)).toPoint());
         QTest::mouseMove(Window(), slot->mapToScene(QPointF(slot->width() / 2,
                                                             slot->height() / 2))
                                        .toPoint());
         QTRY_VERIFY_WITH_TIMEOUT(close->isVisible(), TIMEOUT_MS);
-        const QRectF button = pulls->mapRectToScene(
-            QRectF(0, 0, pulls->width(), pulls->height()));
-        const QRectF cross = close->mapRectToScene(
-            QRectF(0, 0, close->width(), close->height()));
-        QVERIFY2(
-            button.right() < cross.left(),
-            qPrintable(
-                QStringLiteral("%1 %2").arg(button.right()).arg(cross.left())));
+        // The button may still be settling (full to compact by the room).
+        const auto gap = [&] {
+            return close->mapToScene(QPointF(0, 0)).x() -
+                   pulls
+                       ->mapRectToScene(
+                           QRectF(0, 0, pulls->width(), pulls->height()))
+                       .right();
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(gap() > 0, qPrintable(QString::number(gap())),
+                                  TIMEOUT_MS);
+    }
+
+    // A click in the middle of the item once it is laid out: a button of a
+    // header (PanelHeader) is in its place when each item of the header that
+    // holds it is as big as the button (the layout of the header takes a
+    // polish after the button is shown).
+    static bool LaidOut(const QQuickItem* item) {
+        const QRectF box = item->mapRectToScene(item->boundingRect());
+        for (const QQuickItem* up = item->parentItem(); up != nullptr;
+             up = up->parentItem()) {
+            if (!up->mapRectToScene(up->boundingRect())
+                     .adjusted(-0.5, -0.5, 0.5, 0.5)
+                     .contains(box)) {
+                return false;
+            }
+            if (up->objectName() == QLatin1String("panelHeader")) {
+                break;
+            }
+        }
+        return item->width() > 1;
     }
 
     void Click(QQuickItem* item) {
+        QTRY_VERIFY_WITH_TIMEOUT(LaidOut(item), TIMEOUT_MS);
         QTest::mouseClick(
             Window(), Qt::LeftButton, Qt::NoModifier,
             item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
@@ -697,6 +723,35 @@ private slots:
 
     // The button goes narrow exactly when its full caption does not fit its
     // room: the threshold is the width of the full button, not a number.
+    // The header of the layout counts the controls of the panel (the button)
+    // in the width at which it goes narrow and in its least width.
+    void TheHeaderCountsTheButtonInItsWidths() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
+        TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            PullsButton() != nullptr && PullsButton()->isVisible(), TIMEOUT_MS);
+        QQuickItem* const header =
+            Slot(TERMINAL)->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr && InHeaderOf(Slot(TERMINAL), PullsButton()));
+        const auto number = [&](const char* name) {
+            return header->property(name).toReal();
+        };
+        const qreal space = roost::Theme::space();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            number("controlsWidth") > 0 &&
+                number("controlsWidth") == PullsButton()->width(),
+            TIMEOUT_MS);
+        QCOMPARE(number("fullWidth"), number("fixedWidth") + space +
+                                          number("controlsWidth") +
+                                          number("fullButtonsWidth"));
+        QCOMPARE(number("minimumWidth"), number("fixedWidth") + space +
+                                             number("controlsWidth") +
+                                             number("narrowButtonsWidth"));
+        // The slot is not narrower than the header.
+        QVERIFY(Slot(TERMINAL)->property("minimumWidth").toReal() >=
+                number("minimumWidth"));
+    }
+
     void TheButtonGoesNarrowWhenItsFullWidthDoesNotFit() {
         Boot(4, FAKE_CLAUDE, false, [this] { return Prepare12(); });
         TapRow(static_cast<int>(Ids().indexOf(ALPHA)));
@@ -847,15 +902,19 @@ private slots:
                 ChatPullsButton()->property("full").toString() ==
                     "2 \u00b7 1 failing",
             TIMEOUT_MS);
-        // In the head, beside the title and over the line and the feed.
-        QQuickItem* head = ChatPanel()->findChild<QQuickItem*>("chatHead");
-        QQuickItem* title = ChatPanel()->findChild<QQuickItem*>("chatTitle");
+        // In the header of the layout, beside the title and over the line and
+        // the feed; the chat has no head of its own.
+        QQuickItem* head =
+            Slot(TERMINAL)->findChild<QQuickItem*>("panelHeader");
+        QQuickItem* title =
+            Slot(TERMINAL)->findChild<QQuickItem*>("panelHeaderTitle");
+        QVERIFY(ChatPanel()->findChild<QQuickItem*>("chatHead") == nullptr);
         QQuickItem* line =
             ChatPanel()->findChild<QQuickItem*>("chatHeadSeparator");
         QQuickItem* feed = ChatPanel()->findChild<QQuickItem*>("chatFeed");
         QVERIFY(head != nullptr && title != nullptr && line != nullptr &&
                 feed != nullptr);
-        QVERIFY(ChatPullsButton()->parentItem() == head);
+        QVERIFY(head->isAncestorOf(ChatPullsButton()));
         QTRY_VERIFY_WITH_TIMEOUT(
             ChatPullsButton()->mapToScene(QPointF(0, 0)).y() +
                     ChatPullsButton()->height() <=
@@ -940,8 +999,10 @@ private slots:
                 ChatPullsButton()->property("full").toString() ==
                     "2 \u00b7 1 failing",
             TIMEOUT_MS);
-        QQuickItem* head = ChatPanel()->findChild<QQuickItem*>("chatHead");
-        QQuickItem* title = ChatPanel()->findChild<QQuickItem*>("chatTitle");
+        QQuickItem* head =
+            Slot(TERMINAL)->findChild<QQuickItem*>("panelHeader");
+        QQuickItem* title =
+            Slot(TERMINAL)->findChild<QQuickItem*>("panelHeaderTitle");
         QVERIFY(head != nullptr && title != nullptr);
         QTRY_COMPARE_WITH_TIMEOUT(title->property("text").toString(),
                                   QStringLiteral("Fix the flaky test"),

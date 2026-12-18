@@ -1,5 +1,6 @@
 // The head of the terminal panel (plugin `terminal`): the title and the meta
-// line of the shown session and the icon button of the lists. Real
+// line of the shown session, in the header of the layout (PanelHeader), and
+// the icon button of the lists. Real
 // roostd with the real Claude plugin behind a fake `claude`, the real window;
 // the buttons are clicked with the mouse through the window. The sessions
 // change as the fake `claude` lists them anew (the file next to it, polled by
@@ -56,6 +57,12 @@ private:
         return panel == nullptr ? nullptr : panel->findChild<QQuickItem*>(name);
     }
 
+    // An item of the header of the layout that the slot of `instance` has.
+    QQuickItem* HeaderItem(const QString& instance, const char* name) {
+        QQuickItem* slot = SlotByInstance(instance);
+        return slot == nullptr ? nullptr : slot->findChild<QQuickItem*>(name);
+    }
+
     // The mouse on the field of the window's top strip, which opens the
     // palette.
     void ClickTheField() {
@@ -70,12 +77,12 @@ private:
     }
 
     QString TitleOf(const QString& terminal) {
-        const QQuickItem* item = HeadItem(terminal, "terminalTitle");
+        const QQuickItem* item = HeaderItem(terminal, "panelHeaderTitle");
         return item == nullptr ? QString() : item->property("text").toString();
     }
 
     QString MetaOf(const QString& terminal) {
-        const QQuickItem* item = HeadItem(terminal, "terminalMeta");
+        const QQuickItem* item = HeaderItem(terminal, "panelHeaderSubtitle");
         return item == nullptr ? QString() : item->property("text").toString();
     }
 
@@ -137,14 +144,14 @@ private:
 
     // The head of the terminal is built and shows `title`.
     void WaitForTitle(const QString& terminal, const QString& title) {
-        QTRY_VERIFY_WITH_TIMEOUT(HeadItem(terminal, "terminalTitle") != nullptr,
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            HeaderItem(terminal, "panelHeaderTitle") != nullptr, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(TitleOf(terminal), title, TIMEOUT_MS);
     }
 
     void WaitForMeta(const QString& terminal, const QString& meta) {
-        QTRY_VERIFY_WITH_TIMEOUT(HeadItem(terminal, "terminalMeta") != nullptr,
-                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            HeaderItem(terminal, "panelHeaderSubtitle") != nullptr, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(MetaOf(terminal), meta, TIMEOUT_MS);
     }
 
@@ -193,7 +200,7 @@ private:
     void NarrowTo(int width) {
         width =
             qMax(width,
-                 PanelByInstance("terminal")->property("minimumWidth").toInt());
+                 SlotByInstance("terminal")->property("minimumWidth").toInt());
         const int now = static_cast<int>(SlotByInstance("terminal")->width());
         const int list = static_cast<int>(SlotByInstance("list")->width());
         Shell_->SetLayout(
@@ -579,7 +586,8 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        QVERIFY(HeadItem("terminal", "terminalHead") != nullptr);
+        QVERIFY(HeaderItem("terminal", "panelHeader") != nullptr);
+        QVERIFY(HeadItem("terminal", "terminalHead") == nullptr);
         QVERIFY(HeadItem("terminal", "listsButton") == nullptr);
         QVERIFY(HeadItem("terminal", "commandsButton") == nullptr);
     }
@@ -632,13 +640,13 @@ private slots:
                         {"state", "blocked"}}}}));
         WAIT_FOR_TITLE("terminal", "a <b>x</b> b");
         WAIT_FOR_META("terminal", "waiting · /work/<i>c</i> d");
-        for (const char* name : {"terminalTitle", "terminalMeta"}) {
-            const QQuickItem* text = HeadItem("terminal", name);
+        for (const char* name : {"panelHeaderTitle", "panelHeaderSubtitle"}) {
+            const QQuickItem* text = HeaderItem("terminal", name);
             QCOMPARE(text->property("textFormat").toInt(),
                      static_cast<int>(Qt::PlainText));
             QCOMPARE(text->property("lineCount").toInt(), 1);
         }
-        QCOMPARE(HeadItem("terminal", "terminalHead")->height(), 76.0);
+        QCOMPARE(HeaderItem("terminal", "panelHeader")->height(), 76.0);
         QVERIFY(SaveSnapshot(Window(), "markup-title"));
     }
 
@@ -658,18 +666,28 @@ private slots:
                        "A title that is much too long for the head");
         // Wide: the button.
 
+        // The slot is made anew by a new layout, and the header with it: the
+        // title is looked for again after each.
         NarrowTo(220);
-        const QQuickItem* title = HeadItem("terminal", "terminalTitle");
-        QVERIFY(title->isVisible());
+        QQuickItem* title = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (title = HeaderItem("terminal", "panelHeaderTitle")) != nullptr &&
+                title->isVisible() && title->width() > 0,
+            TIMEOUT_MS);
         QVERIFY2(title->width() >= 80,
                  qPrintable(QString::number(title->width())));
         QVERIFY(title->property("truncated").toBool());
-        QCOMPARE(
-            HeadItem("terminal", "terminalMeta")->property("elide").toInt(),
-            static_cast<int>(Qt::ElideMiddle));
+        QCOMPARE(HeaderItem("terminal", "panelHeaderSubtitle")
+                     ->property("elide")
+                     .toInt(),
+                 static_cast<int>(Qt::ElideMiddle));
         QVERIFY(SaveSnapshot(Window(), "narrow-220"));
 
         NarrowTo(180);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (title = HeaderItem("terminal", "panelHeaderTitle")) != nullptr &&
+                title->width() > 0,
+            TIMEOUT_MS);
         QVERIFY2(title->width() >= 80,
                  qPrintable(QString::number(title->width())));
         QVERIFY(SaveSnapshot(Window(), "narrow-180"));
@@ -680,61 +698,66 @@ private slots:
 
     // A large font of the interface: the two lines stay inside the head and
     // the terminal starts below it; the head is 76 again with the normal font.
-    void ALargeInterfaceFontKeepsTheTextInsideTheHead() {
+    void ALargeInterfaceFontKeepsTheTextInsideTheHeader() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
         }
         OpenIdIn("list", "terminal", ALPHA);
         WAIT_FOR_META("terminal", "working · /work/alpha");
-        const QQuickItem* head = HeadItem("terminal", "terminalHead");
-        const QQuickItem* heading = HeadItem("terminal", "terminalHeading");
-        QVERIFY(head != nullptr && heading != nullptr);
+        const QQuickItem* head = HeaderItem("terminal", "panelHeader");
+        const QQuickItem* title = HeaderItem("terminal", "panelHeaderTitle");
+        const QQuickItem* subtitle =
+            HeaderItem("terminal", "panelHeaderSubtitle");
+        const QQuickItem* panel = PanelByInstance("terminal");
+        QQuickItem* const slot = SlotByInstance("terminal");
+        QVERIFY(head != nullptr && title != nullptr && subtitle != nullptr);
         QCOMPARE(head->height(), 76.0);
+        // The two lines are inside the header, and the panel is under it.
+        const auto inside = [&] {
+            return title->mapToItem(head, QPointF(0, 0)).y() >= 0 &&
+                   subtitle->mapToItem(head, QPointF(0, subtitle->height()))
+                           .y() <= head->height() &&
+                   panel->mapToItem(slot, QPointF(0, 0)).y() == head->height();
+        };
 
-        // Twice the usual size (26): the lines are inside the head.
+        // Twice the usual size (26): the lines are inside the header.
         WriteSettings({{"uiFontSize", 26}});
-        QTRY_VERIFY_WITH_TIMEOUT(
-            head->height() > 76 && heading->y() >= 0 &&
-                heading->y() + heading->height() <= head->height() &&
-                TerminalOf("terminal")->y() == head->height(),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(head->height() > 76 && inside(), TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), "font26"));
 
         WriteSettings({{"uiFontSize", 36}});
         QTRY_VERIFY_WITH_TIMEOUT(head->height() > 76, TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            heading->y() >= 0 &&
-                heading->y() + heading->height() <= head->height() &&
-                TerminalOf("terminal")->y() == head->height(),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(inside(), TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), "large-font"));
 
         WriteSettings({});
         QTRY_COMPARE_WITH_TIMEOUT(head->height(), 76.0, TIMEOUT_MS);
     }
 
-    // The terminal lies under the head with no inset on top, the grid follows
+    // The terminal lies under the header with no inset on top, the grid follows
     // the height it has, and the PTY follows the grid; the height is never
     // negative.
-    void ThePtyFollowsTheHeightOfTheTerminalUnderTheHead() {
+    void ThePtyFollowsTheHeightOfTheTerminalUnderTheHeader() {
         BootTwoPairs();
         if (QTest::currentTestFailed()) {
             return;
         }
         OpenIdIn("list", "terminal", ALPHA);
         const QQuickItem* panel = PanelByInstance("terminal");
-        const QQuickItem* head = HeadItem("terminal", "terminalHead");
+        QQuickItem* const slot = SlotByInstance("terminal");
+        const QQuickItem* head = HeaderItem("terminal", "panelHeader");
         TerminalItem* const terminal = TerminalOf("terminal");
-        const QQuickItem* title = HeadItem("terminal", "terminalTitle");
+        const QQuickItem* title = HeaderItem("terminal", "panelHeaderTitle");
         QVERIFY(title != nullptr);
         const qreal inset =
             Singleton_->theme()->property("cornerInset").toReal();
         // The first cell starts at the left edge of the terminal item.
         const auto lies = [&] {
-            return terminal->y() == head->height() &&
-                   terminal->height() ==
-                       panel->height() - head->height() - inset &&
+            return panel->mapToItem(slot, QPointF(0, 0)).y() ==
+                       head->height() &&
+                   terminal->y() == 0 &&
+                   terminal->height() == panel->height() - inset &&
                    terminal->mapToScene(QPointF(0, 0)).x() ==
                        title->mapToScene(QPointF(0, 0)).x() &&
                    terminal->width() == panel->width() - terminal->x() - inset;

@@ -95,11 +95,15 @@ private:
             .toPoint();
     }
 
-    // The close button of the panel: a sibling of its slot in the card.
+    // The close button of the panel: in the header of the slot when the panel
+    // has one (the terminal), else a sibling of the slot in the card.
     QQuickItem* ButtonOf(const QString& instance) {
         QQuickItem* slot = SlotByInstance(instance);
         if (slot == nullptr) {
             return nullptr;
+        }
+        if (slot->property("headerShown").toBool()) {
+            return slot->findChild<QQuickItem*>("panelClose");
         }
         for (QQuickItem* item : slot->parentItem()->childItems()) {
             if (item->objectName() == QLatin1String("panelClose")) {
@@ -322,9 +326,10 @@ private slots:
                     ->findChild<QQuickItem*>("shellKill")
                     ->isVisible(),
             TIMEOUT_MS);
-        // Not the artifacts panel: its close is in the header, over the body
-        // of the panel, which starts under it (panel_header_test).
-        for (const QString& instance : {"list", "terminal", "shell", "chat"}) {
+        // Not the artifacts panel, the terminal and the chat: their close is
+        // in the header, over the body of the panel, which starts under it
+        // (panel_header_test).
+        for (const QString& instance : {"list", "shell"}) {
             QQuickItem* const button = ButtonOf(instance);
             QVERIFY2(button != nullptr, qPrintable(instance));
             const QRectF close = SceneRect(button);

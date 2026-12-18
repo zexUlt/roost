@@ -459,10 +459,10 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
     }
 
-    // The title in the head of the terminal view.
+    // The title in the header of the terminal view.
     QString HeadTitle() {
         const auto* title =
-            PanelOf(TERMINAL)->findChild<QQuickItem*>("terminalTitle");
+            Slot(TERMINAL)->findChild<QQuickItem*>("panelHeaderTitle");
         return title == nullptr ? QString{}
                                 : title->property("text").toString();
     }
