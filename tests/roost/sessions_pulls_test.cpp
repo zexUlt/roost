@@ -647,9 +647,9 @@ private slots:
         QVERIFY(base > 0);
         Singleton_->theme()->followFonts({{"uiFontSize", base * 1.5}});
         Window()->resize(Window()->width() / 6, Window()->height());
-        QTRY_COMPARE_WITH_TIMEOUT(Slot(LIST)->width(),
-                                  Slot(LIST)->property("minimumWidth").toReal(),
-                                  TIMEOUT_MS);
+        // The window stops at the least width of its strip and panels, which
+        // the font moves, so the list may stay above its own least (Linux):
+        // the case waits for the narrow row itself below, not for a width.
         QQuickItem* const mark = Mark(BETA);
         QVERIFY(mark != nullptr);
         QQuickItem* const row = RowItem(static_cast<int>(Ids().indexOf(BETA)));
