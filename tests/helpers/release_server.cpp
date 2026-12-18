@@ -89,11 +89,12 @@ void ReleaseServer::Respond(QTcpSocket& socket) {
     const QByteArray location = routed && !route->Location.isEmpty()
                                     ? "Location: " + route->Location + "\r\n"
                                     : QByteArray();
-    socket.write("HTTP/1.1 " + QByteArray::number(status) +
-                 " Canned\r\nContent-Type: application/json\r\n" + location +
-                 (routed ? route->Headers : QByteArray()) +
-                 "Content-Length: " + QByteArray::number(body.size()) +
-                 "\r\nConnection: close\r\n\r\n" + body);
+    socket.write(
+        "HTTP/1.1 " + QByteArray::number(status) +
+        " Canned\r\nContent-Type: application/json\r\n" + location +
+        (routed ? route->Headers : QByteArray()) + "Content-Length: " +
+        QByteArray::number(body.size() + (routed && route->Cut ? 1000 : 0)) +
+        "\r\nConnection: close\r\n\r\n" + body);
     socket.disconnectFromHost();
 }
 

@@ -3331,6 +3331,27 @@ private slots:
         QVERIFY(InstallButton()->isEnabled());
     }
 
+    // A download cut after the head says why it was cut, not "HTTP 200".
+    void ADownloadCutAfterTheHeadNamesTheNetworkError() {
+        ServeRelease();
+        Server_->Serve(
+            AssetPath("v9.9.9", PackageName()),
+            ReleaseServer::Route::Cutting(PackageFixture(PackageName())));
+        BootToInstall();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        ExpectFailure("cannot download " + PackageName() + ": ");
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                  TIMEOUT_MS);
+        const QString error = StripText();
+        QVERIFY(error.contains("cannot download " + PackageName()));
+        QVERIFY2(!error.contains("HTTP 200"), qPrintable(error));
+        QVERIFY2(error.contains("closed"), qPrintable(error));
+    }
+
     // The error of an install is heard once, though the strip and the open
     // Updates page both show it.
     void AFailedInstallIsAnnouncedOnceWithTheUpdatesPageOpen() {

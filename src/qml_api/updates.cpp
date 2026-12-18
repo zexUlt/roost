@@ -827,9 +827,11 @@ bool rateLimited(const QNetworkReply& reply, int status) {
 
 QString failureOf(QNetworkReply& reply, int status) {
     if (reply.error() != QNetworkReply::NoError) {
-        return status != 0 ? QStringLiteral("HTTP %1").arg(status)
-                           : QStringLiteral("network error: %1")
-                                 .arg(reply.errorString());
+        // A failure after a 2xx status is the network's: the status is not it.
+        const bool refused = status != 0 && (status < 200 || status > 299);
+        return refused ? QStringLiteral("HTTP %1").arg(status)
+                       : QStringLiteral("network error: %1")
+                             .arg(reply.errorString());
     }
     if (status != 200) {
         return QStringLiteral("HTTP %1").arg(status);

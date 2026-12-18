@@ -215,11 +215,13 @@ void UpdateDownload::onFinished(QNetworkReply* reply) {
     const int status =
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (reply->error() != QNetworkReply::NoError) {
-        fail(status != 0 ? QStringLiteral("cannot download %1: HTTP %2")
-                               .arg(name)
-                               .arg(status)
-                         : QStringLiteral("cannot download %1: %2")
-                               .arg(name, reply->errorString()));
+        // A failure after a 2xx status is the network's: the status is not it.
+        const bool refused = status != 0 && (status < 200 || status > 299);
+        fail(refused ? QStringLiteral("cannot download %1: HTTP %2")
+                           .arg(name)
+                           .arg(status)
+                     : QStringLiteral("cannot download %1: %2")
+                           .arg(name, reply->errorString()));
         return;
     }
     if (status != 200) {
