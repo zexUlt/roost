@@ -5644,7 +5644,7 @@ private slots:
         QVERIFY(window->Find("chatDialogsText")
                     ->property("text")
                     .toString()
-                    .contains("next start"));
+                    .contains("already running need a restart"));
         // Only the state was asked for.
         QCOMPARE(testing::ChatCalls(ClaudeDir(), "dialogPlugin").size(), 1);
         QCOMPARE(testing::ChatCalls(ClaudeDir(), "dialogPlugin")

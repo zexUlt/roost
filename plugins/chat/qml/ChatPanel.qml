@@ -752,6 +752,12 @@ FocusScope {
         case "working":
             return "Working…";
         case "blocked":
+            // A dialog of the terminal that the hook of the roost plugin did
+            // not bring (a session that started before the plugin): no card
+            // will come, the person answers in the terminal.
+            if (dialogOpen && chat.dialog.id === undefined) {
+                return "Waiting for an answer in the terminal";
+            }
             return "Waiting for you" + (chat && chat.detail ? ": " + oneLine(chat.detail) : "");
         case "done":
             return "Done";
