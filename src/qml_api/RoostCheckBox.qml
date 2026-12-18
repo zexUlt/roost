@@ -28,9 +28,10 @@ CheckBox {
     font: Roost.theme.rowFont
     // The right edge stays on the row's line; the left keeps room for the ring and a hit target of 24.
     padding: 0
-    // A label of several lines keeps air from the next box.
-    topPadding: Roost.theme.spaceSmall
-    bottomPadding: Roost.theme.spaceSmall
+    // A label of several lines keeps air from the next box; it grows with the
+    // font like the box and its ring do.
+    topPadding: Math.round(Roost.theme.spaceSmall * Roost.theme.fontScale)
+    bottomPadding: Math.round(Roost.theme.spaceSmall * Roost.theme.fontScale)
     leftPadding: 2 + Roost.theme.cursorRingWidth
     // The gap grows with the font like the box does.
     spacing: control.text !== "" ? Math.round(Roost.theme.space * Roost.theme.fontScale) : 0

@@ -3586,6 +3586,18 @@ private slots:
             QVERIFY(PlaceIn(card, note).top() >= PlaceIn(card, label).bottom());
             // The option holds both texts and the box is on the first line.
             QVERIFY(box->height() >= label->height() + note->height());
+            // The air above and below the texts follows the font like the
+            // box: its ring does not come to the neighbour's text.
+            const qreal air =
+                qRound(Theme()->property("spaceSmall").toReal() * scale);
+            QVERIFY2(
+                PlaceIn(box, label).top() >= air - 0.5 &&
+                    box->height() - PlaceIn(box, note).bottom() >= air - 0.5,
+                qPrintable(
+                    QString("air %1: top %2, bottom %3")
+                        .arg(air)
+                        .arg(PlaceIn(box, label).top())
+                        .arg(box->height() - PlaceIn(box, note).bottom())));
             QQuickItem* indicator =
                 box->property("indicator").value<QQuickItem*>();
             QVERIFY(indicator != nullptr);
@@ -3910,7 +3922,7 @@ private slots:
         QTest::addColumn<QString>("scene");
         for (const char* scene :
              {"initial", "answered", "narrow", "bigfont-narrow", "other",
-              "four-narrow", "one"}) {
+              "four-narrow", "one", "longheader-narrow"}) {
             QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
                 << false << QString(scene);
             QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
@@ -3997,6 +4009,12 @@ private slots:
             }
         } else if (scene == "one") {
             questions.removeLast();
+        } else if (scene == "longheader-narrow") {
+            // A header past the width of the card is cut with an ellipsis.
+            QJsonObject first = questions.at(0).toObject();
+            first["header"] = QString::fromUtf8(
+                "Что именно делает дизайнер roost в проекте целиком");
+            questions.replace(0, first);
         }
         const QJsonObject dialog{{"id", "9"},
                                  {"kind", "question"},
