@@ -323,6 +323,9 @@ private:
                 return tab != nullptr;
             }(),
             TIMEOUT_MS);
+        if (tab == nullptr) {  // the analyzer does not see QTRY's return
+            return;
+        }
         const QPointF center =
             tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
@@ -378,6 +381,9 @@ private:
                 return row != nullptr;
             }(),
             TIMEOUT_MS);
+        if (row == nullptr) {  // the analyzer does not see QTRY's return
+            return;
+        }
         const QPointF center =
             row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
