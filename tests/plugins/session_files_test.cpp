@@ -357,6 +357,68 @@ private slots:
         QCOMPARE(files.List(Cwd(), Config(), "own-id").size(), 1U);
     }
 
+    // The files of Claude Code in the job folder are not listed, though named.
+    void TheServiceFilesOfTheJobFolderAreNotListed() {
+        const QByteArray notes = Cwd().toUtf8() + "/notes.md";
+        const QString job = Config() + "/jobs/own-id";
+        Make(job + "/state.json", Between(8, 9));
+        Make(job + "/timeline.jsonl", Between(8, 9));
+        Make(job + "/plan.md", Between(8, 9));
+        Make(job + "/tmp/state.json", Between(8, 9));
+        SessionFiles files;
+        for (const QString& name :
+             {"state.json", "timeline.jsonl", "plan.md", "tmp/state.json"}) {
+            Feed(files, 8, 9, {{notes, (job + "/" + name).toUtf8()}});
+        }
+        std::vector<SessionFile> list = files.List(Cwd(), Config(), "own-id");
+        std::ranges::sort(list, {}, &SessionFile::Path);
+        QCOMPARE(list.size(), 2U);
+        QCOMPARE(list[0].JobPath, "plan.md");
+        QCOMPARE(list[1].JobPath, "tmp/state.json");
+    }
+
+    // An id of `.` or `..` would make the config dir the job folder.
+    void ADotIdGivesNoJobFolder() {
+        const QByteArray notes = Cwd().toUtf8() + "/notes.md";
+        Make(Config() + "/settings.json", Between(8, 9));
+        QVERIFY(QDir().mkpath(Config() + "/jobs"));
+        SessionFiles files;
+        Feed(files, 8, 9, {{notes, (Config() + "/settings.json").toUtf8()}});
+        QVERIFY(files.List(Cwd(), Config(), "..").empty());
+        QVERIFY(files.List(Cwd(), Config(), ".").empty());
+    }
+
+    // A job folder that is a symlink out of config/jobs is no job folder.
+    void AJobFolderThatIsASymlinkOutIsRejected() {
+        const QByteArray notes = Cwd().toUtf8() + "/notes.md";
+        Make(Elsewhere() + "/dir/plan.md", Between(8, 9));
+        QVERIFY(QDir().mkpath(Config() + "/jobs"));
+        QVERIFY(QFile::link(Elsewhere() + "/dir", Config() + "/jobs/own-id"));
+        SessionFiles files;
+        Feed(files, 8, 9,
+             {{notes, (Config() + "/jobs/own-id/plan.md").toUtf8()}});
+        QVERIFY(files.List(Cwd(), Config(), "own-id").empty());
+    }
+
+    // The job folder named by the variable of the shell, in a Bash command.
+    void TheJobDirVariableInACommandIsExpanded() {
+        const QString job = Config() + "/jobs/own-id";
+        Make(job + "/plan.md", Between(2, 3));
+        for (const QString& spelling : {QStringLiteral("$CLAUDE_JOB_DIR"),
+                                        QStringLiteral("${CLAUDE_JOB_DIR}")}) {
+            SessionFiles files;
+            files.Feed(WithCommand(2, "cp a.md \"" + spelling + "/plan.md\""));
+            const QList<QByteArray> lines = Lines();
+            files.Feed(lines.at(3));
+            const std::vector<SessionFile> list =
+                files.List(Cwd(), Config(), "own-id");
+            QCOMPARE(list.size(), 1U);
+            QCOMPARE(list[0].JobPath, "plan.md");
+            // Another session has no such folder to expand to.
+            QVERIFY(files.List(Cwd(), Config(), "other-id").empty());
+        }
+    }
+
     // The Write of notes.md (8-9), then a later Bash result that lists more
     // names than List checks: a new Write of notes.md brings it back.
     void AFileWrittenAgainIsCheckedAmongManyNames() {

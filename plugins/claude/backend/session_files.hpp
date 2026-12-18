@@ -68,9 +68,14 @@ public:
     // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude), but
     // the job folder of the session, `configDir`/jobs/`jobId` (subfolders too,
     // the same rules), whatever its place to the cwd; its files have JobPath.
+    // A name `$CLAUDE_JOB_DIR/x` or `${CLAUDE_JOB_DIR}/x` is the job folder of
+    // the session, a leading `~/` is the home. `state.json` and
+    // `timeline.jsonl` at the top of the job folder are files of Claude Code
+    // and are not listed.
     // shortcut: a script that writes a file without naming it, a path after
-    // `cd sub &&`, a file copied with `cp -p` (old mtime) and a path with a
-    // space are not found; the list starts over with a new transcript.
+    // `cd sub &&`, a file copied with `cp -p` (old mtime), a path with a
+    // space and a path built by another variable or `~user` are not found; the
+    // list starts over with a new transcript.
     std::vector<SessionFile> List(const QString& cwd,
                                   const QString& configDir = {},
                                   const QString& jobId = {}) const;

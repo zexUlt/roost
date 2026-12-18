@@ -38,8 +38,9 @@ FocusScope {
     readonly property var textExtensions: ["txt", "log", "json", "csv"]
 
     // The files of the session, newest first: {path, name, dir, mtime, time,
-    // plan}; `rawFiles` is the list as the backend sent it, kept to be shown
-    // again when the cwd changes.
+    // plan}; `rawFiles` is the list as the backend sent it ({path, mtime,
+    // size, kind?: "plan" or "job", jobPath?}), kept to be shown again when
+    // the cwd changes.
     property var files: []
     property var rawFiles: []
     // The backend has answered the open of the session (or sent a change):
@@ -162,7 +163,7 @@ FocusScope {
     }
 
     // `list` is the `files` of the answer or of the event: [{path, mtime,
-    // size, kind?}].
+    // size, kind?, jobPath?}] (`kind` is "plan" or "job"; `jobPath` only with "job").
     function applyFiles(list) {
         rawFiles = list ?? [];
         const entries = [];
