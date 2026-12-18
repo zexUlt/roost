@@ -7,8 +7,9 @@ import Roost.Api
 // layout keeps that directory and nothing else. The panel runs its own login
 // shell with `shell.spawn` in it as soon as roostd is connected: a window that
 // is restarted, or a roostd that is, starts a new shell in the same
-// directory. Closing the panel kills the shell. The head, the exit line and
-// Kill are the ShellView of Roost.Api, as in the shell area of the window.
+// directory. Closing the panel kills the shell. The exit line and Kill are the
+// ShellView of Roost.Api, as in the shell area of the window; the title, the
+// directory and Kill are in the header of the layout (PanelHeader.qml).
 FocusScope {
     id: root
 
@@ -18,7 +19,12 @@ FocusScope {
     property var panelState: ({})
 
     readonly property real minimumWidth: 200
-    readonly property real minimumHeight: view.headerHeight + 3 * view.lineHeight + 1
+    readonly property real minimumHeight: 3 * view.lineHeight + 1
+
+    // The header of the layout shows these.
+    readonly property string panelTitle: view.terminal.title !== "" ? view.terminal.title : "Shell"
+    readonly property string panelSubtitle: view.directory !== "" ? view.directory : "~"
+    readonly property Item panelControls: view.headControls
 
     readonly property string cwd: panelState !== null && typeof panelState.cwd === "string" ? panelState.cwd : ""
     // A shell is to be started: nothing runs, and nothing waits for Enter.
@@ -75,7 +81,7 @@ FocusScope {
         focus: true
         keepEnded: true
         padded: true
-        closeReserve: Roost.theme.panelCloseReserve
+        headShown: false
         startDirectory: () => root.cwd
     }
 }

@@ -343,8 +343,14 @@ private slots:
                                    .arg(instance, control->objectName())
                                    .arg(QDebug::toString(SceneRect(control)))
                                    .arg(QDebug::toString(close))));
-                shown.insert(instance);
             }
+            // Kill of the shell is in the header, beside the close button.
+            QQuickItem* const kill =
+                PanelByInstance(instance)->findChild<QQuickItem*>("shellKill");
+            QVERIFY2(kill != nullptr && kill->isVisible(),
+                     qPrintable(instance));
+            QVERIFY2(!close.intersects(SceneRect(kill)), qPrintable(instance));
+            shown.insert(instance);
             // The pull requests button is not there without a pull request:
             // its place is the same, and is tested all the same.
             const auto pulls =
