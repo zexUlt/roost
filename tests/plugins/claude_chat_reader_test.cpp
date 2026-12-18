@@ -810,6 +810,24 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // The same kind in two chats is one line in the log of the backend.
+    void AnUnknownKindIsInTheLogOnceForTwoChats() {
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson", 0)});
+        Script(SID1, QJsonArray{Play("plain_turn.updates.ndjson", 0)});
+        Touch(SID1, "{\"type\":\"future-kind\"}\n");
+        Touch(SID2, "{\"type\":\"future-kind\"}\n");
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open("s1").contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("record type \"future-kind\" is not known"),
+            TIMEOUT_MS);
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        // The second chat has been opened and read: the line is not repeated.
+        QTest::qWait(500);
+        QCOMPARE(Backend_.Count("record type \"future-kind\" is not known"), 1);
+    }
+
     // A prompt sent during a turn is in the transcript as an attachment, which
     // the adapter does not give: the backend puts it in its place, in a read
     // by a cursor and in the read from the start after a close.

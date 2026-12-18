@@ -191,53 +191,28 @@ QStringList QueuedPrompts::TakeWarnings() {
 
 void QueuedPrompts::NoteKinds(QByteArrayView line) {
     // The record types and attachment types of Claude Code 2.1.346.
-    static const QSet<QString> RECORDS{"user",
-                                       "assistant",
-                                       "attachment",
-                                       "system",
-                                       "queue-operation",
-                                       "api-request",
-                                       "api-request-blob",
-                                       "api-request-shape",
-                                       "api-request-route",
-                                       "ai-title",
-                                       "agent-name",
-                                       "mode",
-                                       "permission-mode",
-                                       "pr-link",
-                                       "atis-latch",
-                                       "last-prompt",
-                                       "relocated",
-                                       "worktree-state",
-                                       "file-history-snapshot",
-                                       "file-history-delta",
-                                       "tools-used"};
-    static const QSet<QString> ATTACHMENTS{"queued_command",
-                                           "prompt_snapshot",
-                                           "deferred_tools_delta",
-                                           "hook_success",
-                                           "task_reminder",
-                                           "nested_memory",
-                                           "environment",
-                                           "instructions",
-                                           "model",
-                                           "auto_mode",
-                                           "date",
-                                           "hook_additional_context",
-                                           "agent_listing_delta",
-                                           "mcp_instructions_delta",
-                                           "skill_listing",
-                                           "session_context",
-                                           "remote_session_change",
-                                           "edited_text_file",
-                                           "silent_turn_reminder",
-                                           "deferred_tools_record",
-                                           "compact_file_reference",
-                                           "total_tokens_reminder",
-                                           "task_status",
-                                           "thinking_drop",
-                                           "read_truncation_notice",
-                                           "plan_mode"};
+    static const QSet<QString> RECORDS{
+        "user", "assistant", "attachment", "system", "queue-operation",
+        "api-request", "api-request-blob", "api-request-shape",
+        "api-request-route", "ai-title", "agent-name", "mode",
+        "permission-mode", "pr-link", "atis-latch", "last-prompt", "relocated",
+        "worktree-state", "file-history-snapshot", "file-history-delta",
+        "tools-used",
+        // Nothing in them for the chat.
+        "cost-state", "isolation-latch", "custom-title", "agent-setting"};
+    static const QSet<QString> ATTACHMENTS{
+        "queued_command", "prompt_snapshot", "deferred_tools_delta",
+        "hook_success", "task_reminder", "nested_memory", "environment",
+        "instructions", "model", "auto_mode", "date", "hook_additional_context",
+        "agent_listing_delta", "mcp_instructions_delta", "skill_listing",
+        "session_context", "remote_session_change", "edited_text_file",
+        "silent_turn_reminder", "deferred_tools_record",
+        "compact_file_reference", "total_tokens_reminder", "task_status",
+        "thinking_drop", "read_truncation_notice", "plan_mode",
+        // Nothing in them for the chat.
+        "file", "command_permissions", "critical_system_reminder",
+        "invoked_skills", "hook_cancelled", "plan_mode_exit",
+        "hook_non_blocking_error", "hook_permission_decision"};
     // A record outside the chain starts with its type. shortcut: a record
     // with a parent has its type among many keys, which is not found without
     // a parse; only its attachment type is read, by the marker. Do it by a
