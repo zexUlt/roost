@@ -3246,6 +3246,9 @@ private slots:
         ShowDialog(PermissionDialog(), 2);
         QCOMPARE(In("chatDialogTitle")->property("text").toString(),
                  QString("Claude asks permission to use Bash"));
+        // 21-ui.md: the title of a dialog card is `groupFont`.
+        QCOMPARE(In("chatDialogTitle")->property("font").value<QFont>(),
+                 Theme()->property("groupFont").value<QFont>());
         QCOMPARE(In("chatDialogSummary")->property("text").toString(),
                  QString("npm test -- --watch=false"));
         QVERIFY(Shown(In("chatDialogAllowAlways")));
@@ -3365,6 +3368,195 @@ private slots:
                          {"answers", QJsonObject{{"Which color?", "blue"},
                                                  {"Which sizes?",
                                                   "small, large, huge"}}}}));
+    }
+
+    void AskCardWrap_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene : {"default", "narrow", "bigfont-narrow"}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
+                << false << QString(scene);
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
+                << true << QString(scene);
+        }
+    }
+
+    // #984: the texts are those of the real AskUserQuestion in the picture of
+    // the issue; every option text wraps and lies inside the card.
+    void AskCardWrap() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (scene.startsWith("bigfont")) {
+            settings["uiFontSize"] = 26;
+        }
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QFile file(Dir_->filePath("config/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(settings).toJson());
+        file.close();
+        const auto option = [](const QString& label,
+                               const QString& description) {
+            return QJsonObject{{"label", label}, {"description", description}};
+        };
+        const QJsonObject dialog{
+            {"id", "9"},
+            {"kind", "question"},
+            {"tool", "AskUserQuestion"},
+            {"questions",
+             QJsonArray{
+                 QJsonObject{
+                     {"question",
+                      QString::fromUtf8(
+                          "Что дизайнер roost делает? Нужно для промпта: от "
+                          "этого зависят инструменты и что он сдаёт.")},
+                     {"header", QString::fromUtf8("Роль")},
+                     {"multiSelect", false},
+                     {"options",
+                      QJsonArray{
+                          option(QString::fromUtf8(
+                                     "Автор и ревьюер (Recommended)"),
+                                 QString::fromUtf8(
+                                     "Проектирует новый UI (спека в ишью + "
+                                     "макет на QML со скринами) и отдельно "
+                                     "смотрит скрины UI-PR на визуальные "
+                                     "дефекты.")),
+                          option(QString::fromUtf8("Только автор макетов"),
+                                 QString::fromUtf8(
+                                     "Спеки и макеты новых экранов до "
+                                     "реализации. Ревью скринов остаётся "
+                                     "opus-ревьюеру с roost-review.")),
+                          option(QString::fromUtf8("Только визуальный ревьюер"),
+                                 QString::fromUtf8(
+                                     "Смотрит скрины PR по "
+                                     "18-style/21-ui/ux.md. Дёшево, но новые "
+                                     "экраны по-прежнему проектирую я."))}}},
+                 QJsonObject{
+                     {"question",
+                      QString::fromUtf8(
+                          "Где хранить определение агента designer?")},
+                     {"header", QString::fromUtf8("Где")},
+                     {"multiSelect", false},
+                     {"options",
+                      QJsonArray{
+                          option(
+                              QString::fromUtf8("В репо roost (Recommended)"),
+                              QString::fromUtf8(
+                                  ".claude/agents/designer.md, версия в git, "
+                                  "видна всем, кто откроет репо; правка — "
+                                  "через PR.")),
+                          option(QString::fromUtf8("У тебя в ~/.claude/agents"),
+                                 QString::fromUtf8(
+                                     "Приватно, работает во всех проектах, но "
+                                     "промпт будет про roost — в других "
+                                     "проектах мешает."))}}}}}};
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        // Tall enough that the whole card is in the picture.
+        if (scene.endsWith("narrow")) {
+            Window()->resize(360, 1500);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Panel()->width() <=
+                    Panel()->property("minimumWidth").toReal() + 1,
+                TIMEOUT_MS);
+            // The window as narrow as its layout lets it: the picture is the
+            // window, not the content past its edge.
+            Window()->resize(Window()->minimumWidth(), 1500);
+            QTRY_COMPARE_WITH_TIMEOUT(Window()->width(),
+                                      Window()->minimumWidth(), TIMEOUT_MS);
+            qInfo() << "window" << Window()->width();
+        } else {
+            Window()->resize(Window()->width(), 1000);
+        }
+        ShowDialog(dialog, 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 5,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        QMetaObject::invokeMethod(
+            Card(), "pick", Q_ARG(QVariant, 0),
+            Q_ARG(QVariant, options.at(0)->property("text")),
+            Q_ARG(QVariant, true));
+        QMetaObject::invokeMethod(
+            Card(), "pick", Q_ARG(QVariant, 1),
+            Q_ARG(QVariant, options.at(3)->property("text")),
+            Q_ARG(QVariant, true));
+        options.at(1)->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Feed()->property("pinQueued").toBool() && FeedAtEnd(), TIMEOUT_MS);
+        // The texts of every option lie inside the card and wrap by words.
+        QQuickItem* card = Card();
+        const qreal scale = Theme()->property("fontScale").toReal();
+        const qreal space = Theme()->property("space").toReal();
+        for (QQuickItem* box : options) {
+            QQuickItem* label = box->findChild<QQuickItem*>("checkBoxLabel");
+            QQuickItem* note =
+                box->findChild<QQuickItem*>("checkBoxDescription");
+            QVERIFY(label != nullptr && note != nullptr);
+            for (QQuickItem* text : {label, note}) {
+                const QRectF place = PlaceIn(card, text);
+                QVERIFY2(place.left() >= 0 && place.right() <= card->width(),
+                         qPrintable(QString("%1 %2..%3 of %4")
+                                        .arg(text->objectName())
+                                        .arg(place.left())
+                                        .arg(place.right())
+                                        .arg(card->width())));
+                // Not elided: the text is as tall as its lines need.
+                QVERIFY2(text->height() + 0.5 >=
+                             text->property("lineCount").toInt() *
+                                 text->property("lineHeight").toReal(),
+                         qPrintable(text->objectName()));
+            }
+            QVERIFY(PlaceIn(card, note).top() >= PlaceIn(card, label).bottom());
+            // The option holds both texts and the box is on the first line.
+            QVERIFY(box->height() >= label->height() + note->height());
+            QQuickItem* indicator =
+                box->property("indicator").value<QQuickItem*>();
+            QVERIFY(indicator != nullptr);
+            const QRectF dot = PlaceIn(box, indicator);
+            const QRectF first = PlaceIn(box, label);
+            const qreal lineHeight =
+                label->height() / label->property("lineCount").toInt();
+            QVERIFY(qAbs(dot.center().y() - (first.top() + lineHeight / 2)) <=
+                    1.0);
+            // The gap to the text follows the font like the box does.
+            QCOMPARE_NE(first.left(), 0.0);
+            QVERIFY(qAbs(first.left() - dot.right() - qRound(space * scale)) <=
+                    1.0);
+            // The screen reader hears the label, then the description.
+            QAccessibleInterface* accessible = AccessibleOf(box);
+            QCOMPARE(accessible->text(QAccessible::Name),
+                     box->property("text").toString());
+            QCOMPARE(accessible->text(QAccessible::Description),
+                     box->property("description").toString());
+        }
+        if (scene != "default") {
+            // The long description does not fit one line of the narrow card.
+            QVERIFY(options.at(0)
+                        ->findChild<QQuickItem*>("checkBoxDescription")
+                        ->property("lineCount")
+                        .toInt() > 1);
+            QVERIFY(options.at(0)->height() >
+                    Theme()->property("controlHeight").toReal());
+        }
+        qInfo() << "panel" << Panel()->width() << "card" << card->width()
+                << "minimum" << Panel()->property("minimumWidth").toReal();
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(
+            Window(),
+            QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
     void APlanCardApprovesOrKeepsPlanning() {

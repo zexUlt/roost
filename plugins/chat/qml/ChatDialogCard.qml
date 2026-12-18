@@ -182,7 +182,7 @@ FocusScope {
                 objectName: "chatDialogTitle"
                 Layout.fillWidth: true
                 text: root.kind === "question" ? "Claude asks" : root.kind === "plan" ? "Claude proposes a plan" : "Claude asks permission to use " + (root.dialog.tool ?? "")
-                font: Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold, false)
+                font: Roost.theme.groupFont
                 color: Roost.theme.textStrong
                 elide: Text.ElideRight
             }
@@ -349,7 +349,8 @@ FocusScope {
                             objectName: "chatDialogOption"
                             Layout.fillWidth: true
                             round: !questionBlock.modelData.multiSelect
-                            text: modelData.label + (modelData.description !== "" ? " — " + modelData.description : "")
+                            text: modelData.label
+                            description: modelData.description ?? ""
                             checked: (root.picked[questionBlock.index] ?? []).indexOf(modelData.label) >= 0
                             onToggled: root.pick(questionBlock.index, modelData.label, checked)
                         }
