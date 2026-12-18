@@ -132,8 +132,14 @@ FocusScope {
     // The folder of a file as the list shows it: relative to the cwd of the
     // session, "" for the cwd itself, the home as "~" outside it (a plan lies
     // in ~/.claude/plans). The backend sends canonical paths, so the cwd is
-    // taken canonical too.
-    function shownDirectory(path) {
+    // taken canonical too. A file of the job folder of the session (`jobPath`,
+    // its path inside the folder) is under "job": the folder lies in
+    // ~/.claude/jobs/<id>, a long path that tells nothing.
+    function shownDirectory(path, jobPath) {
+        if (jobPath) {
+            const sub = directoryOf(jobPath);
+            return sub === "" ? "job" : "job/" + sub;
+        }
         const directory = directoryOf(path);
         if (cwd !== "" && directory === cwd) {
             return "";
@@ -165,7 +171,7 @@ FocusScope {
             entries.push({
                 "path": path,
                 "name": path.slice(path.lastIndexOf("/") + 1),
-                "dir": shownDirectory(path),
+                "dir": shownDirectory(path, file.jobPath ? String(file.jobPath) : ""),
                 "mtime": Number(file.mtime),
                 "size": Number(file.size ?? 0),
                 "time": shownTime(Number(file.mtime)),

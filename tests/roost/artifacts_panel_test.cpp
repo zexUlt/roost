@@ -92,12 +92,17 @@ bool WriteFile(const QString& path, const QByteArray& content) {
 
 // What the backend sends for a file of the case.
 // The backend sends canonical paths, the cwd of a session may be a symlink.
-QJsonObject Entry(const QString& path, qint64 mtime, bool plan = false) {
+QJsonObject Entry(const QString& path, qint64 mtime, bool plan = false,
+                  const QString& jobPath = {}) {
     QJsonObject entry{{"path", QFileInfo(path).canonicalFilePath()},
                       {"mtime", mtime},
                       {"size", QFileInfo(path).size()}};
     if (plan) {
         entry.insert("kind", "plan");
+    }
+    if (!jobPath.isEmpty()) {
+        entry.insert("kind", "job");
+        entry.insert("jobPath", jobPath);
     }
     return entry;
 }
@@ -373,6 +378,31 @@ private slots:
         Config_.reset();
         Socket_.reset();
         Home_.reset();
+    }
+
+    // A file of the job folder of the session lies in ~/.claude/jobs/<id>: its
+    // folder is shown as `job`, `job/tmp` for a subfolder, not as that path.
+    void AJobFileShowsTheShortJobFolder() {
+        const QString plan = Dir_->filePath("home/.claude/jobs/job-id/plan.md");
+        const QString scratch =
+            Dir_->filePath("home/.claude/jobs/job-id/tmp/scratch.md");
+        QVERIFY(WriteFile(plan, MARKDOWN));
+        QVERIFY(WriteFile(scratch, MARKDOWN));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Boot(Files({Entry(plan, now, false, "plan.md"),
+                    Entry(scratch, now - 1000, false, "tmp/scratch.md")}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("files").toList().size(), 2,
+                                  TIMEOUT_MS);
+        const QStringList details = Rows("artifactsDetail");
+        QCOMPARE(details.size(), 2);
+        QVERIFY2(details.at(0).startsWith("job · "), qPrintable(details.at(0)));
+        QVERIFY2(details.at(1).startsWith("job/tmp · "),
+                 qPrintable(details.at(1)));
+        QVERIFY(SaveSnapshot(Window(), "job"));
     }
 
     // The newest file is first, with its folder relative to the cwd; the plan

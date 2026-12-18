@@ -325,6 +325,38 @@ private slots:
                               "project/notes.md"}));
     }
 
+    // The Write of notes.md (8-9) with its path changed to the job folder of
+    // the session, and to that of another one: only the own folder is listed,
+    // subfolders too; the rest of the config dir is not.
+    void TheJobFolderOfTheSessionIsListed() {
+        const QByteArray notes = Cwd().toUtf8() + "/notes.md";
+        const QString job = Config() + "/jobs/own-id";
+        Make(job + "/plan.md", Between(8, 9));
+        Make(job + "/tmp/scratch.md", Between(8, 9));
+        Make(Config() + "/jobs/other-id/plan.md", Between(8, 9));
+        Make(Config() + "/settings.json", Between(8, 9));
+        SessionFiles files;
+        for (const QString& path :
+             {job + "/plan.md", job + "/tmp/scratch.md",
+              Config() + "/jobs/other-id/plan.md", Config() + "/settings.json",
+              Config() + "/jobs/own-id/../other-id/plan.md"}) {
+            Feed(files, 8, 9, {{notes, path.toUtf8()}});
+        }
+        std::vector<SessionFile> list = files.List(Cwd(), Config(), "own-id");
+        std::ranges::sort(list, {}, &SessionFile::Path);
+        QCOMPARE(list.size(), 2U);
+        QCOMPARE(list[0].JobPath, "plan.md");
+        QCOMPARE(list[1].JobPath, "tmp/scratch.md");
+        QVERIFY(!list[0].Plan);
+        // Without the id, or with an id that is no one path component, none.
+        QVERIFY(files.List(Cwd(), Config()).empty());
+        QVERIFY(files.List(Cwd(), Config(), "../jobs/own-id").empty());
+        QVERIFY(files.List(Cwd(), Config(), "other-id/..").empty());
+        // The mtime rule is the cwd's: a file older than the record is out.
+        Make(job + "/plan.md", Between(8, 9).addSecs(-3600));
+        QCOMPARE(files.List(Cwd(), Config(), "own-id").size(), 1U);
+    }
+
     // The Write of notes.md (8-9), then a later Bash result that lists more
     // names than List checks: a new Write of notes.md brings it back.
     void AFileWrittenAgainIsCheckedAmongManyNames() {
@@ -439,6 +471,45 @@ private slots:
         sessions.OnChanged(s3);
         QTRY_VERIFY_WITH_TIMEOUT(!published.isEmpty(), 10'000);
         QCOMPARE(published.first().first, "claude.files.s3.changed");
+    }
+
+    // The id of the session in the listing is the name of its job folder: its
+    // file is in the answer, as a `job` one with its path in the folder; the
+    // job folder of another session is not.
+    void TheSessionIdIsTheJobFolder() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        qputenv("CLAUDE_CONFIG_DIR", Config().toUtf8());
+        const QString transcript =
+            Config() + "/projects/" + MungedDirectory(Cwd()) +
+            "/00000000-0000-4000-8000-000000000001.jsonl";
+        Make(Config() + "/jobs/s1/tmp/plan.md", Between(8, 9));
+        Make(Config() + "/jobs/s2/plan.md", Between(8, 9));
+        Make(transcript);
+        QFile file(transcript);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        for (const char* job : {"s1/tmp", "s2"}) {
+            QByteArray text;
+            for (const QByteArray& line : Lines().mid(8, 2)) {
+                text += line + '\n';
+            }
+            text.replace(Cwd().toUtf8() + "/notes.md",
+                         (Config() + "/jobs/" + job + "/plan.md").toUtf8());
+            file.write(text);
+        }
+        QVERIFY(file.flush());
+        FilesSessions sessions([](const QString&, const QJsonObject&) {});
+        Session session;
+        session.Id = "s1";
+        session.WorkingDirectory = Cwd();
+        session.TranscriptId = "00000000-0000-4000-8000-000000000001";
+        sessions.OnListing({session});
+        const auto answer = sessions.Open("s1");
+        QVERIFY(answer.has_value());
+        const QJsonArray list = answer->toObject().value("files").toArray();
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list.at(0).toObject().value("kind").toString(), "job");
+        QCOMPARE(list.at(0).toObject().value("jobPath").toString(),
+                 "tmp/plan.md");
     }
 
     // Not above projects/ of the config dir, which holds more than the

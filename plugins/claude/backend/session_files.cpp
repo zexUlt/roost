@@ -207,13 +207,20 @@ void SessionFiles::Feed(QByteArrayView line) {
 }
 
 std::vector<SessionFile> SessionFiles::List(const QString& cwd,
-                                            const QString& configDir) const {
+                                            const QString& configDir,
+                                            const QString& jobId) const {
     const QString root = QDir(cwd).canonicalPath();
     const QString config =
         configDir.isEmpty() ? QString() : QDir(configDir).canonicalPath();
     const QString plans = config.isEmpty() ? QString() : config + u"/plans";
+    // The job folder of this session; an id that is no one path component
+    // gives none (as ReadDetail).
+    const QString job = config.isEmpty() || jobId.isEmpty() ||
+                                jobId.contains(u'/') || jobId.startsWith(u'.')
+                            ? QString()
+                            : QDir(config + u"/jobs/" + jobId).canonicalPath();
     std::vector<SessionFile> found;
-    if (root.isEmpty() && plans.isEmpty()) {
+    if (root.isEmpty() && plans.isEmpty() && job.isEmpty()) {
         return found;
     }
     // The newest names; the rest are not touched.
@@ -247,11 +254,14 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
         const bool plan = !plans.isEmpty() &&
                           canonical.startsWith(plans + u'/') &&
                           canonical.endsWith(QStringLiteral(".md"));
-        // The config dir holds credentials and settings: only a plan of it.
+        const bool inJob = !job.isEmpty() && canonical.startsWith(job + u'/');
+        // The config dir holds credentials and settings: only a plan of it and
+        // the job folder of the session.
         const bool inConfig =
             !config.isEmpty() && canonical.startsWith(config + u'/');
-        if (!plan && (inConfig || root.isEmpty() ||
-                      !canonical.startsWith(root + u'/'))) {
+        if (!plan && !inJob &&
+            (inConfig || root.isEmpty() ||
+             !canonical.startsWith(root + u'/'))) {
             continue;
         }
         const QFileInfo info(canonical);
@@ -260,7 +270,8 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
             continue;
         }
         seen.insert(canonical);
-        found.push_back({canonical, mtime, info.size(), plan});
+        found.push_back({canonical, mtime, info.size(), plan,
+                         inJob ? canonical.mid(job.size() + 1) : QString()});
     }
     std::ranges::sort(found, [](const SessionFile& a, const SessionFile& b) {
         return a.Mtime != b.Mtime ? a.Mtime > b.Mtime : a.Path < b.Path;

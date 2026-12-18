@@ -33,6 +33,9 @@ struct SessionFile {
     qint64 Size = 0;
     // A Markdown file of the plans folder of Claude Code, not of the cwd.
     bool Plan = false;
+    // For a file of the job folder of the session: its path inside it, else
+    // empty.
+    QString JobPath;
     bool operator==(const SessionFile&) const = default;
 };
 
@@ -62,12 +65,15 @@ public:
     // first, at most MAX_FILES. A Markdown file of `configDir`/plans (the
     // folder of plans of Claude Code, the same rules) is kept too, whatever
     // its place to the cwd, and is a Plan. Nothing else under `configDir` is
-    // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude).
+    // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude), but
+    // the job folder of the session, `configDir`/jobs/`jobId` (subfolders too,
+    // the same rules), whatever its place to the cwd; its files have JobPath.
     // shortcut: a script that writes a file without naming it, a path after
     // `cd sub &&`, a file copied with `cp -p` (old mtime) and a path with a
     // space are not found; the list starts over with a new transcript.
     std::vector<SessionFile> List(const QString& cwd,
-                                  const QString& configDir = {}) const;
+                                  const QString& configDir = {},
+                                  const QString& jobId = {}) const;
 
 private:
     // The time of the first record that names a path (the file is not older
