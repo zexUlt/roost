@@ -555,6 +555,60 @@ private:
         return window;
     }
 
+    // The answers of the fixture backend `claude`: the runtime is ready, and
+    // `limitsRelay` is `answer` ({result} or {error}).
+    bool AnswerLimits(const QJsonObject& answer) {
+        return testing::WriteChatAnswers(
+            ClaudeDir(),
+            {{"runtime",
+              QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+             {"limitsRelay", answer}});
+    }
+
+    static QJsonObject LimitsResult(const QString& state, bool hasCommand) {
+        return {{"result",
+                 QJsonObject{{"state", state}, {"hasCommand", hasCommand}}}};
+    }
+
+    static QJsonObject LimitsError(const QString& message) {
+        return {{"error", QJsonObject{{"code", -32603}, {"message", message}}}};
+    }
+
+    static QString TextOf(const SettingsWindow& window, const QString& name) {
+        return window.Find(name) == nullptr
+                   ? QString()
+                   : window.Find(name)->property("text").toString();
+    }
+
+    // Off, on and a refusal, drawn for a person to look at, in the light and
+    // the dark theme and at a font of 26 (ROOST_TEST_SNAPSHOTS).
+    void DrawLimitsRow(const QString& tag) {
+        QVERIFY(AnswerLimits(LimitsResult("off", true)));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        // At a great font the page is long: the picture holds all of it.
+        window->Window()->resize(800, tag == "font26" ? 2000 : 900);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatLimitsAction") != nullptr &&
+                window->Find("chatLimitsAction")->isVisible() &&
+                window->Find("chatLimitsAction")->width() > 0,
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "off-" + tag));
+        QVERIFY(AnswerLimits(LimitsResult("on", true)));
+        Click(*window, window->Find("chatLimitsAction"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Find("chatLimitsAction")->property("text"),
+            QVariant("Turn Off"), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "on-" + tag));
+        QVERIFY(AnswerLimits(
+            LimitsError("settings.json changed while roost was editing it; "
+                        "try again")));
+        Click(*window, window->Find("chatLimitsAction"));
+        QTRY_VERIFY_WITH_TIMEOUT(window->Find("chatLimitsError")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "error-" + tag));
+    }
+
     // The text of the section of the adapter; empty when it is not shown.
     static QString AdapterText(const SettingsWindow& window) {
         QQuickItem* section = window.Find("chatAdapterSection");
@@ -5723,6 +5777,158 @@ private slots:
                 .value("args")
                 .toObject(),
             (QJsonObject{{"action", "install"}}), TIMEOUT_MS);
+    }
+
+    // The row "Show plan limits ..." says what the backend read from
+    // settings.json: off, on, and no status line of the person's own. Only the
+    // state was asked for; a click sends install or remove and shows the state
+    // that comes back. Nothing here touches a real ~/.claude: the backend is
+    // the fixture.
+    void TheLimitsRowShowsTheRelayAndTurnsItOnAndOff() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(AnswerLimits(LimitsResult("off", true)));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatLimitsAction") != nullptr &&
+                window->Find("chatLimitsAction")->isVisible(),
+            TIMEOUT_MS);
+        QQuickItem* action = window->Find("chatLimitsAction");
+        QCOMPARE(action->property("text"), QVariant("Turn On"));
+        QVERIFY(action->isEnabled());
+        const QString off = TextOf(*window, "chatLimitsText");
+        QVERIFY(off.startsWith("Off. Shows the 5-hour and weekly limits"));
+        QVERIFY(off.contains(
+            "Claude Code copies its input to roost, then runs your command"));
+        QVERIFY(!off.contains("no status line"));
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "limitsRelay").size(), 1);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "limitsRelay")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"action", "status"}}));
+
+        QVERIFY(AnswerLimits(LimitsResult("on", true)));
+        Click(*window, action);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "limitsRelay").size(), 2,
+            TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "limitsRelay")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"action", "install"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(action->property("text"),
+                                  QVariant("Turn Off"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            TextOf(*window, "chatLimitsText").startsWith("On. Shows"),
+            TIMEOUT_MS);
+
+        QVERIFY(AnswerLimits(LimitsResult("off", true)));
+        Click(*window, action);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "limitsRelay").size(), 3,
+            TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "limitsRelay")
+                     .last()
+                     .value("args")
+                     .toObject(),
+                 (QJsonObject{{"action", "remove"}}));
+        QTRY_COMPARE_WITH_TIMEOUT(action->property("text"), QVariant("Turn On"),
+                                  TIMEOUT_MS);
+        QVERIFY(!window->Find("chatLimitsError")->isVisible());
+    }
+
+    // No status line of the person's own: the text says what turning on costs.
+    void TheLimitsRowWarnsThatThereIsNoStatusLineOfTheirOwn() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(AnswerLimits(LimitsResult("off", false)));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            TextOf(*window, "chatLimitsText")
+                .endsWith("You have no status line in Claude Code: turning "
+                          "this on leaves an empty one and hides its footer "
+                          "hints."),
+            TIMEOUT_MS);
+    }
+
+    // A refusal stays in the footer, announced, until the next action; the
+    // state does not change, and the button tries again.
+    void TheLimitsRowKeepsTheErrorUntilTheNextAction() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(AnswerLimits(LimitsResult("off", true)));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatLimitsAction") != nullptr &&
+                window->Find("chatLimitsAction")->isVisible(),
+            TIMEOUT_MS);
+        QQuickItem* action = window->Find("chatLimitsAction");
+        QVERIFY(AnswerLimits(
+            LimitsError("settings.json changed while roost was editing it; "
+                        "try again")));
+        Click(*window, action);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatLimitsError")->isVisible() &&
+                TextOf(*window, "chatLimitsError")
+                    .startsWith("Could not change the Claude Code settings: "
+                                "settings.json changed"),
+            TIMEOUT_MS);
+        QCOMPARE(action->property("text"), QVariant("Turn On"));
+        QVERIFY(action->isEnabled());
+        QVERIFY(testing::SaveSnapshot(window->Window(), "error"));
+
+        QVERIFY(AnswerLimits(LimitsResult("on", true)));
+        Click(*window, action);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Find("chatLimitsError")->isVisible(),
+                                 TIMEOUT_MS);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "limitsRelay").size(), 3);
+    }
+
+    // settings.json that is not JSON: the button is off, nothing is sent, and
+    // the text says to fix the file.
+    void TheLimitsRowRefusesABrokenSettingsFile() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QVERIFY(AnswerLimits(LimitsError(
+            "/h/.claude/settings.json is not valid JSON: unterminated object "
+            "at offset 9")));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("chatLimitsError") != nullptr &&
+                window->Find("chatLimitsError")->isVisible(),
+            TIMEOUT_MS);
+        QVERIFY(TextOf(*window, "chatLimitsError")
+                    .endsWith("; fix the file and reopen this page"));
+        QVERIFY(TextOf(*window, "chatLimitsError").contains("not valid JSON"));
+        QVERIFY(!window->Find("chatLimitsAction")->isEnabled());
+        Click(*window, window->Find("chatLimitsAction"));
+        BackendBarrier(*window);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "limitsRelay").size(), 1);
+    }
+
+    void TheLimitsRowIsDrawnInTheLightTheme() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        DrawLimitsRow("light");
+    }
+
+    void TheLimitsRowIsDrawnInTheDarkTheme() {
+        const QString themeFile = WriteDarkTheme();
+        QVERIFY(!themeFile.isEmpty());
+        testing::ScopedEnv theme("ROOST_TEST_THEME_FILE", themeFile.toUtf8());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"theme": "test"})"));
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        DrawLimitsRow("dark");
+    }
+
+    void TheLimitsRowIsDrawnAtAGreatFont() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"uiFontSize": 26})"));
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        DrawLimitsRow("font26");
     }
 
     // The stale plugin can also be removed: a second button, only in that

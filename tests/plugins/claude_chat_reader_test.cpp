@@ -2987,6 +2987,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Backend_.Count("`pools` is empty") >= 1,
                                  TIMEOUT_MS);
         QCOMPARE(Backend_.CountAtEnd("`pools` is empty"), 1);
+        // The way out is named: the relay is off here.
+        QVERIFY(
+            Backend_.LogHas("Settings → Chat → Limits can take them from "
+                            "Claude Code's status line"));
     }
 
     // An answer with windows ends the run of empty ones: the next empty one

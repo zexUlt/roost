@@ -22,6 +22,13 @@ import "AdapterDownload.js" as Download
 // backend (`claude.chat.dialogPlugin`) when the page is first shown, never
 // assumed.
 //
+// Then "Limits": the status line relay (ADR 017), which lets the chat show the
+// 5-hour and weekly limits when roost cannot read them. Turn On and Turn Off run
+// only on a click, with no confirmation (Turn Off puts the command back); the
+// state is read from `settings.json` through the backend
+// (`claude.chat.limitsRelay`) when the page is first shown and again after
+// each action, never assumed: until the first answer the group is not shown.
+//
 // Below, one switch, off by default, that picks what a session opens in, the
 // agent's own TUI or the panel chat.view. The window reads the value and swaps
 // the view of the terminal slot of the default layout (roost/shell.cpp).
@@ -36,7 +43,7 @@ Item {
     property string pluginId
 
     implicitHeight: column.implicitHeight
-    Layout.minimumWidth: Math.max(adapterSection.leastWidth, dialogsSection.leastWidth, sessionsSection.leastWidth)
+    Layout.minimumWidth: Math.max(adapterSection.leastWidth, dialogsSection.leastWidth, limitsSection.leastWidth, sessionsSection.leastWidth)
 
     // shortcut: only claude has a reader to download; when a second agent has
     // one, the page walks the agents with the capability chat of plugins.list.
@@ -64,6 +71,20 @@ Item {
     property string dialogError: ""
     // Counts the runs: the answer of an earlier one is dropped.
     property int dialogGeneration: 0
+
+    // The relay of the status line: "on", "off", or "" while it is not read or
+    // could not be.
+    property string limitsState: ""
+    // The person has a status line of their own (not the empty one the relay made).
+    property bool limitsHasCommand: true
+    // "install" or "remove" while it runs, else "".
+    property string limitsBusy: ""
+    // Why the last read, Turn On or Turn Off failed; stays until the next action.
+    property string limitsError: ""
+    // settings.json is not valid JSON: nothing can be changed until it is fixed.
+    property bool limitsBroken: false
+    // Counts the runs: the answer of an earlier one is dropped.
+    property int limitsGeneration: 0
 
     readonly property string runtimeState: runtime && typeof runtime.state === "string" ? runtime.state : ""
     readonly property bool known: ["consent", "declined", "installing", "failed", "ready"].indexOf(runtimeState) >= 0
@@ -156,6 +177,52 @@ Item {
         });
     }
 
+    // action: status, install or remove. The result is the state read back
+    // from settings.json.
+    function runLimitsRelay(action) {
+        if (Roost.commands === null || !Roost.connected || (limitsBusy !== "" && action !== "status") || (action !== "status" && (limitsState === "" || limitsBroken))) {
+            return;
+        }
+        const mine = ++limitsGeneration;
+        if (action === "status") {
+            // A new read: what was known before is not shown as the answer.
+            limitsState = "";
+            limitsBusy = "";
+        } else {
+            limitsBusy = action;
+            limitsError = "";
+        }
+        Roost.commands.run(agent + ".chat.limitsRelay", {
+            "action": action
+        }, (error, result) => {
+            if (mine !== limitsGeneration) {
+                return;
+            }
+            limitsBusy = "";
+            if (error || !result || (result.state !== "on" && result.state !== "off")) {
+                const reason = oneLine(errorText(error));
+                limitsBroken = reason.indexOf("is not valid JSON") >= 0;
+                limitsError = (action === "status" ? "Could not read the Claude Code settings: " : "Could not change the Claude Code settings: ") + reason + (limitsBroken ? "; fix the file and reopen this page" : "");
+                if (action === "status") {
+                    limitsState = "";
+                }
+            } else {
+                limitsBroken = false;
+                limitsError = "";
+                limitsState = result.state;
+                limitsHasCommand = result.hasCommand !== false;
+            }
+            if (limitsError !== "") {
+                Accessible.announce(limitsError, Accessible.Assertive);
+            }
+        });
+    }
+
+    function limitsHelp() {
+        const on = limitsState === "on";
+        return (on ? "On. " : "Off. ") + "Shows the 5-hour and weekly limits in the chat when roost cannot read them, for example with a claude setup-token login. Changes the status line command in ~/.claude/settings.json: Claude Code copies its input to roost, then runs your command, so your status line looks the same. Turning this off puts your command back." + (limitsHasCommand ? "" : on ? " You had no status line in Claude Code: it is empty now and its footer hints are hidden; turning this off removes it." : " You have no status line in Claude Code: turning this on leaves an empty one and hides its footer hints.");
+    }
+
     // On a window, and shown: an item with no parent counts as visible, and the
     // window puts the page in its place only after it is made. With a query
     // the settings window shows all pages (`visible`) and collapses those with
@@ -168,6 +235,7 @@ Item {
             asked = true;
             readRuntime();
             runDialogPlugin("status");
+            runLimitsRelay("status");
         }
     }
 
@@ -374,6 +442,39 @@ Item {
         }
 
         SettingsGroup {
+            id: limitsSection
+
+            objectName: "chatLimitsSection"
+            visible: root.limitsState !== "" || root.limitsError !== ""
+            title: "Limits"
+
+            SettingsRow {
+                id: limitsRow
+
+                title: "Show plan limits from Claude Code's status line"
+                help: root.limitsState === "" ? "" : root.limitsHelp()
+                helpName: "chatLimitsText"
+                footer: Label {
+                    objectName: "chatLimitsError"
+                    Layout.fillWidth: true
+                    visible: root.limitsError !== ""
+                    text: root.limitsError
+                    font: Roost.theme.metaFont
+                    color: Roost.theme.error
+                    wrapMode: Text.Wrap
+                }
+
+                RoostButton {
+                    objectName: "chatLimitsAction"
+                    enabled: root.limitsState !== "" && root.limitsBusy === "" && !root.limitsBroken
+                    variant: root.limitsState === "on" ? "normal" : "primary"
+                    text: root.limitsBusy === "install" ? "Turning On\u2026" : root.limitsBusy === "remove" ? "Turning Off\u2026" : root.limitsState === "on" ? "Turn Off" : "Turn On"
+                    onClicked: root.runLimitsRelay(root.limitsState === "on" ? "remove" : "install")
+                }
+            }
+        }
+
+        SettingsGroup {
             id: sessionsSection
 
             title: "Sessions"
@@ -410,6 +511,7 @@ Item {
             if (Roost.connected && root.asked) {
                 root.readRuntime();
                 root.runDialogPlugin("status");
+                root.runLimitsRelay("status");
             }
         }
     }
