@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 
@@ -84,6 +85,9 @@ public:
         int MaxFailures = 3;
         // The prefix of the lines of the adapter in the log.
         const char* LogName = "claude-acp";
+        // The lines of the adapter's stderr go to the log at Info (each
+        // distinct line once, at most 64 per process), not Debug.
+        bool StderrAsInfo = false;
     };
 
     AcpReader(StartSource source, Options options, QObject* parent = nullptr);
@@ -139,6 +143,9 @@ signals:
     // answered (`beforeAnswer`), or failed `MaxFailures` times in a row. It
     // has stopped and dropped everything.
     void Failed(const QString& problem, bool beforeAnswer);
+    // `initialize` got no answer in time and the process is killed, with the
+    // next one to start (not the end of the reader: `Failed` is that).
+    void StartTimedOut(const QString& problem);
     // A notification of the adapter that is no session update, and the
     // `available_commands_update` of a session that is not being read.
     void Notification(const QString& method, const QJsonObject& params);
@@ -165,6 +172,8 @@ private:
     void SendRead();
     void Write(const QJsonObject& message);
     void OnOutput();
+    // Reads the stderr; `last`: the process ended, so no line is still coming.
+    void OnStderr(bool last);
     void OnLine(const QByteArray& line);
     void OnInitialized(const QJsonObject& response);
     void OnReadResponse(const QJsonObject& response);
@@ -188,6 +197,12 @@ private:
     QByteArray Buffer_;
     QString Version_;
     QString LastStderr_;
+    // The end of the stderr read so far, which has no newline yet.
+    QByteArray StderrPartial_;
+    // The lines already logged (StderrAsInfo): at most MAX_SEEN_STDERR, then
+    // StderrCapped_ and no more.
+    QSet<QString> SeenStderr_;
+    bool StderrCapped_ = false;
     qint64 NextId_ = 1;
     qint64 InitializeId_ = 0;
     qint64 ReadId_ = 0;

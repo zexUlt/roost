@@ -37,10 +37,15 @@ std::chrono::milliseconds QuotaBackoff(std::chrono::milliseconds poll,
 // Claude Code process of the session with it) and starts it again after the
 // same wait: a second `session/new` is never sent to a process with one open.
 // An adapter with no `quota` capability is stopped and left stopped. A
-// well-formed answer with no plan limits (an account with no plan: an API key,
-// Bedrock) also leaves no limits, but keeps the session and asks again every
-// BackoffMax. If the adapter ends by itself, it is started again after the same
-// wait. The status line runs again when a window expires.
+// well-formed answer with no plan limits (`pools: []`, which the adapter gives
+// while it has no usage: an account with no plan (an API key, Bedrock), a
+// login without the profile scope, or a read that failed) also leaves no
+// limits, but keeps the session, and asks again after the same doubling wait
+// as a failure, counted over the answers of this kind in a row, so that a
+// transient one is asked again soon and a lasting one converges to BackoffMax;
+// an answer with windows starts the count over. If the adapter ends by itself,
+// it is started again after the same wait. The status line runs again when a
+// window expires.
 class QuotaWatcher : public QObject {
     Q_OBJECT
 
@@ -89,7 +94,9 @@ private:
     void Poll();
     void AskStatus();
     void OnStatus(const QJsonObject& response);
-    void Failed();
+    void Failed(const QString& reason);
+    // The Info line of the first failure of this process of the adapter.
+    void LogFirstFailure(const QString& reason);
     // The adapter is gone; `unexpected`: by itself, so it is started again.
     void Reset(bool unexpected);
     void ScheduleRestart();
@@ -115,7 +122,12 @@ private:
     // The adapter advertised no `quota`: it is not started until Stop.
     bool Disabled_ = false;
     bool StatusWanted_ = true;
+    // The Info lines are once for a process of the adapter (Reset).
+    bool LoggedNoWindows_ = false;
+    bool LoggedFailed_ = false;
     int Failures_ = 0;
+    // Answers with no plan windows in a row (the wait of the next question).
+    int Empties_ = 0;
 };
 
 }  // namespace roost::claude
