@@ -42,6 +42,43 @@ FocusScope {
     property var picked: ({})
     property var otherText: ({})
     property var otherOn: ({})
+    // Two questions or more: one tab each, `shown` is the one in view.
+    readonly property bool tabbed: kind === "question" && questions.length > 1
+    property int shown: 0
+
+    // The tab of `index` takes the view, and the keyboard when `focusTab` or
+    // when the keyboard is on the strip already. The keyboard goes first: the
+    // tab that has it cannot stop being a stop of Tab.
+    function showTab(index, focusTab) {
+        const target = Math.max(0, Math.min(questions.length - 1, index));
+        let onStrip = focusTab;
+        for (let i = 0; i < questions.length; ++i) {
+            onStrip = onStrip || tabRepeater.itemAt(i).activeFocus;
+        }
+        if (onStrip) {
+            tabRepeater.itemAt(target).forceActiveFocus(Qt.TabFocusReason);
+        }
+        shown = target;
+    }
+
+    // After a pick of a single select: the next question with no answer, after
+    // `index` and round; the keyboard, if it was in the card, goes to its
+    // first option.
+    function advanceFrom(index) {
+        for (let step = 1; step < questions.length; ++step) {
+            const next = (index + step) % questions.length;
+            if (answerOf(next) === "") {
+                const keyboard = root.activeFocus;
+                shown = next;
+                if (keyboard) {
+                    questionRepeater.itemAt(next).focusFirst();
+                }
+                const header = questions[next].header ?? "";
+                Accessible.announce((header !== "" ? header + ": " : "") + questions[next].question, Accessible.Polite);
+                return;
+            }
+        }
+    }
 
     // A card that swaps to another dialog under the mouse can take a click aimed
     // at the old one: the buttons stay off this long after a swap (as a browser
@@ -71,6 +108,7 @@ FocusScope {
         picked = {};
         otherText = {};
         otherOn = {};
+        shown = 0;
         message.text = "";
         guarded = shownId !== "" && dialogId !== "";
         shownId = dialogId;
@@ -117,6 +155,9 @@ FocusScope {
             otherOn = off;
         }
         picked = next;
+        if (tabbed && on && !questions[index].multiSelect) {
+            advanceFrom(index);
+        }
     }
 
     function setOther(index, on) {
@@ -182,7 +223,7 @@ FocusScope {
                 objectName: "chatDialogTitle"
                 Layout.fillWidth: true
                 text: root.kind === "question" ? "Claude asks" : root.kind === "plan" ? "Claude proposes a plan" : "Claude asks permission to use " + (root.dialog.tool ?? "")
-                font: Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold, false)
+                font: Roost.theme.groupFont
                 color: Roost.theme.textStrong
                 elide: Text.ElideRight
             }
@@ -311,7 +352,112 @@ FocusScope {
                 }
             }
 
+            // The tabs of the questions: a `canvas` strip as the tabs of the
+            // layout (TabNode.qml), wrapping onto more rows when narrow.
+            Rectangle {
+                objectName: "chatDialogTabs"
+                Layout.fillWidth: true
+                visible: root.tabbed
+                implicitHeight: tabFlow.implicitHeight + 2 * Roost.theme.spaceSmall
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.canvas
+                Accessible.role: Accessible.PageTabList
+                Accessible.name: "Questions"
+
+                Flow {
+                    id: tabFlow
+
+                    x: Roost.theme.spaceSmall
+                    y: Roost.theme.spaceSmall
+                    width: parent.width - 2 * Roost.theme.spaceSmall
+                    spacing: Roost.theme.spaceSmall
+
+                    Repeater {
+                        id: tabRepeater
+
+                        model: root.tabbed ? root.questions : []
+
+                        TabButton {
+                            id: tab
+
+                            required property var modelData
+                            required property int index
+                            readonly property bool current: root.shown === index
+                            readonly property bool answered: root.answerOf(index) !== ""
+
+                            objectName: "chatDialogTab"
+                            checkable: false
+                            // One stop of Tab for the row: the current tab.
+                            activeFocusOnTab: current
+                            focusPolicy: Qt.TabFocus
+                            width: Math.min(implicitWidth, tabFlow.width)
+                            text: modelData.header !== "" ? modelData.header : "Question " + (index + 1)
+                            font: Roost.theme.rowFont
+                            horizontalPadding: 12
+                            verticalPadding: 6 // grid-exception: 18-style.md, plate of a tab
+                            onClicked: root.showTab(index, false)
+                            Keys.onLeftPressed: root.showTab(index - 1, true)
+                            Keys.onRightPressed: root.showTab(index + 1, true)
+                            Keys.onPressed: event => {
+                                if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                                    root.showTab(event.key === Qt.Key_Home ? 0 : root.questions.length - 1, true);
+                                    event.accepted = true;
+                                }
+                            }
+                            Accessible.role: Accessible.PageTab
+                            Accessible.name: text + (answered ? ", answered" : ", not answered")
+                            Accessible.selected: current
+                            ToolTip.visible: hovered && tabText.truncated
+                            ToolTip.delay: 600
+                            ToolTip.text: text
+
+                            contentItem: RowLayout {
+                                spacing: Roost.theme.spaceSmall
+
+                                Icon {
+                                    objectName: "chatDialogTabMark"
+                                    // Tabler Icons, icons/outline/circle-check.svg and circle.svg (THIRD_PARTY_LICENSES).
+                                    paths: tab.answered ? '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M9 12l2 2l4 -4"/>' : '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/>'
+                                    size: Math.round(16 * Roost.theme.fontScale)
+                                    color: tabText.color
+                                }
+
+                                Text {
+                                    id: tabText
+
+                                    objectName: "chatDialogTabText"
+                                    Layout.fillWidth: true
+                                    text: tab.text
+                                    font: tab.font
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                    color: tab.current ? Roost.theme.focus : tab.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                                }
+                            }
+
+                            background: Rectangle {
+                                radius: Roost.theme.radiusControl
+                                color: tab.current ? Roost.theme.surface : tab.hovered ? Roost.theme.hoverBackground : "transparent"
+
+                                Rectangle {
+                                    objectName: "focusRing"
+                                    anchors.fill: parent
+                                    anchors.margins: -(2 + Roost.theme.cursorRingWidth)
+                                    visible: tab.visualFocus
+                                    radius: parent.radius + 2 + Roost.theme.cursorRingWidth
+                                    color: "transparent"
+                                    border.width: Roost.theme.cursorRingWidth
+                                    border.color: Roost.theme.focus
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Repeater {
+                id: questionRepeater
+
                 model: root.kind === "question" ? root.questions : []
 
                 ColumnLayout {
@@ -320,13 +466,19 @@ FocusScope {
                     required property var modelData
                     required property int index
 
+                    function focusFirst() {
+                        optionRepeater.itemAt(0).forceActiveFocus(Qt.TabFocusReason);
+                    }
+
                     objectName: "chatDialogQuestion"
                     Layout.fillWidth: true
+                    visible: !root.tabbed || root.shown === index
                     spacing: 2
 
                     Label {
                         Layout.fillWidth: true
-                        visible: text !== ""
+                        // With tabs the header is the tab.
+                        visible: text !== "" && !root.tabbed
                         text: questionBlock.modelData.header
                         font: Roost.theme.metaFont
                         color: Roost.theme.textSecondary
@@ -341,6 +493,8 @@ FocusScope {
                     }
 
                     Repeater {
+                        id: optionRepeater
+
                         model: questionBlock.modelData.options
 
                         RoostCheckBox {
@@ -349,7 +503,8 @@ FocusScope {
                             objectName: "chatDialogOption"
                             Layout.fillWidth: true
                             round: !questionBlock.modelData.multiSelect
-                            text: modelData.label + (modelData.description !== "" ? " — " + modelData.description : "")
+                            text: modelData.label
+                            description: modelData.description ?? ""
                             checked: (root.picked[questionBlock.index] ?? []).indexOf(modelData.label) >= 0
                             onToggled: root.pick(questionBlock.index, modelData.label, checked)
                         }

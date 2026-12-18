@@ -110,6 +110,7 @@ private slots:
                 RoostSwitch { objectName: "switchBare"; x: 400; y: 0; Accessible.name: "Gamma" }
                 RoostCheckBox { objectName: "box"; x: 0; y: 50; text: "Delta" }
                 RoostCheckBox { objectName: "boxBare"; x: 400; y: 50; Accessible.name: "Zeta" }
+                RoostCheckBox { objectName: "boxNote"; x: 600; y: 50; text: "Eta"; description: "Theta" }
                 RoostCheckBox { objectName: "boxOff"; x: 200; y: 50; text: "Epsilon"; enabled: false }
                 RoostField { objectName: "field"; x: 0; y: 100; width: 150; label: "Name" }
                 RoostField { objectName: "fieldHint"; x: 200; y: 100; width: 150; placeholderText: "Filter" }
@@ -209,6 +210,10 @@ private slots:
             QVERIFY2(item->property("checked").toBool(), name);
             QVERIFY2(accessible->state().checked, name);
         }
+        // The reader hears the label, then the description (#984).
+        QAccessibleInterface* const note = Accessible(Find("boxNote"));
+        QCOMPARE(note->text(QAccessible::Name), QString("Eta"));
+        QCOMPARE(note->text(QAccessible::Description), QString("Theta"));
         QAccessibleInterface* const off = Accessible(Find("switchOff"));
         QVERIFY(off->state().disabled);
     }
@@ -434,7 +439,9 @@ private slots:
             font.setPixelSize(80);
             item->setProperty("minHeight", 10);
             item->setProperty("font", font);
-            QVERIFY2(item->implicitHeight() > 60.0, name);
+            // A wrapping text lays itself out on the next polish.
+            QTRY_VERIFY2_WITH_TIMEOUT(item->implicitHeight() > 60.0, name,
+                                      TIMEOUT_MS);
         }
     }
 

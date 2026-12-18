@@ -3288,6 +3288,9 @@ private slots:
         ShowDialog(PermissionDialog(), 2);
         QCOMPARE(In("chatDialogTitle")->property("text").toString(),
                  QString("Claude asks permission to use Bash"));
+        // 21-ui.md: the title of a dialog card is `groupFont`.
+        QCOMPARE(In("chatDialogTitle")->property("font").value<QFont>(),
+                 Theme()->property("groupFont").value<QFont>());
         QCOMPARE(In("chatDialogSummary")->property("text").toString(),
                  QString("npm test -- --watch=false"));
         QVERIFY(Shown(In("chatDialogAllowAlways")));
@@ -3373,13 +3376,26 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 4,
                                   TIMEOUT_MS);
         const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        const QList<QQuickItem*> tabs = ItemsNamed("chatDialogTab");
+        QCOMPARE(tabs.size(), 2);
         Click(options.at(0));
         QVERIFY(!Enabled("chatDialogSubmit"));
+        // The pick moved the card to the second question.
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
+                                  TIMEOUT_MS);
+        Click(options.at(2));
+        Click(options.at(3));
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
+        // A single select takes one option: blue replaces red.
+        Click(tabs.at(0));
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 0,
+                                  TIMEOUT_MS);
         Click(options.at(1));
         QTRY_VERIFY_WITH_TIMEOUT(!options.at(0)->property("checked").toBool(),
                                  TIMEOUT_MS);
-        Click(options.at(2));
-        Click(options.at(3));
+        Click(tabs.at(1));
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
+                                  TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_question"));
         // Other on the multi select adds a text to the labels.
@@ -3407,6 +3423,657 @@ private slots:
                          {"answers", QJsonObject{{"Which color?", "blue"},
                                                  {"Which sizes?",
                                                   "small, large, huge"}}}}));
+    }
+
+    void AskCardWrap_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene : {"default", "narrow", "bigfont-narrow"}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
+                << false << QString(scene);
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
+                << true << QString(scene);
+        }
+    }
+
+    // #984: the texts are those of the real AskUserQuestion in the picture of
+    // the issue; every option text wraps and lies inside the card.
+    void AskCardWrap() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (scene.startsWith("bigfont")) {
+            settings["uiFontSize"] = 26;
+        }
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QFile file(Dir_->filePath("config/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(settings).toJson());
+        file.close();
+        const auto option = [](const QString& label,
+                               const QString& description) {
+            return QJsonObject{{"label", label}, {"description", description}};
+        };
+        const QJsonObject dialog{
+            {"id", "9"},
+            {"kind", "question"},
+            {"tool", "AskUserQuestion"},
+            {"questions",
+             QJsonArray{
+                 QJsonObject{
+                     {"question",
+                      QString::fromUtf8(
+                          "Что дизайнер roost делает? Нужно для промпта: от "
+                          "этого зависят инструменты и что он сдаёт.")},
+                     {"header", QString::fromUtf8("Роль")},
+                     {"multiSelect", false},
+                     {"options",
+                      QJsonArray{
+                          option(QString::fromUtf8(
+                                     "Автор и ревьюер (Recommended)"),
+                                 QString::fromUtf8(
+                                     "Проектирует новый UI (спека в ишью + "
+                                     "макет на QML со скринами) и отдельно "
+                                     "смотрит скрины UI-PR на визуальные "
+                                     "дефекты.")),
+                          option(QString::fromUtf8("Только автор макетов"),
+                                 QString::fromUtf8(
+                                     "Спеки и макеты новых экранов до "
+                                     "реализации. Ревью скринов остаётся "
+                                     "opus-ревьюеру с roost-review.")),
+                          option(QString::fromUtf8("Только визуальный ревьюер"),
+                                 QString::fromUtf8(
+                                     "Смотрит скрины PR по "
+                                     "18-style/21-ui/ux.md. Дёшево, но новые "
+                                     "экраны по-прежнему проектирую я."))}}},
+                 QJsonObject{
+                     {"question",
+                      QString::fromUtf8(
+                          "Где хранить определение агента designer?")},
+                     {"header", QString::fromUtf8("Где")},
+                     {"multiSelect", false},
+                     {"options",
+                      QJsonArray{
+                          option(
+                              QString::fromUtf8("В репо roost (Recommended)"),
+                              QString::fromUtf8(
+                                  ".claude/agents/designer.md, версия в git, "
+                                  "видна всем, кто откроет репо; правка — "
+                                  "через PR.")),
+                          option(QString::fromUtf8("У тебя в ~/.claude/agents"),
+                                 QString::fromUtf8(
+                                     "Приватно, работает во всех проектах, но "
+                                     "промпт будет про roost — в других "
+                                     "проектах мешает."))}}}}}};
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        // Tall enough that the whole card is in the picture.
+        if (scene.endsWith("narrow")) {
+            Window()->resize(360, 1500);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Panel()->width() <=
+                    Panel()->property("minimumWidth").toReal() + 1,
+                TIMEOUT_MS);
+            // The window as narrow as its layout lets it: the picture is the
+            // window, not the content past its edge.
+            Window()->resize(Window()->minimumWidth(), 1500);
+            QTRY_COMPARE_WITH_TIMEOUT(Window()->width(),
+                                      Window()->minimumWidth(), TIMEOUT_MS);
+            qInfo() << "window" << Window()->width();
+        } else {
+            Window()->resize(Window()->width(), 1000);
+        }
+        ShowDialog(dialog, 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 5,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        QMetaObject::invokeMethod(
+            Card(), "pick", Q_ARG(QVariant, 0),
+            Q_ARG(QVariant, options.at(0)->property("text")),
+            Q_ARG(QVariant, true));
+        QMetaObject::invokeMethod(
+            Card(), "pick", Q_ARG(QVariant, 1),
+            Q_ARG(QVariant, options.at(3)->property("text")),
+            Q_ARG(QVariant, true));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Feed()->property("pinQueued").toBool() && FeedAtEnd(), TIMEOUT_MS);
+        // The texts of every option lie inside the card and wrap by words.
+        // The questions are tabs: each option is looked at on its own tab.
+        QQuickItem* card = Card();
+        const qreal scale = Theme()->property("fontScale").toReal();
+        const qreal space = Theme()->property("space").toReal();
+        for (QQuickItem* box : options) {
+            QMetaObject::invokeMethod(
+                Card(), "showTab",
+                Q_ARG(QVariant, options.indexOf(box) < 3 ? 0 : 1),
+                Q_ARG(QVariant, false));
+            QTRY_VERIFY_WITH_TIMEOUT(Shown(box), TIMEOUT_MS);
+            QQuickItem* label = box->findChild<QQuickItem*>("checkBoxLabel");
+            QQuickItem* note =
+                box->findChild<QQuickItem*>("checkBoxDescription");
+            QVERIFY(label != nullptr && note != nullptr);
+            for (QQuickItem* text : {label, note}) {
+                const QRectF place = PlaceIn(card, text);
+                QVERIFY2(place.left() >= 0 && place.right() <= card->width(),
+                         qPrintable(QString("%1 %2..%3 of %4")
+                                        .arg(text->objectName())
+                                        .arg(place.left())
+                                        .arg(place.right())
+                                        .arg(card->width())));
+                // The lines are not wider than the text item: it wraps.
+                QVERIFY2(text->property("paintedWidth").toReal() <=
+                             text->width() + 0.5,
+                         qPrintable(text->objectName()));
+                // Not elided: the text is as tall as its lines need.
+                QVERIFY2(text->height() + 0.5 >=
+                             text->property("lineCount").toInt() *
+                                 text->property("lineHeight").toReal(),
+                         qPrintable(text->objectName()));
+            }
+            QVERIFY(PlaceIn(card, note).top() >= PlaceIn(card, label).bottom());
+            // The option holds both texts and the box is on the first line.
+            QVERIFY(box->height() >= label->height() + note->height());
+            // The air above and below the texts follows the font like the
+            // box: its ring does not come to the neighbour's text.
+            const qreal air =
+                qRound(Theme()->property("spaceSmall").toReal() * scale);
+            QVERIFY2(
+                PlaceIn(box, label).top() >= air - 0.5 &&
+                    box->height() - PlaceIn(box, note).bottom() >= air - 0.5,
+                qPrintable(
+                    QString("air %1: top %2, bottom %3")
+                        .arg(air)
+                        .arg(PlaceIn(box, label).top())
+                        .arg(box->height() - PlaceIn(box, note).bottom())));
+            QQuickItem* indicator =
+                box->property("indicator").value<QQuickItem*>();
+            QVERIFY(indicator != nullptr);
+            const QRectF dot = PlaceIn(box, indicator);
+            const QRectF first = PlaceIn(box, label);
+            const qreal lineHeight =
+                label->height() / label->property("lineCount").toInt();
+            QVERIFY(qAbs(dot.center().y() - (first.top() + lineHeight / 2)) <=
+                    1.0);
+            // The gap to the text follows the font like the box does.
+            QCOMPARE_NE(first.left(), 0.0);
+            QVERIFY(qAbs(first.left() - dot.right() - qRound(space * scale)) <=
+                    1.0);
+            // The screen reader hears the label, then the description.
+            QAccessibleInterface* accessible = AccessibleOf(box);
+            QCOMPARE(accessible->text(QAccessible::Name),
+                     box->property("text").toString());
+            QCOMPARE(accessible->text(QAccessible::Description),
+                     box->property("description").toString());
+        }
+        QMetaObject::invokeMethod(Card(), "showTab", Q_ARG(QVariant, 0),
+                                  Q_ARG(QVariant, false));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(options.at(1)), TIMEOUT_MS);
+        options.at(1)->forceActiveFocus(Qt::TabFocusReason);
+        if (scene != "default") {
+            // The long description does not fit one line of the narrow card.
+            QVERIFY(options.at(0)
+                        ->findChild<QQuickItem*>("checkBoxDescription")
+                        ->property("lineCount")
+                        .toInt() > 1);
+            QVERIFY(options.at(0)->height() >
+                    Theme()->property("controlHeight").toReal());
+        }
+        qInfo() << "panel" << Panel()->width() << "card" << card->width()
+                << "minimum" << Panel()->property("minimumWidth").toReal();
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(
+            Window(),
+            QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
+    }
+
+    // #984, tabs: the questions of QuestionDialog() (Color single, Size
+    // multi), `count` of them, the ones past two get their own headers.
+    static QJsonObject TabbedDialog(int count, const char* id = "2") {
+        QJsonObject dialog = QuestionDialog();
+        QJsonArray questions = dialog.value("questions").toArray();
+        for (const char* header : {"Shape", "Material"}) {
+            QJsonObject more = questions.at(0).toObject();
+            more["header"] = header;
+            more["question"] = QStringLiteral("Which %1?").arg(header);
+            questions.append(more);
+        }
+        while (questions.size() > count) {
+            questions.removeLast();
+        }
+        dialog["questions"] = questions;
+        dialog["id"] = id;
+        return dialog;
+    }
+
+    QString NameOf(QQuickItem* item) {
+        return AccessibleOf(item)->text(QAccessible::Name);
+    }
+
+    // Two questions or more are tabs, the header of each is its tab and the
+    // reader says if it has an answer; one question has no strip.
+    void TwoQuestionsAreTabsAndOneIsNot() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(TabbedDialog(2), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogTab").size(), 2,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> tabs = ItemsNamed("chatDialogTab");
+        QQuickItem* strip = In("chatDialogTabs");
+        QVERIFY(strip != nullptr && Shown(strip));
+        QCOMPARE(AccessibleOf(strip)->role(), QAccessible::PageTabList);
+        QCOMPARE(NameOf(strip), QString("Questions"));
+        QCOMPARE(AccessibleOf(tabs.at(0))->role(), QAccessible::PageTab);
+        QCOMPARE(NameOf(tabs.at(0)), QString("Color, not answered"));
+        QCOMPARE(NameOf(tabs.at(1)), QString("Size, not answered"));
+        const QList<QQuickItem*> questions = ItemsNamed("chatDialogQuestion");
+        QCOMPARE(questions.size(), 2);
+        QVERIFY(questions.at(0)->isVisible());
+        QVERIFY(!questions.at(1)->isVisible());
+        // Tab, not the header line, carries the header.
+        QCOMPARE(Card()->property("shown").toInt(), 0);
+        const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        QMetaObject::invokeMethod(
+            Card(), "pick", Q_ARG(QVariant, 0),
+            Q_ARG(QVariant, options.at(0)->property("text")),
+            Q_ARG(QVariant, true));
+        QTRY_COMPARE_WITH_TIMEOUT(NameOf(tabs.at(0)),
+                                  QString("Color, answered"), TIMEOUT_MS);
+        QCOMPARE(NameOf(tabs.at(1)), QString("Size, not answered"));
+        // A new dialog starts at its first tab again.
+        QCOMPARE(Card()->property("shown").toInt(), 1);
+        ShowDialog(TabbedDialog(1, "3"), 3);
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 0,
+                                  TIMEOUT_MS);
+        QVERIFY(!strip->isVisible());
+        QVERIFY(ItemsNamed("chatDialogTab").isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogQuestion").size(), 1,
+                                  TIMEOUT_MS);
+        QVERIFY(ItemsNamed("chatDialogQuestion").at(0)->isVisible());
+    }
+
+    // The strip is one stop of Tab; on it the arrows and Home / End show the
+    // other questions and keep the keyboard on the strip, with no wrap.
+    void TheArrowKeysMoveBetweenTheTabs() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(TabbedDialog(3), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogTab").size(), 3,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> tabs = ItemsNamed("chatDialogTab");
+        tabs.at(0)->forceActiveFocus(Qt::TabFocusReason);
+        const auto at = [&](int shown) {
+            QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), shown,
+                                      TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Window()->activeFocusItem() == tabs.at(shown), TIMEOUT_MS);
+        };
+        QTest::keyClick(Window(), Qt::Key_Left);
+        at(0);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        at(1);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        at(2);
+        QTest::keyClick(Window(), Qt::Key_Right);
+        at(2);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        at(0);
+        QTest::keyClick(Window(), Qt::Key_End);
+        at(2);
+        QTest::keyClick(Window(), Qt::Key_Left);
+        at(1);
+        // Only the current tab is a stop of Tab.
+        QVERIFY(tabs.at(1)->property("activeFocusOnTab").toBool());
+        QVERIFY(!tabs.at(0)->property("activeFocusOnTab").toBool());
+        QVERIFY(!tabs.at(2)->property("activeFocusOnTab").toBool());
+        // A click shows a tab; the keyboard stays on the strip if it was
+        // there, and is not taken if it was elsewhere.
+        Click(tabs.at(2));
+        at(2);
+        ItemsNamed("chatDialogOption")
+            .at(0)
+            ->forceActiveFocus(Qt::TabFocusReason);
+        Click(tabs.at(0));
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 0,
+                                  TIMEOUT_MS);
+        QVERIFY(!tabs.contains(Window()->activeFocusItem()));
+    }
+
+    // In the field of Other the arrows move the cursor, not the tab.
+    void TheArrowKeysInOthersFieldMoveTheCursor() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(TabbedDialog(2), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogTab").size(), 2,
+                                  TIMEOUT_MS);
+        QMetaObject::invokeMethod(Card(), "showTab", Q_ARG(QVariant, 1),
+                                  Q_ARG(QVariant, false));
+        QMetaObject::invokeMethod(Card(), "setOther", Q_ARG(QVariant, 1),
+                                  Q_ARG(QVariant, true));
+        QQuickItem* field = ItemsNamed("chatDialogOtherText").at(1);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(field), TIMEOUT_MS);
+        field->forceActiveFocus();
+        Type("ab");
+        QTest::keyClick(Window(), Qt::Key_Left);
+        QTRY_COMPARE_WITH_TIMEOUT(field->property("cursorPosition").toInt(), 1,
+                                  TIMEOUT_MS);
+        QCOMPARE(Card()->property("shown").toInt(), 1);
+        QCOMPARE(Window()->activeFocusItem(), field);
+    }
+
+    // A pick of a single select shows the next question with no answer, the
+    // keyboard goes with it; a multi select, Other and a question that is the
+    // only one left do not move the card.
+    void APickOfASingleSelectShowsTheNextQuestion() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(TabbedDialog(3), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 6,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        // Questions: Color (0, 1), Size multi (2, 3), Shape (4, 5).
+        options.at(0)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Window()->activeFocusItem() == options.at(2),
+                                 TIMEOUT_MS);
+        // A multi select stays: the person is still choosing.
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(options.at(2)->property("checked").toBool(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Card()->property("shown").toInt(), 1);
+        // Back to the first, change the answer: the next with no answer is
+        // the third, after the second that has one.
+        QMetaObject::invokeMethod(Card(), "showTab", Q_ARG(QVariant, 0),
+                                  Q_ARG(QVariant, false));
+        QMetaObject::invokeMethod(
+            Card(), "pick", Q_ARG(QVariant, 0),
+            Q_ARG(QVariant, options.at(1)->property("text")),
+            Q_ARG(QVariant, true));
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 2,
+                                  TIMEOUT_MS);
+        // The last one with no answer is answered: no question is left, the
+        // card stays.
+        QMetaObject::invokeMethod(
+            Card(), "pick", Q_ARG(QVariant, 2),
+            Q_ARG(QVariant, options.at(4)->property("text")),
+            Q_ARG(QVariant, true));
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
+        QCOMPARE(Card()->property("shown").toInt(), 2);
+        // Other of a single select is a pick that does not move the card.
+        QMetaObject::invokeMethod(Card(), "setOther", Q_ARG(QVariant, 0),
+                                  Q_ARG(QVariant, true));
+        QCOMPARE(Card()->property("shown").toInt(), 2);
+    }
+
+    // Submit is off until every question has an answer; Other on with an
+    // empty field is not an answer.
+    void SubmitWaitsForEveryQuestionOfTheTabs() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))},
+              {"answer", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(TabbedDialog(2), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 4,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        const QList<QQuickItem*> tabs = ItemsNamed("chatDialogTab");
+        QVERIFY(!Enabled("chatDialogSubmit"));
+        Click(options.at(0));
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
+                                  TIMEOUT_MS);
+        QVERIFY(!Enabled("chatDialogSubmit"));
+        QMetaObject::invokeMethod(Card(), "setOther", Q_ARG(QVariant, 1),
+                                  Q_ARG(QVariant, true));
+        QCOMPARE(NameOf(tabs.at(1)), QString("Size, not answered"));
+        QVERIFY(!Enabled("chatDialogSubmit"));
+        Click(options.at(2));
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
+        QCOMPARE(NameOf(tabs.at(1)), QString("Size, answered"));
+        // The card is laid out again by the last answer; a click before that
+        // frame goes to where the button was, not where it is.
+        // Its field of Other goes away and the button moves up: wait until
+        // the button has the same place in two frames one after another.
+        QPointF place;
+        int rested = 0;
+        while (rested < 2) {
+            NextFrame();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            const QPointF now = In("chatDialogSubmit")->mapToScene(QPointF());
+            rested = now == place ? rested + 1 : 0;
+            place = now;
+        }
+        Click(In("chatDialogSubmit"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("answer").size(), 1, TIMEOUT_MS);
+        QCOMPARE(
+            LastAnswer().value("answer").toObject(),
+            (QJsonObject{{"choice", "submit"},
+                         {"answers", QJsonObject{{"Which color?", "red"},
+                                                 {"Which sizes?", "small"}}}}));
+    }
+
+    // The tabs that do not fit a row go on the next one, none is cut off.
+    void TheTabsWrapInANarrowPanel() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Window()->resize(Window()->width(), 1000);
+        ShowDialog(TabbedDialog(4), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogTab").size(), 4,
+                                  TIMEOUT_MS);
+        const QList<QQuickItem*> tabs = ItemsNamed("chatDialogTab");
+        QQuickItem* strip = In("chatDialogTabs");
+        const auto rows = [&] {
+            QSet<int> tops;
+            for (QQuickItem* tab : tabs) {
+                const QRectF place = PlaceIn(strip, tab);
+                if (place.left() < 0 || place.right() > strip->width() ||
+                    place.bottom() > strip->height()) {
+                    return -1;
+                }
+                tops.insert(qRound(place.top()));
+            }
+            return int(tops.size());
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(rows(), 1, TIMEOUT_MS);
+        Window()->resize(360, 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Panel()->width() <= Panel()->property("minimumWidth").toReal() + 1,
+            TIMEOUT_MS);
+        Window()->resize(Window()->minimumWidth(), 1500);
+        QTRY_COMPARE_WITH_TIMEOUT(Window()->width(), Window()->minimumWidth(),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(rows() > 1, TIMEOUT_MS);
+    }
+
+    void AskCardTabs_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene :
+             {"initial", "answered", "narrow", "bigfont-narrow", "other",
+              "four-narrow", "one", "longheader-narrow"}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
+                << false << QString(scene);
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
+                << true << QString(scene);
+        }
+    }
+
+    // #984, tabs, the pictures: the two questions of the picture of the
+    // issue; "four" adds Color and Size of QuestionDialog() to show the tabs
+    // wrapping; "one" is the first question alone, with no tabs.
+    void AskCardTabs() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (scene.startsWith("bigfont")) {
+            settings["uiFontSize"] = 26;
+        }
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QFile file(Dir_->filePath("config/settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(settings).toJson());
+        file.close();
+        const auto option = [](const QString& label,
+                               const QString& description) {
+            return QJsonObject{{"label", label}, {"description", description}};
+        };
+        QJsonArray questions{
+            QJsonObject{
+                {"question", QString::fromUtf8(
+                                 "Что дизайнер roost делает? Нужно для "
+                                 "промпта: от этого зависят инструменты и что "
+                                 "он сдаёт.")},
+                {"header", QString::fromUtf8("Роль")},
+                {"multiSelect", false},
+                {"options",
+                 QJsonArray{
+                     option(QString::fromUtf8("Автор и ревьюер (Recommended)"),
+                            QString::fromUtf8(
+                                "Проектирует новый UI (спека в ишью + макет на "
+                                "QML со скринами) и отдельно смотрит скрины "
+                                "UI-PR на визуальные дефекты.")),
+                     option(QString::fromUtf8("Только автор макетов"),
+                            QString::fromUtf8(
+                                "Спеки и макеты новых экранов до реализации. "
+                                "Ревью скринов остаётся opus-ревьюеру с "
+                                "roost-review.")),
+                     option(QString::fromUtf8("Только визуальный ревьюер"),
+                            QString::fromUtf8(
+                                "Смотрит скрины PR по 18-style/21-ui/ux.md. "
+                                "Дёшево, но новые экраны по-прежнему "
+                                "проектирую я."))}}},
+            QJsonObject{
+                {"question",
+                 QString::fromUtf8("Где хранить определение агента designer?")},
+                {"header", QString::fromUtf8("Где")},
+                {"multiSelect", false},
+                {"options",
+                 QJsonArray{
+                     option(QString::fromUtf8("В репо roost (Recommended)"),
+                            QString::fromUtf8(
+                                ".claude/agents/designer.md, версия в git, "
+                                "видна всем, кто откроет репо; правка — через "
+                                "PR.")),
+                     option(
+                         QString::fromUtf8("У тебя в ~/.claude/agents"),
+                         QString::fromUtf8(
+                             "Приватно, работает во всех проектах, но промпт "
+                             "будет про roost — в других проектах "
+                             "мешает."))}}}};
+        if (scene == "four-narrow") {
+            for (const QJsonValue& extra :
+                 QuestionDialog().value("questions").toArray()) {
+                questions.append(extra);
+            }
+        } else if (scene == "one") {
+            questions.removeLast();
+        } else if (scene == "longheader-narrow") {
+            // A header past the width of the card is cut with an ellipsis.
+            QJsonObject first = questions.at(0).toObject();
+            first["header"] = QString::fromUtf8(
+                "Что именно делает дизайнер roost в проекте целиком");
+            questions.replace(0, first);
+        }
+        const QJsonObject dialog{{"id", "9"},
+                                 {"kind", "question"},
+                                 {"tool", "AskUserQuestion"},
+                                 {"questions", questions}};
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (scene.endsWith("narrow")) {
+            Window()->resize(360, 1500);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Panel()->width() <=
+                    Panel()->property("minimumWidth").toReal() + 1,
+                TIMEOUT_MS);
+            Window()->resize(Window()->minimumWidth(), 1500);
+            QTRY_COMPARE_WITH_TIMEOUT(Window()->width(),
+                                      Window()->minimumWidth(), TIMEOUT_MS);
+        } else {
+            Window()->resize(Window()->width(), 1000);
+        }
+        ShowDialog(dialog, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!ItemsNamed("chatDialogOption").isEmpty(),
+                                 TIMEOUT_MS);
+        const QList<QQuickItem*> options = ItemsNamed("chatDialogOption");
+        if (scene != "initial" && scene != "one") {
+            // The pick of the first question shows the second.
+            QMetaObject::invokeMethod(
+                Card(), "pick", Q_ARG(QVariant, 0),
+                Q_ARG(QVariant, options.at(0)->property("text")),
+                Q_ARG(QVariant, true));
+            QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
+                                      TIMEOUT_MS);
+        }
+        if (scene == "other") {
+            QMetaObject::invokeMethod(Card(), "setOther", Q_ARG(QVariant, 1),
+                                      Q_ARG(QVariant, true));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                ItemsNamed("chatDialogOtherText").at(1)->isVisible(),
+                TIMEOUT_MS);
+            ItemsNamed("chatDialogOtherText").at(1)->forceActiveFocus();
+            Type("In the repo, but in docs/agents");
+        } else if (scene == "one") {
+            options.at(1)->forceActiveFocus(Qt::TabFocusReason);
+        } else if (scene != "initial") {
+            QList<QQuickItem*> tabs = ItemsNamed("chatDialogTab");
+            QTRY_VERIFY_WITH_TIMEOUT(
+                !(tabs = ItemsNamed("chatDialogTab")).isEmpty(), TIMEOUT_MS);
+            const int shown = Card()->property("shown").toInt();
+            tabs.at(shown)->forceActiveFocus(Qt::TabFocusReason);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Feed()->property("pinQueued").toBool() && FeedAtEnd(), TIMEOUT_MS);
+        qInfo() << "panel" << Panel()->width() << "card" << Card()->width();
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(
+            Window(),
+            QStringLiteral("tabs-%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
     void APlanCardApprovesOrKeepsPlanning() {
