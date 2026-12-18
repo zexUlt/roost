@@ -1145,6 +1145,37 @@ private slots:
         QCOMPARE(Calls().count("plugin install roost@roost"), 1);
     }
 
+    // The command of the relay of the status line (ADR 017) over the real
+    // adapter: the settings and the data directory are the temporary ones.
+    void TheLimitsRelayCommandTurnsOnAndOff() {
+        QVERIFY(StartBackend());
+        WriteFile(Path("config/settings.json"),
+                  "{\n  \"statusLine\": {\"type\": \"command\", "
+                  "\"command\": \"echo mine\"}\n}\n");
+        const auto call = [&](const QString& action) {
+            return Backend_.Run("claude.chat.limitsRelay",
+                                QJsonObject{{"action", action}});
+        };
+        const auto result = [&](const QString& action) {
+            return call(action).value("result").toObject();
+        };
+        QCOMPARE(result("status"),
+                 (QJsonObject{{"state", "off"}, {"hasCommand", true}}));
+        QCOMPARE(result("install"),
+                 (QJsonObject{{"state", "on"}, {"hasCommand", true}}));
+        QVERIFY(QFileInfo(Path("data/claude-limits")).isDir());
+        QCOMPARE(result("status"),
+                 (QJsonObject{{"state", "on"}, {"hasCommand", true}}));
+        QCOMPARE(result("remove"),
+                 (QJsonObject{{"state", "off"}, {"hasCommand", true}}));
+        QFile settings(Path("config/settings.json"));
+        QVERIFY(settings.open(QIODevice::ReadOnly));
+        QVERIFY(settings.readAll().contains("\"echo mine\""));
+        const QJsonObject unknown = call("explode");
+        QVERIFY(unknown.contains("error"));
+        QVERIFY(!unknown.contains("result"));
+    }
+
     // A path with a newline in it is still a JSON string that a strict parser
     // reads back whole.
     void AHookPathWithANewlineWritesValidJson() {

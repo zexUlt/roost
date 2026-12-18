@@ -857,7 +857,7 @@ jsonrpc::Result Adapter::RunLimitsRelay(const QJsonValue& args) {
         return Failed(QStringLiteral("roost has no data directory"));
     }
     const RelayResult state =
-        action == QStringLiteral("status")    ? RelayStatus(settings)
+        action == QStringLiteral("status")    ? RelayStatus(settings, file)
         : action == QStringLiteral("install") ? TurnRelayOn(settings, file)
                                               : TurnRelayOff(settings, file);
     if (!state) {
@@ -867,14 +867,16 @@ jsonrpc::Result Adapter::RunLimitsRelay(const QJsonValue& args) {
         }
         return Failed(state.error());
     }
-    if (action == QStringLiteral("install")) {
-        qInfo("claude-quota: status line relay turned on in %s",
-              qUtf8Printable(settings));
-    } else if (action == QStringLiteral("remove")) {
-        qInfo(
-            "claude-quota: status line relay turned off in %s; the command "
-            "is back",
-            qUtf8Printable(settings));
+    if (state->Changed) {
+        if (action == QStringLiteral("install")) {
+            qInfo("claude-quota: status line relay turned on in %s",
+                  qUtf8Printable(settings));
+        } else {
+            qInfo(
+                "claude-quota: status line relay turned off in %s; the "
+                "command is back",
+                qUtf8Printable(settings));
+        }
     }
     return QJsonObject{
         {QStringLiteral("state"),

@@ -1,7 +1,7 @@
 // The relay of the status line of Claude Code (ADR 017): the wrapper and its
 // unwrap, the textual edit of settings.json, and the wrapped command run by
-// the real /bin/sh with the recorded input. Temporary directories only: the
-// settings of the person are never touched.
+// the real /bin/sh (and /bin/dash) with the recorded input. Temporary
+// directories only: the settings of the person are never touched.
 
 #include <QDir>
 #include <QFile>
@@ -11,6 +11,8 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <signal.h>
 
 #include "claude/backend/status_relay.hpp"
 
@@ -27,9 +29,10 @@ struct Ran {
 };
 
 // What Claude Code does with `command`: `/bin/sh -c`, the input on stdin.
-Ran RunShell(const QString& command, const QByteArray& input) {
+Ran RunShell(const QString& command, const QByteArray& input,
+             const QString& program = QStringLiteral("/bin/sh")) {
     QProcess shell;
-    shell.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), command});
+    shell.start(program, {QStringLiteral("-c"), command});
     if (!shell.waitForStarted(TIMEOUT_MS)) {
         qFatal("cannot start /bin/sh");
     }
@@ -136,10 +139,13 @@ private slots:
         QTest::addColumn<QString>("command");
         QTest::newRow("plain") << "echo hi";
         QTest::newRow("another tee") << "tee 'x' | cat";
-        QTest::newRow("no suffix")
-            << "tee '/f' 2>/dev/null | { echo hi\nr=$?; exit $r; }";
-        QTest::newRow("no brace") << "tee '/f' 2>/dev/null | echo hi\nr=$?; "
-                                     "cat >/dev/null; exit $r; }";
+        QTest::newRow("no exec")
+            << QString(WrapRelay("echo hi", "/f")).replace("exec ", "");
+        QTest::newRow("the paths differ")
+            << QString(WrapRelay("echo hi", "/f"))
+                   .replace("mv -f \"$t\" '/f'", "mv -f \"$t\" '/g'");
+        QTest::newRow("a tail after the original")
+            << WrapRelay("echo hi", "/f") + "; echo more";
         QTest::newRow("nothing inside") << WrapRelay(QString(), "/f");
     }
     void ACommandThatIsNoWrapperIsNotUnwrapped() {
@@ -154,65 +160,142 @@ private slots:
         QCOMPARE(UnwrapRelay(edited), "echo new | tr a-z A-Z");
     }
 
-    // The three runs below are what Claude Code does with the command.
+    // What Claude Code does with the command is `sh -c`, the input on stdin.
+    // /bin/dash is another parser of the same text, if the machine has it.
+    static QStringList Shells() { return {"/bin/sh", "/bin/dash"}; }
+    static void ShellRows() {
+        QTest::addColumn<QString>("shell");
+        for (const QString& shell : Shells()) {
+            QTest::newRow(qUtf8Printable(shell)) << shell;
+        }
+    }
+    static void SkipWithout(const QString& shell) {
+        if (!QFileInfo::exists(shell)) {
+            QSKIP("the shell is not on this machine");
+        }
+    }
+    QStringList Temporaries() const {
+        return QDir(Path("data/claude-limits")).entryList({"*.tmp.*"});
+    }
+
+    void TheOriginalGetsTheInputAndItsOutputAndCodeAreKept_data() {
+        ShellRows();
+    }
     void TheOriginalGetsTheInputAndItsOutputAndCodeAreKept() {
+        QFETCH(QString, shell);
+        SkipWithout(shell);
+        QVERIFY(QDir().mkpath(Path("data/claude-limits")));
         const QByteArray input = Recorded();
-        const Ran ran = RunShell(WrapRelay("cat; (exit 3)", Limits()), input);
+        const Ran ran =
+            RunShell(WrapRelay("cat; (exit 3)", Limits()), input, shell);
         QCOMPARE(ran.Out, input);
         QCOMPARE(ran.Code, 3);
         QVERIFY(!ran.Crashed);
-    }
-
-    void TheFileHasTheInput() {
-        QVERIFY(QDir().mkpath(Path("data/claude-limits")));
-        const QByteArray input = Recorded();
-        const Ran ran = RunShell(WrapRelay("cat", Limits()), input);
-        QCOMPARE(ran.Out, input);
-        QCOMPARE(ran.Code, 0);
         QCOMPARE(ReadAll(Limits()), input);
+        QCOMPARE(Temporaries(), QStringList());
     }
 
-    // The original never reads: without the drain the pipe closes under `tee`
-    // and the file stays short. The input is far over the buffer of a pipe.
+    // The original never reads, and the input is far over the buffer of a pipe:
+    // the file is whole all the same.
+    void AnOriginalThatDoesNotReadStdinStillLeavesTheWholeFile_data() {
+        ShellRows();
+    }
     void AnOriginalThatDoesNotReadStdinStillLeavesTheWholeFile() {
+        QFETCH(QString, shell);
+        SkipWithout(shell);
         QVERIFY(QDir().mkpath(Path("data/claude-limits")));
         const QByteArray input = Recorded() + QByteArray(2 << 20, '\n');
-        const Ran ran = RunShell(WrapRelay("echo hi", Limits()), input);
+        const Ran ran = RunShell(WrapRelay("echo hi", Limits()), input, shell);
         QCOMPARE(ran.Out, "hi\n");
         QCOMPARE(ran.Code, 0);
         QCOMPARE(ReadAll(Limits()).size(), input.size());
+        QCOMPARE(Temporaries(), QStringList());
     }
 
     void WithoutTheDirectoryTheOriginalStillGetsTheInput_data() {
-        QTest::addColumn<QString>("file");
-        QTest::newRow("no directory") << "/no/such/dir/f.json";
-        QTest::newRow("a directory") << "";
+        QTest::addColumn<QString>("shell");
+        QTest::addColumn<bool>("exists");
+        for (const QString& shell : Shells()) {
+            QTest::newRow(qUtf8Printable(shell + " no directory"))
+                << shell << false;
+            QTest::newRow(qUtf8Printable(shell + " a directory nobody writes"))
+                << shell << true;
+        }
     }
     void WithoutTheDirectoryTheOriginalStillGetsTheInput() {
-        QFETCH(QString, file);
-        const QString target = file.isEmpty() ? Dir_->path() : file;
+        QFETCH(QString, shell);
+        QFETCH(bool, exists);
+        SkipWithout(shell);
+        const QString directory = Path("data/claude-limits");
+        if (exists) {
+            QVERIFY(QDir().mkpath(directory));
+            QVERIFY(QFile::setPermissions(directory,
+                                          QFile::ReadOwner | QFile::ExeOwner));
+        }
         const QByteArray input = Recorded();
-        const Ran ran = RunShell(WrapRelay("cat; (exit 4)", target), input);
+        const Ran ran =
+            RunShell(WrapRelay("cat; (exit 4)", Limits()), input, shell);
+        QFile::setPermissions(
+            directory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         QCOMPARE(ran.Out, input);
         QCOMPARE(ran.Code, 4);
+        QVERIFY(!QFileInfo::exists(Limits()));
+        QCOMPARE(Temporaries(), QStringList());
     }
 
-    void AnOriginalTheShellCannotParseIsRefused_data() {
+    // A status line run that Claude Code cancels is a TERM to the pid of the
+    // shell it started: that pid must be the original, which `exec` gives it.
+    void ATermToTheShellKillsTheOriginal_data() { ShellRows(); }
+    void ATermToTheShellKillsTheOriginal() {
+        QFETCH(QString, shell);
+        SkipWithout(shell);
+        QVERIFY(QDir().mkpath(Path("data/claude-limits")));
+        const QString pidFile = Path("original.pid");
+        // `$$` of a subshell is the pid of the shell around it: a shell of its
+        // own tells the pid of what runs the original.
+        const QString original =
+            QStringLiteral("exec /bin/sh -c 'echo $$ >\"%1\"; exec sleep 60'")
+                .arg(pidFile);
+        QProcess process;
+        process.start(shell, {"-c", WrapRelay(original, Limits())});
+        QVERIFY(process.waitForStarted(TIMEOUT_MS));
+        process.write(Recorded());
+        process.closeWriteChannel();
+        QTRY_VERIFY_WITH_TIMEOUT(ReadAll(pidFile).endsWith('\n'), TIMEOUT_MS);
+        const qint64 pid = process.processId();
+        QCOMPARE(ReadAll(pidFile).trimmed().toLongLong(), pid);
+        // The file is there before the original runs, and no temporary is.
+        QCOMPARE(ReadAll(Limits()), Recorded());
+        QCOMPARE(Temporaries(), QStringList());
+        process.terminate();
+        QVERIFY(process.waitForFinished(TIMEOUT_MS));
+        QCOMPARE(process.exitStatus(), QProcess::CrashExit);
+        // Nothing is left of the original under another pid.
+        QTRY_VERIFY_WITH_TIMEOUT(::kill(static_cast<pid_t>(pid), 0) != 0,
+                                 TIMEOUT_MS);
+    }
+
+    // An open quote or a trailing backslash is the original's own trouble: the
+    // wrapper does not break, and the text is not refused.
+    void AnOriginalTheShellCannotParseStillRunsAndIsNotRefused_data() {
         QTest::addColumn<QByteArray>("command");
-        // `sh -n` takes the second one: the backslash joins the next line.
         QTest::newRow("open quote") << QByteArray("echo 'hi");
         QTest::newRow("trailing backslash") << QByteArray("echo hi \\\\");
     }
-    void AnOriginalTheShellCannotParseIsRefused() {
+    void AnOriginalTheShellCannotParseStillRunsAndIsNotRefused() {
         QFETCH(QByteArray, command);
         const QByteArray before = WithCommand(command, 2);
         WriteFile(Settings(), before);
         const auto result = TurnRelayOn(Settings(), Limits());
-        QVERIFY(!result);
-        QVERIFY2(result.error().contains("does not parse"),
-                 Why(result).constData());
+        QVERIFY2(result.has_value(), Why(result).constData());
+        const QString wrapped = CommandOf(ReadAll(Settings()));
+        QVERIFY(UnwrapRelay(wrapped));
+        QVERIFY(QDir().mkpath(Path("data/claude-limits")));
+        const Ran ran = RunShell(wrapped, Recorded());
+        QVERIFY(!ran.Crashed);
+        QCOMPARE(ReadAll(Limits()), Recorded());
+        QVERIFY(TurnRelayOff(Settings(), Limits()));
         QCOMPARE(ReadAll(Settings()), before);
-        QVERIFY(!QFileInfo::exists(Path("data")));
     }
 
     void OnlyTheCommandChangesAndOffGivesTheBytesBack_data() {
@@ -242,7 +325,7 @@ private slots:
                       QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup |
                       QFile::ReadOther | QFile::WriteOther | QFile::ExeOther),
                  QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        const auto status = RelayStatus(Settings());
+        const auto status = RelayStatus(Settings(), Limits());
         QCOMPARE(*status, *on);
 
         WriteFile(Limits(), Recorded());
@@ -280,7 +363,7 @@ private slots:
         QVERIFY(TurnRelayOn(Settings(), Limits()));
         // The person replaces the whole command.
         WriteFile(Settings(), WithCommand("echo mine", 2));
-        QCOMPARE(*RelayStatus(Settings()),
+        QCOMPARE(*RelayStatus(Settings(), Limits()),
                  (RelayState{.On = false, .HasCommand = true}));
         QVERIFY(TurnRelayOn(Settings(), Limits()));
         QCOMPARE(UnwrapRelay(CommandOf(ReadAll(Settings()))), "echo mine");
@@ -292,6 +375,9 @@ private slots:
             << QByteArray("{\n  \"model\": \"opus\",\n  \"env\": {}\n}\n");
         QTest::newRow("one line") << QByteArray("{\"model\": \"opus\"}\n");
         QTest::newRow("tabs") << QByteArray("{\n\t\"model\": \"opus\"\n}\n");
+        QTest::newRow("4 spaces")
+            << QByteArray("{\n    \"model\": \"opus\"\n}\n");
+        QTest::newRow("empty object") << QByteArray("{}\n");
     }
     void NoStatusLineIsMadeAndRemoved() {
         QFETCH(QByteArray, before);
@@ -302,7 +388,8 @@ private slots:
         const QJsonObject made =
             QJsonDocument::fromJson(ReadAll(Settings())).object();
         QCOMPARE(UnwrapRelay(CommandOf(ReadAll(Settings()))), ":");
-        QCOMPARE(made.value("model").toString(), "opus");
+        QCOMPARE(made.value("model").toString(),
+                 before.contains("opus") ? "opus" : "");
         QCOMPARE(made.value("statusLine").toObject().value("type").toString(),
                  "command");
         const auto off = TurnRelayOff(Settings(), Limits());
@@ -311,15 +398,71 @@ private slots:
         QCOMPARE(ReadAll(Settings()), before);
     }
 
-    void AnEmptyObjectGetsAStatusLineAndLosesIt() {
-        WriteFile(Settings(), "{}\n");
+    void TheKeyTakesTheIndentOfTheFile_data() {
+        QTest::addColumn<QByteArray>("before");
+        QTest::addColumn<QByteArray>("start");
+        QTest::newRow("4 spaces")
+            << QByteArray("{\n    \"model\": \"opus\"\n}\n")
+            << QByteArray("{\n    \"statusLine\"");
+        QTest::newRow("tabs") << QByteArray("{\n\t\"model\": \"opus\"\n}\n")
+                              << QByteArray("{\n\t\"statusLine\"");
+        QTest::newRow("empty object")
+            << QByteArray("{}\n") << QByteArray("{\n  \"statusLine\"");
+    }
+    void TheKeyTakesTheIndentOfTheFile() {
+        QFETCH(QByteArray, before);
+        QFETCH(QByteArray, start);
+        WriteFile(Settings(), before);
         QVERIFY(TurnRelayOn(Settings(), Limits()));
-        QVERIFY(QJsonDocument::fromJson(ReadAll(Settings()))
-                    .object()
-                    .contains("statusLine"));
+        QVERIFY2(ReadAll(Settings()).startsWith(start),
+                 ReadAll(Settings()).constData());
+    }
+
+    void TurningOffWithNoWrapperStillDeletesTheInputFile() {
+        // The person took the wrapper off by hand; the input stays stale.
+        WriteFile(Settings(), WithCommand("echo hi", 2));
+        WriteFile(Limits(), Recorded());
+        const auto off = TurnRelayOff(Settings(), Limits());
+        QVERIFY2(off.has_value(), Why(off).constData());
+        QCOMPARE(*off, (RelayState{.On = false, .HasCommand = true}));
+        QVERIFY(!QFileInfo::exists(Limits()));
+        QVERIFY(!off->Changed);
+        // And with no settings.json at all.
+        QVERIFY(QFile::remove(Settings()));
+        WriteFile(Limits(), Recorded());
         QVERIFY(TurnRelayOff(Settings(), Limits()));
-        QVERIFY(
-            QJsonDocument::fromJson(ReadAll(Settings())).object().isEmpty());
+        QVERIFY(!QFileInfo::exists(Limits()));
+    }
+
+    void AWrapperOfAnotherDataDirectoryIsNotOnAndTurnOnRewritesIt() {
+        WriteFile(Settings(), WithCommand("echo hi", 2));
+        QVERIFY(TurnRelayOn(Settings(), Path("other/f.json")));
+        QCOMPARE(*RelayStatus(Settings(), Limits()),
+                 (RelayState{.On = false, .HasCommand = true}));
+        const auto on = TurnRelayOn(Settings(), Limits());
+        QVERIFY2(on.has_value(), Why(on).constData());
+        QVERIFY(on->Changed);
+        QCOMPARE(ParseRelay(CommandOf(ReadAll(Settings())))->File, Limits());
+        QCOMPARE(*RelayStatus(Settings(), Limits()),
+                 (RelayState{.On = true, .HasCommand = true}));
+        // The same path again edits nothing.
+        const auto again = TurnRelayOn(Settings(), Limits());
+        QVERIFY(again && !again->Changed);
+    }
+
+    void ABrokenSymlinkIsRefusedAndStaysALink() {
+        QVERIFY(QDir().mkpath(Path("config")));
+        QVERIFY(QFile::link(Path("dotfiles/missing.json"), Settings()));
+        for (const auto& result : {TurnRelayOn(Settings(), Limits()),
+                                   TurnRelayOff(Settings(), Limits()),
+                                   RelayStatus(Settings(), Limits())}) {
+            QVERIFY(!result);
+            QVERIFY2(result.error().contains(Settings()),
+                     Why(result).constData());
+        }
+        QVERIFY(QFileInfo(Settings()).isSymLink());
+        QVERIFY(!QFileInfo::exists(Path("dotfiles")));
+        QVERIFY(!QFileInfo::exists(Path("data")));
     }
 
     void AMissingFileIsMadeWithMode0600() {
@@ -334,9 +477,9 @@ private slots:
     void AFileThatDoesNotParseIsNotTouched() {
         const QByteArray broken = "{\n  \"model\": \"opus\",\n";
         WriteFile(Settings(), broken);
-        for (const auto& result :
-             {TurnRelayOn(Settings(), Limits()),
-              TurnRelayOff(Settings(), Limits()), RelayStatus(Settings())}) {
+        for (const auto& result : {TurnRelayOn(Settings(), Limits()),
+                                   TurnRelayOff(Settings(), Limits()),
+                                   RelayStatus(Settings(), Limits())}) {
             QVERIFY(!result);
             QVERIFY2(result.error().contains(Settings()) &&
                          result.error().contains("not valid JSON"),
@@ -413,13 +556,13 @@ private slots:
     }
 
     void TheStatusIsReadFromTheFileEveryTime() {
-        QCOMPARE(*RelayStatus(Settings()),
+        QCOMPARE(*RelayStatus(Settings(), Limits()),
                  (RelayState{.On = false, .HasCommand = false}));
         WriteFile(Settings(), WithCommand("echo hi", 2));
-        QCOMPARE(*RelayStatus(Settings()),
+        QCOMPARE(*RelayStatus(Settings(), Limits()),
                  (RelayState{.On = false, .HasCommand = true}));
         QVERIFY(TurnRelayOn(Settings(), Limits()));
-        QCOMPARE(*RelayStatus(Settings()),
+        QCOMPARE(*RelayStatus(Settings(), Limits()),
                  (RelayState{.On = true, .HasCommand = true}));
     }
 

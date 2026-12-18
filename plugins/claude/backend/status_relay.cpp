@@ -6,7 +6,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -16,32 +15,23 @@ namespace roost::claude {
 
 namespace {
 
-constexpr QLatin1StringView PREFIX_HEAD{"tee '"};
-constexpr QLatin1StringView PREFIX_TAIL{" 2>/dev/null | { "};
-constexpr QLatin1StringView SUFFIX{"\nr=$?; cat >/dev/null; exit $r; }"};
+constexpr QLatin1StringView HEAD{"t="};
+constexpr QLatin1StringView TMP{".tmp."};
+// After the temporary name: the input goes whole into the file beside the
+// target, the original takes it as stdin (the pid stays the one the shell had),
+// and the file replaces the target by `mv`.
+constexpr QLatin1StringView AFTER_TMP{
+    "$$; if cat 2>/dev/null >\"$t\"; then exec <\"$t\"; mv -f \"$t\" "};
+// A `cat` that stopped half way still hands the original what it read.
+constexpr QLatin1StringView AFTER_TARGET{
+    " 2>/dev/null || rm -f \"$t\"; else [ -r \"$t\" ] && exec <\"$t\"; rm -f "
+    "\"$t\"; fi; exec /bin/sh -c "};
 constexpr QByteArrayView KEY{"\"statusLine\""};
 const QString LINE_KEY = QStringLiteral("statusLine");
 
 QString Quote(const QString& text) {
     QString quoted = text;
     return u'\'' + quoted.replace(u'\'', QLatin1StringView("'\\''")) + u'\'';
-}
-
-// A wrapper that the shell cannot parse (an original that ends in `\`, an open
-// quote) would break the status line of the person: nothing is executed here.
-std::optional<QString> SyntaxError(const QString& command) {
-    QProcess shell;
-    shell.start(QStringLiteral("/bin/sh"),
-                {QStringLiteral("-n"), QStringLiteral("-c"), command});
-    if (!shell.waitForFinished(5'000)) {
-        shell.kill();
-        shell.waitForFinished(1'000);
-        return QStringLiteral("the shell did not check the command in time");
-    }
-    if (shell.exitStatus() == QProcess::NormalExit && shell.exitCode() == 0) {
-        return std::nullopt;
-    }
-    return QString::fromUtf8(shell.readAllStandardError()).trimmed();
 }
 
 struct Loaded {
@@ -55,6 +45,12 @@ std::expected<Loaded, QString> Load(const QString& path) {
     Loaded loaded;
     QFile file(path);
     if (!file.exists()) {
+        // A link to nothing: writing would replace the link by a file.
+        if (QFileInfo(path).isSymLink()) {
+            return std::unexpected(
+                QStringLiteral("%1 is a link to a file that does not exist")
+                    .arg(path));
+        }
         return loaded;
     }
     if (!file.open(QIODevice::ReadOnly)) {
@@ -91,12 +87,14 @@ std::expected<Loaded, QString> Load(const QString& path) {
     return loaded;
 }
 
-RelayState StateOf(const Loaded& loaded) {
-    const std::optional<QString> original =
-        loaded.Command ? UnwrapRelay(*loaded.Command) : std::nullopt;
-    return {.On = original.has_value(),
-            .HasCommand =
-                loaded.Command && !(original && *original == NO_STATUS_LINE)};
+// A wrapper that writes another file (another data directory) is not ours:
+// off, so that turning on rewrites the path.
+RelayState StateOf(const Loaded& loaded, const QString& file) {
+    const std::optional<Relay> relay =
+        loaded.Command ? ParseRelay(*loaded.Command) : std::nullopt;
+    return {.On = relay && (file.isEmpty() || relay->File == file),
+            .HasCommand = loaded.Command &&
+                          !(relay && relay->Original == NO_STATUS_LINE)};
 }
 
 QByteArray Encode(const QString& text) {
@@ -174,6 +172,28 @@ std::optional<QByteArray> Replace(const QByteArray& text, const QString& from,
     return std::nullopt;
 }
 
+// The indent of the first member (the spaces or tabs after the first newline
+// inside the object), two spaces when there is none.
+QByteArray IndentOf(const QByteArray& text, qsizetype open) {
+    qsizetype i = open + 1;
+    while (i < text.size() && (text.at(i) == ' ' || text.at(i) == '\t')) {
+        ++i;
+    }
+    if (i < text.size() && text.at(i) == '\r') {
+        ++i;
+    }
+    if (i >= text.size() || text.at(i) != '\n') {
+        return "  ";
+    }
+    const qsizetype from = ++i;
+    while (i < text.size() && (text.at(i) == ' ' || text.at(i) == '\t')) {
+        ++i;
+    }
+    return i > from && i < text.size() && text.at(i) == '"'
+               ? text.mid(from, i - from)
+               : QByteArray("  ");
+}
+
 std::optional<QByteArray> Insert(const QByteArray& text, const QString& command,
                                  bool wasEmpty, const QJsonObject& expected) {
     const qsizetype open = text.indexOf('{');
@@ -181,7 +201,7 @@ std::optional<QByteArray> Insert(const QByteArray& text, const QString& command,
         return std::nullopt;
     }
     QByteArray member =
-        "\n  " + QByteArray(KEY) +
+        "\n" + IndentOf(text, open) + QByteArray(KEY) +
         ": {\"type\": \"command\", \"command\": " + Encode(command) + "}";
     member += wasEmpty ? "\n" : ",";
     QByteArray result = text;
@@ -228,6 +248,14 @@ std::optional<QByteArray> Remove(const QByteArray& text,
                 begin = comma - 1;
             }
             result.remove(begin, end - begin);
+        }
+        if (expected.isEmpty()) {
+            // What is left of the object is `{}`, as before the key was put.
+            const qsizetype open = result.indexOf('{');
+            const qsizetype close = result.lastIndexOf('}');
+            if (open >= 0 && close > open) {
+                result.remove(open + 1, close - open - 1);
+            }
         }
         if (Matches(result, expected)) {
             return result;
@@ -319,37 +347,71 @@ std::expected<void, QString> RemoveLine(
 }  // namespace
 
 QString WrapRelay(const QString& original, const QString& file) {
-    return QStringLiteral("tee ") + Quote(file) + PREFIX_TAIL + original +
-           SUFFIX;
+    return HEAD + Quote(file + TMP) + AFTER_TMP + Quote(file) + AFTER_TARGET +
+           Quote(original);
 }
 
-std::optional<QString> UnwrapRelay(const QString& command) {
-    if (!command.startsWith(PREFIX_HEAD) || !command.endsWith(SUFFIX)) {
-        return std::nullopt;
-    }
-    // The single-quoted path: `'\''` is a quote inside it.
-    qsizetype at = PREFIX_HEAD.size();
+namespace {
+
+struct Quoted {
+    QString Text;
+    qsizetype End = 0;  // after the closing quote
+};
+
+// The single-quoted text that starts at `at` (after the opening quote);
+// `'\''` is a quote inside it.
+std::optional<Quoted> ReadQuoted(const QString& command, qsizetype at) {
+    Quoted quoted;
     for (;;) {
         const qsizetype quote = command.indexOf(u'\'', at);
         if (quote < 0) {
             return std::nullopt;
         }
+        quoted.Text += QStringView(command).mid(at, quote - at);
         if (command.mid(quote, 4) == QLatin1StringView("'\\''")) {
+            quoted.Text += u'\'';
             at = quote + 4;
             continue;
         }
-        at = quote + 1;
-        break;
+        quoted.End = quote + 1;
+        return quoted;
     }
-    if (!QStringView(command).mid(at).startsWith(PREFIX_TAIL)) {
+}
+
+}  // namespace
+
+std::optional<Relay> ParseRelay(const QString& command) {
+    if (!command.startsWith(HEAD + u'\'')) {
         return std::nullopt;
     }
-    const qsizetype from = at + PREFIX_TAIL.size();
-    const qsizetype to = command.size() - SUFFIX.size();
-    if (to <= from) {
+    const auto tmp = ReadQuoted(command, HEAD.size() + 1);
+    if (!tmp || !QStringView(command).mid(tmp->End).startsWith(AFTER_TMP)) {
         return std::nullopt;
     }
-    return command.mid(from, to - from);
+    qsizetype at = tmp->End + AFTER_TMP.size();
+    if (!QStringView(command).mid(at).startsWith(u'\'')) {
+        return std::nullopt;
+    }
+    const auto file = ReadQuoted(command, at + 1);
+    if (!file || file->Text + TMP != tmp->Text ||
+        !QStringView(command).mid(file->End).startsWith(AFTER_TARGET)) {
+        return std::nullopt;
+    }
+    at = file->End + AFTER_TARGET.size();
+    if (!QStringView(command).mid(at).startsWith(u'\'')) {
+        return std::nullopt;
+    }
+    const auto original = ReadQuoted(command, at + 1);
+    if (!original || original->End != command.size() ||
+        original->Text.isEmpty()) {
+        return std::nullopt;
+    }
+    return Relay{.File = file->Text, .Original = original->Text};
+}
+
+std::optional<QString> UnwrapRelay(const QString& command) {
+    const auto relay = ParseRelay(command);
+    return relay ? std::optional(relay->Original) : std::nullopt;
 }
 
 QString UserSettingsPath() {
@@ -359,12 +421,12 @@ QString UserSettingsPath() {
            QStringLiteral("/settings.json");
 }
 
-RelayResult RelayStatus(const QString& settings) {
+RelayResult RelayStatus(const QString& settings, const QString& file) {
     const auto loaded = Load(settings);
     if (!loaded) {
         return std::unexpected(loaded.error());
     }
-    return StateOf(*loaded);
+    return StateOf(*loaded, file);
 }
 
 RelayResult TurnRelayOn(const QString& settings, const QString& file,
@@ -378,18 +440,6 @@ RelayResult TurnRelayOn(const QString& settings, const QString& file,
             ? UnwrapRelay(*loaded->Command).value_or(*loaded->Command)
             : QString(NO_STATUS_LINE);
     const QString wrapped = WrapRelay(original, file);
-    // `sh -n` accepts it: the backslash joins the next line (`r=$?; ...`) to
-    // the original, and the wrapper breaks without a syntax error.
-    if (original.endsWith(u'\\')) {
-        return std::unexpected(QStringLiteral(
-            "the status line command does not parse in sh: it ends in a "
-            "backslash"));
-    }
-    if (const auto problem = SyntaxError(wrapped)) {
-        return std::unexpected(
-            QStringLiteral("the status line command does not parse in sh: %1")
-                .arg(*problem));
-    }
     // 0700: a file that `tee` makes again in it stays private.
     const QString directory = QFileInfo(file).absolutePath();
     if (!QDir().mkpath(directory) ||
@@ -397,14 +447,17 @@ RelayResult TurnRelayOn(const QString& settings, const QString& file,
                                               QFile::ExeOwner)) {
         return std::unexpected(QStringLiteral("cannot make %1").arg(directory));
     }
-    if (loaded->Command != wrapped) {
+    const bool changed = loaded->Command != wrapped;
+    if (changed) {
         if (const auto done =
                 SetCommand(settings, *loaded, wrapped, beforeWrite);
             !done) {
             return std::unexpected(done.error());
         }
     }
-    return RelayState{.On = true, .HasCommand = original != NO_STATUS_LINE};
+    return RelayState{.On = true,
+                      .HasCommand = original != NO_STATUS_LINE,
+                      .Changed = changed};
 }
 
 RelayResult TurnRelayOff(const QString& settings, const QString& file,
@@ -416,7 +469,9 @@ RelayResult TurnRelayOff(const QString& settings, const QString& file,
     const std::optional<QString> original =
         loaded->Command ? UnwrapRelay(*loaded->Command) : std::nullopt;
     if (!original) {
-        return StateOf(*loaded);
+        // The person took the wrapper off: the input it left is stale.
+        QFile::remove(file);
+        return StateOf(*loaded, file);
     }
     const auto done =
         *original == NO_STATUS_LINE
@@ -426,7 +481,9 @@ RelayResult TurnRelayOff(const QString& settings, const QString& file,
         return std::unexpected(done.error());
     }
     QFile::remove(file);
-    return RelayState{.On = false, .HasCommand = *original != NO_STATUS_LINE};
+    return RelayState{.On = false,
+                      .HasCommand = *original != NO_STATUS_LINE,
+                      .Changed = true};
 }
 
 }  // namespace roost::claude
