@@ -963,6 +963,34 @@ private slots:
         QVERIFY(updates.url().isEmpty());
     }
 
+    // A check cut after the head of a 200 is the network's failure, not
+    // "HTTP 200": the stable round and the beta round.
+    void ACheckCutAfterTheHeadNamesTheNetworkError() {
+        Serve(200, {});
+        Server_->Serve("/releases/latest",
+                       ReleaseServer::Route::Cutting(Release("v9.9.9")));
+        Updates updates;
+        QSignalSpy checked(&updates, &Updates::checked);
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(FAILED_WARNING.pattern() +
+                                                ": network error: .*closed"));
+        updates.follow({});
+        QVERIFY(checked.wait(TIMEOUT_MS) || !checked.isEmpty());
+        QVERIFY(updates.available().isEmpty());
+    }
+
+    void ABetaCheckCutAfterTheHeadNamesTheNetworkError() {
+        Serve(200, Release("v0.0.1"));
+        Server_->Serve("/releases/tags/beta",
+                       ReleaseServer::Route::Cutting(BetaRelease()));
+        Updates updates;
+        QTest::ignoreMessage(
+            QtWarningMsg,
+            QRegularExpression("roost: the check for a beta build failed: "
+                               "network error: .*closed"));
+        CheckAs(updates, "0.8.0", BetaOn());
+    }
+
     // The same failure each time is one warning; another reason, or the same
     // after an answer that was good, is another. The check runs again by
     // itself at the interval.
@@ -3025,6 +3053,27 @@ private slots:
         QCOMPARE(Server_->AskedFor(AssetPath("v9.9.9", PackageName())), 0);
     }
 
+    // A download cut after the head says why it was cut, not "HTTP 200".
+    void ADownloadCutAfterTheHeadNamesTheNetworkError() {
+        ServeRelease();
+        Server_->Serve(
+            AssetPath("v9.9.9", PackageName()),
+            ReleaseServer::Route::Cutting(PackageFixture(PackageName())));
+        BootToInstallHere();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
+        ExpectFailure("cannot download " + PackageName() + ": ");
+        ClickItem(InstallButton());
+        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
+                                  TIMEOUT_MS);
+        const QString error = StripText();
+        QVERIFY(error.contains("cannot download " + PackageName()));
+        QVERIFY2(!error.contains("HTTP 200"), qPrintable(error));
+        QVERIFY2(error.contains("closed"), qPrintable(error));
+    }
+
 #ifdef Q_OS_LINUX
     // The click on Linux: the AppImage is replaced by the package (the bytes
     // the signed SHA256SUMS lists), it is executable, nothing is left beside
@@ -3329,27 +3378,6 @@ private slots:
         QCOMPARE(InstalledMarker(), QByteArray("old"));
         QCOMPARE(Quits_, 0);
         QVERIFY(InstallButton()->isEnabled());
-    }
-
-    // A download cut after the head says why it was cut, not "HTTP 200".
-    void ADownloadCutAfterTheHeadNamesTheNetworkError() {
-        ServeRelease();
-        Server_->Serve(
-            AssetPath("v9.9.9", PackageName()),
-            ReleaseServer::Route::Cutting(PackageFixture(PackageName())));
-        BootToInstall();
-        if (QTest::currentTestFailed()) {
-            return;
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(InstallButton()->isVisible(), TIMEOUT_MS);
-        ExpectFailure("cannot download " + PackageName() + ": ");
-        ClickItem(InstallButton());
-        QTRY_COMPARE_WITH_TIMEOUT(InstallState(), QString("failed"),
-                                  TIMEOUT_MS);
-        const QString error = StripText();
-        QVERIFY(error.contains("cannot download " + PackageName()));
-        QVERIFY2(!error.contains("HTTP 200"), qPrintable(error));
-        QVERIFY2(error.contains("closed"), qPrintable(error));
     }
 
     // The error of an install is heard once, though the strip and the open
