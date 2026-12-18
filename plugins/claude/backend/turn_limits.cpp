@@ -50,6 +50,13 @@ void TurnLimitsFile::Sync() {
         }
         directory = parent;
     }
+    // The watch moved down: the ones above it are not needed any more.
+    const QStringList watched = Watcher_.directories();
+    for (const QString& old : watched) {
+        if (old != directory) {
+            Watcher_.removePath(old);
+        }
+    }
     if (!Watcher_.directories().contains(directory)) {
         Watcher_.addPath(directory);
     }
@@ -64,7 +71,15 @@ void TurnLimitsFile::Read() {
     QFile file(Path_);
     if (!file.exists()) {
         limits = {};
-    } else if (file.open(QIODevice::ReadOnly) && file.size() <= MAX_BYTES) {
+    } else if (!file.open(QIODevice::ReadOnly)) {
+        qDebug("claude-quota: cannot open %s: %s", qUtf8Printable(Path_),
+               qUtf8Printable(file.errorString()));
+        return;
+    } else if (file.size() > MAX_BYTES) {
+        qDebug("claude-quota: %s is over %lld bytes; not read",
+               qUtf8Printable(Path_), static_cast<long long>(MAX_BYTES));
+        return;
+    } else {
         QJsonParseError error;
         const QJsonDocument document =
             QJsonDocument::fromJson(file.readAll(), &error);
@@ -77,8 +92,6 @@ void TurnLimitsFile::Read() {
                 ParseStatusLineLimits(document.object(), Now_())) {
             limits = *parsed;
         }
-    } else {
-        return;
     }
     if (limits == Limits_) {
         return;

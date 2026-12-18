@@ -224,6 +224,7 @@ void QuotaWatcher::OnStatus(const QJsonObject& response) {
     }
     Failures_ = 0;
     const RateLimits limits = ParseQuotaStatus(result, Options_.Now());
+    UsageAnswered_ = true;
     SetLimits(limits);
     if (!limits.Empty()) {
         Empties_ = 0;
@@ -265,6 +266,7 @@ void QuotaWatcher::LogFirstFailure(const QString& reason) {
 
 void QuotaWatcher::Failed(const QString& reason) {
     LogFirstFailure(reason);
+    UsageAnswered_ = true;
     SetLimits({});
     if (!Session_.isEmpty()) {
         Reader_.Request(Key("session/close"), {{Key("sessionId"), Session_}},
@@ -284,6 +286,7 @@ void QuotaWatcher::Reset(bool unexpected) {
     RestartTimer_.stop();
     Request_ = 0;
     Session_.clear();
+    UsageAnswered_ = false;
     SetLimits({});
     if (unexpected) {
         ScheduleRestart();
@@ -377,14 +380,14 @@ void QuotaWatcher::SetTurnLimits(RateLimits limits) {
 
 void QuotaWatcher::Merge() {
     RateLimits merged = Usage_.Empty() ? Turn_ : Usage_;
-    if (merged == Limits_) {
-        return;
-    }
-    if (Usage_.Empty() && !merged.Empty() &&
+    if (UsageAnswered_ && Usage_.Empty() && !merged.Empty() &&
         !std::exchange(LoggedTurn_, true)) {
         qInfo(
             "claude-quota: the plan windows come from Claude Code's status "
             "line, not from quota/status");
+    }
+    if (merged == Limits_) {
+        return;
     }
     Limits_ = std::move(merged);
     ArmExpiry();

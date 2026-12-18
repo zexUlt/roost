@@ -143,6 +143,9 @@ private:
     bool LoggedFailed_ = false;
     // The turn windows were the source once in this backend process.
     bool LoggedTurn_ = false;
+    // quota/status has answered (or failed) in this adapter process: until then
+    // the file's windows are only a start value, not the chosen source.
+    bool UsageAnswered_ = false;
     int Failures_ = 0;
     // Answers with no plan windows in a row (the wait of the next question).
     int Empties_ = 0;

@@ -2872,10 +2872,30 @@ private slots:
                      .value("resets_at")
                      .toInteger(),
                  1798070400);
-        // The empty answer of `quota/status` has come and changed nothing.
-        QTRY_VERIFY_WITH_TIMEOUT(QuotaRequests("quota/status").size() == 1,
-                                 TIMEOUT_MS);
+        const auto runs = StatusRuns().size();
+        // The empty answer of `quota/status` is handled (the line is written
+        // after SetLimits) and has changed nothing.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("next question after an empty answer"), TIMEOUT_MS);
         QCOMPARE(FiveHourOnStdin(), 3.0);
+        QCOMPARE(StatusRuns().size(), runs);
+        QVERIFY(Backend_.LogHas("the plan windows come from Claude Code's"));
+    }
+
+    // A file over the limit is not a status line input: one Debug line, no
+    // windows.
+    void AStatusLineFileOverTheLimitIsNotRead() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        QVERIFY(QDir().mkpath(Path("data/claude-limits")));
+        WriteFile(Path("data/claude-limits/status-input.json"),
+                  QByteArray(1024 * 1024 + 1, ' '));
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(Backend_.LogHas("bytes; not read"),
+                                 TIMEOUT_MS);
+        QVERIFY(!Backend_.LogHas("the plan windows come from Claude Code's"));
     }
 
     // The usage read stays the source when it works: its windows, not the
@@ -2894,6 +2914,10 @@ private slots:
                      .value("used_percentage")
                      .toDouble(),
                  41.2);
+        // The file is not the source, so nothing says that it is.
+        QCOMPARE(Backend_.CountAtEnd("the plan windows come from Claude "
+                                     "Code's"),
+                 0);
     }
 
     // The wait doubles (QuotaBackoff in claude_status_line_test); here: no
