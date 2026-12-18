@@ -646,7 +646,13 @@ private slots:
         Select("fixchat", TWO);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(TWO), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Chat() == nullptr, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Calls("close"), 1, TIMEOUT_MS);
+        // The barrier: roostd answers in order, so with the answer of the next
+        // command on this connection every close sent before it is counted.
+        const QFuture<rpc::Result> sentinel =
+            Api_->Commands().Run("fixture.echo", "sentinel");
+        QTRY_VERIFY_WITH_TIMEOUT(sentinel.isFinished(), TIMEOUT_MS);
+        QVERIFY(sentinel.result().has_value());
+        QCOMPARE(Calls("close"), 1);
         QCOMPARE(Calls("open"), 1);
         QCOMPARE(watch.Sessions, QStringList{TWO});
         Select("fixchat", ONE);
@@ -908,6 +914,26 @@ private slots:
         WAIT_FOR_EFFECTS();
         QVERIFY(HasKeyboard(SLOT));
         QVERIFY(!HasKeyboard("chat.view-2"));
+    }
+
+    // The command in the chat beside the terminal refuses and names the
+    // command of the terminal panel.
+    void TheToggleInTheSideChatRefusesAndNamesTheCommand() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        FocusSlot("list");
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
+        const QString error = RunError("chat.toggleView");
+        QVERIFY2(error.contains("no other view") &&
+                     error.contains("Switch Between Chat and Terminal"),
+                 qPrintable(error));
+        QVERIFY(BothShow("chat.view-2", ONE));
     }
 
     // The chat between the list and the terminal (it is made by "Split with…

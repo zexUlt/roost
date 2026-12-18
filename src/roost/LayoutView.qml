@@ -600,7 +600,7 @@ Item {
             throw new Error("no panel here shows a session");
         }
         if (view.companionTypes.includes(target.panelType)) {
-            throw new Error("the chat beside the terminal has no other view (use the key in the terminal panel)");
+            throw new Error("the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)");
         }
         const why = target.toggleView();
         if (why !== "") {

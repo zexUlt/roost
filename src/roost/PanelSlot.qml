@@ -150,6 +150,9 @@ FocusScope {
         if (!root.chatAgents.includes(s.agent)) {
             return "the agent of this session has no chat";
         }
+        if (root.chatUnavailable) {
+            return "the chat panel could not be made, so this session stays in the terminal";
+        }
         root.viewFor = {
             "agent": s.agent,
             "id": s.id,
