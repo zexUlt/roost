@@ -41,7 +41,7 @@ struct Loaded {
     std::optional<QString> Command;
 };
 
-std::expected<Loaded, QString> Load(const QString& path) {
+std::expected<Loaded, RelayError> Load(const QString& path) {
     Loaded loaded;
     QFile file(path);
     if (!file.exists()) {
@@ -63,11 +63,12 @@ std::expected<Loaded, QString> Load(const QString& path) {
     const QJsonDocument document = QJsonDocument::fromJson(loaded.Text, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
         return std::unexpected(
-            QStringLiteral("%1 is not valid JSON: %2 at offset %3")
-                .arg(path, error.error != QJsonParseError::NoError
-                               ? error.errorString()
-                               : QStringLiteral("not an object"))
-                .arg(error.offset));
+            RelayError{QStringLiteral("%1 is not valid JSON: %2 at offset %3")
+                           .arg(path, error.error != QJsonParseError::NoError
+                                          ? error.errorString()
+                                          : QStringLiteral("not an object"))
+                           .arg(error.offset),
+                       true});
     }
     loaded.Object = document.object();
     if (loaded.Object.contains(LINE_KEY)) {
@@ -75,12 +76,18 @@ std::expected<Loaded, QString> Load(const QString& path) {
         if (line.value(QStringLiteral("type")).toString() !=
             QStringLiteral("command")) {
             return std::unexpected(
-                QStringLiteral("statusLine in %1 is not a command").arg(path));
+                QStringLiteral(
+                    "statusLine in %1 is not a command; change it by hand "
+                    "or remove it, then Check Again")
+                    .arg(path));
         }
         const QJsonValue command = line.value(QStringLiteral("command"));
         if (!command.isString() || command.toString().trimmed().isEmpty()) {
             return std::unexpected(
-                QStringLiteral("statusLine in %1 has no command").arg(path));
+                QStringLiteral(
+                    "statusLine in %1 has no command; change it by hand or "
+                    "remove it, then Check Again")
+                    .arg(path));
         }
         loaded.Command = command.toString();
     }

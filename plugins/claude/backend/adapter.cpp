@@ -863,9 +863,16 @@ jsonrpc::Result Adapter::RunLimitsRelay(const QJsonValue& args) {
     if (!state) {
         if (action != QStringLiteral("status")) {
             qWarning("claude-quota: cannot change %s: %s",
-                     qUtf8Printable(settings), qUtf8Printable(state.error()));
+                     qUtf8Printable(settings),
+                     qUtf8Printable(state.error().Message));
         }
-        return Failed(state.error());
+        QJsonObject data;
+        if (state.error().InvalidJson) {
+            data.insert(QStringLiteral("reason"),
+                        QStringLiteral("invalidJson"));
+        }
+        return std::unexpected(jsonrpc::Error::FromCode(
+            jsonrpc::EErrorCode::InternalError, state.error().Message, data));
     }
     if (state->Changed) {
         if (action == QStringLiteral("install")) {
