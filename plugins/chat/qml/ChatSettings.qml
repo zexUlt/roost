@@ -26,7 +26,7 @@ import "AdapterDownload.js" as Download
 // 5-hour and weekly limits when roost cannot read them. Turn On and Turn Off run
 // only on a click, with no confirmation (Turn Off puts the command back); the
 // state is read from `settings.json` through the backend
-// (`claude.chat.limitsRelay`) when the page is first shown and again after
+// (`claude.chat.limitsRelay`) each time the page is shown and again after
 // each action, never assumed: until the first answer the group is not shown.
 //
 // Below, one switch, off by default, that picks what a session opens in, the
@@ -185,8 +185,8 @@ Item {
         }
         const mine = ++limitsGeneration;
         if (action === "status") {
-            // A new read: what was known before is not shown as the answer.
-            limitsState = "";
+            // The answer of a Turn On or Turn Off still to come is dropped; until
+            // this one comes, what was known stays on the page.
             limitsBusy = "";
         } else {
             limitsBusy = action;
@@ -201,8 +201,8 @@ Item {
             limitsBusy = "";
             if (error || !result || (result.state !== "on" && result.state !== "off")) {
                 const reason = oneLine(errorText(error));
-                limitsBroken = reason.indexOf("is not valid JSON") >= 0;
-                limitsError = (action === "status" ? "Could not read the Claude Code settings: " : "Could not change the Claude Code settings: ") + reason + (limitsBroken ? "; fix the file and reopen this page" : "");
+                limitsBroken = error?.data?.reason === "invalidJson";
+                limitsError = (action === "status" ? "Could not check the status line: " : action === "install" ? "Could not turn on: " : "Could not turn off: ") + reason + (limitsBroken ? "; fix the file, then Check Again" : "");
                 if (action === "status") {
                     limitsState = "";
                 }
@@ -220,7 +220,7 @@ Item {
 
     function limitsHelp() {
         const on = limitsState === "on";
-        return (on ? "On. " : "Off. ") + "Shows the 5-hour and weekly limits in the chat when roost cannot read them, for example with a claude setup-token login. Changes the status line command in ~/.claude/settings.json: Claude Code copies its input to roost, then runs your command, so your status line looks the same. Turning this off puts your command back." + (limitsHasCommand ? "" : on ? " You had no status line in Claude Code: it is empty now and its footer hints are hidden; turning this off removes it." : " You have no status line in Claude Code: turning this on leaves an empty one and hides its footer hints.");
+        return (on ? "On. " : "Off. ") + "Shows 5-hour and weekly limits in the chat when roost cannot read them, as with a setup-token login. Edits the status line command in ~/.claude/settings.json so Claude Code also passes its input to roost; your status line looks the same. Turn Off restores the command." + (limitsHasCommand ? "" : on ? " Claude Code's status line is empty and hides some of its footer hints until you turn this off." : " Turning this on adds an empty status line, which hides some of Claude Code's footer hints.");
     }
 
     // On a window, and shown: an item with no parent counts as visible, and the
@@ -229,14 +229,18 @@ Item {
     // no result: its host says `searchShown`.
     readonly property bool onScreen: visible && Window.window !== null && (parent?.searchShown ?? true)
 
-    // The first show reads; the later ones keep what the events brought.
+    // The first show reads all; the later ones keep what the events brought,
+    // but settings.json is read again: the person edits it outside (`/statusline`).
     function shown() {
-        if (!asked && onScreen) {
+        if (!onScreen) {
+            return;
+        }
+        if (!asked) {
             asked = true;
             readRuntime();
             runDialogPlugin("status");
-            runLimitsRelay("status");
         }
+        runLimitsRelay("status");
     }
 
     // Not at once: the window sets the page into its place while it is made,
@@ -466,10 +470,11 @@ Item {
 
                 RoostButton {
                     objectName: "chatLimitsAction"
-                    enabled: root.limitsState !== "" && root.limitsBusy === "" && !root.limitsBroken
-                    variant: root.limitsState === "on" ? "normal" : "primary"
-                    text: root.limitsBusy === "install" ? "Turning On\u2026" : root.limitsBusy === "remove" ? "Turning Off\u2026" : root.limitsState === "on" ? "Turn Off" : "Turn On"
-                    onClicked: root.runLimitsRelay(root.limitsState === "on" ? "remove" : "install")
+                    // Nothing to change until the file reads: the button reads it again.
+                    readonly property bool recheck: root.limitsState === "" || root.limitsBroken
+                    variant: recheck || root.limitsState === "on" ? "normal" : "primary"
+                    text: root.limitsBusy === "install" ? "Turning On\u2026" : root.limitsBusy === "remove" ? "Turning Off\u2026" : recheck ? "Check Again" : root.limitsState === "on" ? "Turn Off" : "Turn On"
+                    onClicked: root.runLimitsRelay(recheck ? "status" : root.limitsState === "on" ? "remove" : "install")
                 }
             }
         }

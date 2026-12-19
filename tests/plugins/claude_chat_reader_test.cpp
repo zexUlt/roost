@@ -2993,6 +2993,29 @@ private slots:
                             "Claude Code's status line"));
     }
 
+    // With the relay on and no windows yet, the way out in the log is the
+    // status line, not Settings.
+    void TheLogSaysTheWindowsComeFromTheStatusLineWhenTheRelayIsOn() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
+        // The relay goes on before the first question of the quota.
+        QCOMPARE(Backend_
+                     .Run("claude.chat.limitsRelay",
+                          QJsonObject{{"action", "install"}})
+                     .value("result")
+                     .toObject()
+                     .value("state")
+                     .toString(),
+                 QString("on"));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Backend_.LogHas("the windows come from Claude Code's status line"),
+            TIMEOUT_MS);
+        QVERIFY(!Backend_.LogHas("Settings → Chat → Limits can take them"));
+    }
+
     // An answer with windows ends the run of empty ones: the next empty one
     // is asked at the normal interval again.
     void AnAnswerWithWindowsStartsTheGrowingOver() {
