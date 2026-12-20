@@ -5870,6 +5870,8 @@ private slots:
                               "some of its footer hints until you turn this "
                               "off."),
             TIMEOUT_MS);
+        // An empty line is not one that "looks the same".
+        QVERIFY(!TextOf(*window, "chatLimitsText").contains("looks the same"));
         QCOMPARE(window->Find("chatLimitsAction")->property("text"),
                  QVariant("Turn Off"));
         QVERIFY(testing::SaveSnapshot(window->Window(), "own-line-none-on"));

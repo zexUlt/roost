@@ -220,7 +220,12 @@ Item {
 
     function limitsHelp() {
         const on = limitsState === "on";
-        return (on ? "On. " : "Off. ") + "Shows 5-hour and weekly limits in the chat when roost cannot read them, as with a setup-token login. Edits the status line command in ~/.claude/settings.json so Claude Code also passes its input to roost; your status line looks the same. Turn Off restores the command." + (limitsHasCommand ? "" : on ? " Claude Code's status line is empty and hides some of its footer hints until you turn this off." : " Turning this on adds an empty status line, which hides some of Claude Code's footer hints.");
+        const what = (on ? "On. " : "Off. ") + "Shows 5-hour and weekly limits in the chat when roost cannot read them, as with a setup-token login. Edits the status line command in ~/.claude/settings.json so Claude Code also passes its input to roost";
+        // With no status line of their own there is nothing that looks the same or comes back.
+        if (limitsHasCommand) {
+            return what + "; your status line looks the same. Turn Off restores the command.";
+        }
+        return what + (on ? ". Claude Code's status line is empty and hides some of its footer hints until you turn this off." : ". Turning this on adds an empty status line, which hides some of Claude Code's footer hints.");
     }
 
     // On a window, and shown: an item with no parent counts as visible, and the
