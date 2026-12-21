@@ -240,8 +240,16 @@ private slots:
         QVERIFY(!Model_->loaded());
         QCOMPARE(Model_->rowCount(), 0);
         QVERIFY(ConnectApi());
-        // s2 is the row that has startedAt, the key that is optional.
-        const QJsonObject row = Api_->Sessions().Rows()[1];
+        // A blocked session that has startedAt has every key, the two that
+        // are optional (startedAt, waitingSince) too.
+        QJsonObject blocked = WorkingRow();
+        blocked.insert("id", "s3");
+        blocked.insert("state", "blocked");
+        QVERIFY(Notify({StateChanged(blocked)}));
+        QTRY_COMPARE_WITH_TIMEOUT(Model_->rowCount(), 3, TIMEOUT_MS);
+        const QJsonObject row = Api_->Sessions().Rows()[2];
+        QVERIFY(row.contains("waitingSince"));
+        QVERIFY(Role(2, "waitingSince").toLongLong() > 0);
         QSet<QString> keys;
         for (const QString& key : row.keys()) {
             keys.insert(key);

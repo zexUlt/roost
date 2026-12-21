@@ -458,9 +458,31 @@ void PluginHost::OnPublish(const QString& pluginId, const QJsonObject& params) {
     Server_.Bus().Publish(name, published);
 }
 
-QJsonObject PluginHost::Served(const AgentSession& session) const {
-    return ToServedJson(session,
-                        SessionNames_.value(session.Agent + u'/' + session.Id));
+QJsonObject PluginHost::Served(const AgentSession& session) {
+    const QString key = session.Agent + u'/' + session.Id;
+    return ToServedJson(session, SessionNames_.value(key),
+                        Waiting_.Observe(key, session.State, Now_()));
+}
+
+void PluginHost::Seed(const QStringList& agents) {
+    using Listed = AdapterBridge::Answer<std::vector<AgentSession>>;
+    for (const QString& agent : agents) {
+        AdapterBridge* bridge = BridgeOf(agent);
+        if (bridge == nullptr) {
+            continue;
+        }
+        bridge->ListSessions().then(this, [this, agent](const Listed& answer) {
+            if (!answer) {
+                return;
+            }
+            QSet<QString> ids;
+            for (const AgentSession& session : *answer) {
+                Served(session);
+                ids.insert(session.Id);
+            }
+            Waiting_.KeepOnly(agent, ids);
+        });
+    }
 }
 
 void PluginHost::SetSessionNames(const QJsonObject& names, bool announce) {
@@ -530,11 +552,33 @@ QFuture<rpc::Result> PluginHost::ListSessionsAnswer() {
     // The host may be gone when the lists come.
     const QPointer<PluginHost> self(this);
     using Listed = AdapterBridge::Answer<std::vector<AgentSession>>;
+    using Rows = AdapterBridge::Answer<QJsonArray>;
     QStringList agents;
-    QList<QFuture<Listed>> listed;
+    QList<QFuture<Rows>> listed;
     for (const auto& bridge : Bridges_) {
-        agents.append(bridge->Agent());
-        listed.append(bridge->ListSessions());
+        const QString agent = bridge->Agent();
+        agents.append(agent);
+        // Each list is observed when it comes, not when the last one has: a
+        // state that came in between has ended the wait, and the older row
+        // must not start it again (nor the older list drop a newer session).
+        listed.append(bridge->ListSessions().then(
+            QtFuture::Launch::Sync,
+            [self, agent](const Listed& answer) -> Rows {
+                if (!answer) {
+                    return std::unexpected(answer.error());
+                }
+                QJsonArray rows;
+                QSet<QString> ids;
+                for (const AgentSession& session : *answer) {
+                    rows.append(self ? self->Served(session)
+                                     : ToServedJson(session, QString()));
+                    ids.insert(session.Id);
+                }
+                if (self) {
+                    self->Waiting_.KeepOnly(agent, ids);
+                }
+                return rows;
+            }));
     }
     if (listed.isEmpty()) {
         return rpc::Ready(QJsonObject{
@@ -543,43 +587,40 @@ QFuture<rpc::Result> PluginHost::ListSessionsAnswer() {
         });
     }
     return QtFuture::whenAll(listed.begin(), listed.end())
-        .then(
-            QtFuture::Launch::Sync,
-            [self, agents](const QList<QFuture<Listed>>& done) -> rpc::Result {
-                QJsonArray sessions;
-                QJsonArray unavailable;
-                for (qsizetype i = 0; i < done.size(); ++i) {
-                    const Listed answer = done[i].result();
-                    if (!answer) {
-                        const rpc::Error& error = answer.error();
-                        unavailable.append(QJsonObject{
-                            {QStringLiteral("agent"), agents[i]},
-                            {QStringLiteral("reason"),
-                             error.Message.isEmpty()
-                                 ? QStringLiteral("error %1").arg(error.Code)
-                                 : error.Message},
-                        });
-                        continue;
-                    }
-                    for (const AgentSession& session : *answer) {
-                        sessions.append(self
-                                            ? self->Served(session)
-                                            : ToServedJson(session, QString()));
-                    }
-                }
-                const QJsonObject list{
-                    {QStringLiteral("sessions"), sessions},
-                    {QStringLiteral("unavailable"), unavailable},
-                };
-                // Refused rather than closing the connection.
-                if (!Server::AnswerFitsAFrame(list)) {
-                    return std::unexpected(rpc::Error::FromCode(
-                        rpc::EErrorCode::InternalError,
-                        QStringLiteral("the session list does not "
-                                       "fit a frame")));
-                }
-                return list;
-            });
+        .then(QtFuture::Launch::Sync,
+              [agents](const QList<QFuture<Rows>>& done) -> rpc::Result {
+                  QJsonArray sessions;
+                  QJsonArray unavailable;
+                  for (qsizetype i = 0; i < done.size(); ++i) {
+                      const Rows answer = done[i].result();
+                      if (!answer) {
+                          const rpc::Error& error = answer.error();
+                          unavailable.append(QJsonObject{
+                              {QStringLiteral("agent"), agents[i]},
+                              {QStringLiteral("reason"),
+                               error.Message.isEmpty()
+                                   ? QStringLiteral("error %1").arg(error.Code)
+                                   : error.Message},
+                          });
+                          continue;
+                      }
+                      for (const QJsonValue& row : *answer) {
+                          sessions.append(row);
+                      }
+                  }
+                  const QJsonObject list{
+                      {QStringLiteral("sessions"), sessions},
+                      {QStringLiteral("unavailable"), unavailable},
+                  };
+                  // Refused rather than closing the connection.
+                  if (!Server::AnswerFitsAFrame(list)) {
+                      return std::unexpected(rpc::Error::FromCode(
+                          rpc::EErrorCode::InternalError,
+                          QStringLiteral("the session list does not "
+                                         "fit a frame")));
+                  }
+                  return list;
+              });
 }
 
 bool PluginHost::ServesAgent(const QString& pluginId,
@@ -636,6 +677,7 @@ void PluginHost::OnRemoved(const QString& pluginId, const QJsonObject& params) {
             qUtf8Printable(pluginId));
         return;
     }
+    Waiting_.Forget(agent + u'/' + id);
     const QString event = QStringLiteral("session.removed");
     const QJsonObject payload{
         {QStringLiteral("agent"), agent},
@@ -728,6 +770,14 @@ void PluginHost::StartBackend(const PluginManifest& plugin, bool announce) {
         }
     }
     if (!agents.isEmpty()) {
+        // An adapter's first listing sends no session.stateChanged, so a
+        // session that waits when the backend starts is stamped by listing.
+        QStringList owned;
+        for (const QJsonValue& agent : agents) {
+            owned.append(agent.toString());
+        }
+        connect(backend.get(), &Backend::Started, this,
+                [this, owned]() { Seed(owned); });
         // A start that follows a stop is a restart, whether the process ran
         // before or failed to start (then QProcess::started never fired for
         // it). The very first successful start, with nothing before it, is not;

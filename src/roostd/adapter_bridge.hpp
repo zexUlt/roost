@@ -51,8 +51,11 @@ QJsonObject ToJson(const AgentSession& session);
 
 // The session as roostd serves it (sessions.list, session.stateChanged): the
 // row of ToJson with `title` being the name the user gave, if there is one,
-// and `agentTitle` always the agent's own title.
-QJsonObject ToServedJson(const AgentSession& session, const QString& name);
+// and `agentTitle` always the agent's own title. `waitingSince` (ms since the
+// epoch, WaitingSince) is `waitingSince` of the row while the session is
+// blocked; 0 leaves it out.
+QJsonObject ToServedJson(const AgentSession& session, const QString& name,
+                         qint64 waitingSince = 0);
 
 // A session as an adapter sends it: {id, state, title?, cwd?, startedAt?,
 // detail?, prs?}.

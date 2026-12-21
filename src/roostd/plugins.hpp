@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
@@ -17,6 +18,7 @@
 #include "roostd/backend.hpp"
 #include "roostd/bus_subscriptions.hpp"
 #include "roostd/manifest.hpp"
+#include "roostd/waiting_since.hpp"
 
 namespace roost {
 
@@ -187,6 +189,11 @@ public:
     // start). Entries that are not a key with a non-empty string are ignored.
     void SetSessionNames(const QJsonObject& names, bool announce = true);
 
+    // The clock of WaitingSince: ms since the epoch. Defaults to the system
+    // clock; a test passes its own.
+    using Clock = std::function<qint64()>;
+    void SetClock(Clock now) { Now_ = std::move(now); }
+
     // Null if the plugin has no backend or is not loaded.
     Backend* BackendOf(const QString& pluginId) const;
 
@@ -224,8 +231,12 @@ private:
                                           const QJsonValue& params);
     // Whether the plugin is the one that serves the agent.
     bool ServesAgent(const QString& pluginId, const QString& agent) const;
-    // The session as served: the given name, if any, as the title.
-    QJsonObject Served(const AgentSession& session) const;
+    // The session as served: the given name, if any, as the title, and when it
+    // started to wait, if it is blocked. Counts as an observation of its state.
+    QJsonObject Served(const AgentSession& session);
+    // Lists the agents once and observes every row, so a session that waits
+    // already is stamped now.
+    void Seed(const QStringList& agents);
     // Tells the readers of a session with a changed name, as its adapter lists
     // it now.
     void AnnounceRenamed(const QString& key);
@@ -239,6 +250,8 @@ private:
     std::unordered_map<QString, std::unique_ptr<BusSubscriptions>> Subscribed_;
     std::unordered_map<QString, AsyncBackendMethod> BackendMethods_;
     QHash<QString, QString> SessionNames_;
+    WaitingSince Waiting_;
+    Clock Now_ = [] { return QDateTime::currentMSecsSinceEpoch(); };
     // In load order. Declared after the backends, so gone before them.
     std::vector<std::unique_ptr<AdapterBridge>> Bridges_;
     QStringList SearchPath_;

@@ -24,6 +24,7 @@ add_library(roostd_lib STATIC
     shell_integration.cpp
     store_service.cpp
     terminal_colors_service.cpp
+    waiting_since.cpp
     warm_pool.cpp
 )
 
