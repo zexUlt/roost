@@ -8,6 +8,7 @@
 // With ROOST_TEST_SNAPSHOTS set to a directory, a case saves pictures of the
 // window there, for a person to look at.
 
+#include <QAccessible>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -322,6 +323,153 @@ private slots:
             return;
         }
         check("recent", BY_RECENT, "Recent activity", "narrow-sort-recent");
+    }
+
+    QQuickItem* SortButton() {
+        QQuickItem* const panel = PanelOf(LIST);
+        return panel == nullptr
+                   ? nullptr
+                   : panel->findChild<QQuickItem*>("sessionsSortButton");
+    }
+
+    void Click(QQuickItem* item) {
+        QTRY_VERIFY_WITH_TIMEOUT(
+            item->isVisible() && item->width() > 0 && item->height() > 0,
+            TIMEOUT_MS);
+        QTest::mouseClick(
+            Window(), Qt::LeftButton, Qt::NoModifier,
+            item->mapToScene(QPointF(item->width() / 2, item->height() / 2))
+                .toPoint());
+    }
+
+    static QString NameOf(QQuickItem* item) {
+        QAccessibleInterface* const face =
+            QAccessible::queryAccessibleInterface(item);
+        return face == nullptr ? QString() : face->text(QAccessible::Name);
+    }
+
+    // The button does what the command does, round, and its name says the
+    // order. The button takes no Tab (as `+`), so the keyboard way to it is
+    // the press action of assistive technology, which is a click too.
+    void TheSortButtonCyclesTheThreeOrders() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(SortButton() != nullptr, TIMEOUT_MS);
+        QQuickItem* const button = SortButton();
+        if (button == nullptr) {
+            return;
+        }
+        QCOMPARE(button->property("tip").toString(), QString("Sort"));
+        QCOMPARE(button->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        QCOMPARE(NameOf(button), QString("Sort: By category"));
+        Click(button);
+        QTRY_COMPARE_WITH_TIMEOUT(SortNow(), QString("waiting"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(NameOf(button),
+                                  QString("Sort: Waiting longest"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Ids(), BY_WAITING, TIMEOUT_MS);
+        QAccessibleInterface* const face =
+            QAccessible::queryAccessibleInterface(button);
+        QVERIFY(face != nullptr);
+        if (face == nullptr) {
+            return;
+        }
+        QAccessibleActionInterface* const actions = face->actionInterface();
+        QVERIFY(actions != nullptr);
+        if (actions == nullptr) {
+            return;
+        }
+        actions->doAction(QAccessibleActionInterface::pressAction());
+        QTRY_COMPARE_WITH_TIMEOUT(SortNow(), QString("recent"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(NameOf(button),
+                                  QString("Sort: Recent activity"), TIMEOUT_MS);
+        Click(button);
+        QTRY_COMPARE_WITH_TIMEOUT(SortNow(), QString("category"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(NameOf(button), QString("Sort: By category"),
+                                  TIMEOUT_MS);
+    }
+
+    // At the least width the title and the subtitle are whole and the sort
+    // button stands between the title and `+`, off both.
+    void TheSortButtonFitsTheLeastWidthOfTheList_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void TheSortButtonFitsTheLeastWidthOfTheList() {
+        QFETCH(bool, dark);
+        FailOnWarnings();
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(UseDarkTheme(themeFile));
+        }
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (dark) {
+            const QFuture<rpc::Result> set = Api_->Store().Set(
+                QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
+        QQuickItem* const slot = Slot(LIST);
+        QVERIFY(slot != nullptr);
+        if (slot == nullptr) {
+            return;
+        }
+        for (int i = 0; i < 30; ++i) {
+            PressListCommand(Qt::Key_Comma);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            slot->width(), slot->property("minimumWidth").toReal(), TIMEOUT_MS);
+        NextSort("waiting", BY_WAITING, "Waiting longest");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const panel = PanelOf(LIST);
+        QQuickItem* const header = slot->findChild<QQuickItem*>("panelHeader");
+        QQuickItem* const title =
+            slot->findChild<QQuickItem*>("panelHeaderTitle");
+        QQuickItem* const subtitle =
+            slot->findChild<QQuickItem*>("panelHeaderSubtitle");
+        QQuickItem* const sort = SortButton();
+        QQuickItem* const plus =
+            panel == nullptr
+                ? nullptr
+                : panel->findChild<QQuickItem*>("sessionsNewButton");
+        QVERIFY(header != nullptr && title != nullptr && subtitle != nullptr &&
+                sort != nullptr && plus != nullptr);
+        if (header == nullptr || title == nullptr || subtitle == nullptr ||
+            sort == nullptr || plus == nullptr) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            title->width() > 0 && title->implicitWidth() <= title->width() &&
+                subtitle->width() > 0 &&
+                subtitle->implicitWidth() <= subtitle->width(),
+            TIMEOUT_MS);
+        QVERIFY(!title->property("truncated").toBool());
+        QVERIFY(!subtitle->property("truncated").toBool());
+        const auto box = [header](QQuickItem* item) {
+            return QRectF(item->mapToItem(header, QPointF(0, 0)),
+                          QSizeF(item->width(), item->height()));
+        };
+        QVERIFY(box(title).right() <= box(sort).left());
+        QVERIFY(box(sort).right() <= box(plus).left());
+        QQuickItem* const menu =
+            header->findChild<QQuickItem*>("panelMenuButton");
+        QVERIFY(menu != nullptr);
+        if (menu == nullptr) {
+            return;
+        }
+        QVERIFY(box(plus).right() <= box(menu).left());
+        QVERIFY(box(menu).right() <= header->width());
+        QVERIFY(SaveSnapshot(
+            Window(), (dark ? "dark-narrow-header" : "light-narrow-header")));
     }
 };
 

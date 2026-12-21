@@ -120,14 +120,38 @@ FocusScope {
         }
     }
 
+    // The name of the order of the list, for the name of the sort button.
+    readonly property string sortName: sessionsList.sortMode === "waiting" ? "Waiting longest" : sessionsList.sortMode === "recent" ? "Recent activity" : "By category"
+
+    // The sort button and `+`: both stay at the narrow header (the controls
+    // are counted in its least width) and both go while the form is open.
     property Item panelControls: Item {
-        implicitWidth: newButton.implicitWidth
-        implicitHeight: newButton.implicitHeight
+        implicitWidth: sortButton.implicitWidth + Roost.theme.spaceSmall + newButton.implicitWidth
+        implicitHeight: Math.max(sortButton.implicitHeight, newButton.implicitHeight)
+
+        // The same as `sessions.nextSort`: the next order, round.
+        RoostIconButton {
+            id: sortButton
+
+            objectName: "sessionsSortButton"
+            visible: !root.newOpen
+            focusPolicy: Qt.NoFocus
+            tip: "Sort"
+            key: {
+                Roost.keymapRevision;
+                return Roost.keyOf("sessions.nextSort");
+            }
+            Accessible.name: "Sort: " + root.sortName
+            // Tabler Icons, icons/outline/arrows-sort.svg (THIRD_PARTY_LICENSES).
+            paths: '<path d="M3 9l4 -4l4 4m-4 -4v14"/><path d="M21 15l-4 4l-4 -4m4 4v-14"/>'
+            onClicked: sessionsList.nextSort()
+        }
 
         RoostIconButton {
             id: newButton
 
             objectName: "sessionsNewButton"
+            x: sortButton.width + Roost.theme.spaceSmall
             visible: !root.newOpen
             variant: "primary"
             focusPolicy: Qt.NoFocus
