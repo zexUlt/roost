@@ -44,9 +44,13 @@ QJsonObject Row(const QString& id, const QString& state,
 }
 
 QJsonObject WorkingRow() {
-    return {{"agent", AGENT},     {"id", "s2"},
-            {"title", "second"},  {"cwd", "/tmp"},
-            {"state", "working"}, {"startedAt", qint64{1700000000000}}};
+    return {{"agent", AGENT},
+            {"id", "s2"},
+            {"title", "second"},
+            {"cwd", "/tmp"},
+            {"state", "working"},
+            {"startedAt", qint64{1700000000000}},
+            {"activeAt", qint64{1700000100000}}};
 }
 
 // agent.json of the fixture plugin: what its backend answers to
@@ -250,6 +254,7 @@ private slots:
         const QJsonObject row = Api_->Sessions().Rows()[2];
         QVERIFY(row.contains("waitingSince"));
         QVERIFY(Role(2, "waitingSince").toLongLong() > 0);
+        QCOMPARE(Role(2, "activeAt").toLongLong(), qint64{1700000100000});
         QSet<QString> keys;
         for (const QString& key : row.keys()) {
             keys.insert(key);

@@ -248,6 +248,7 @@ public:
         environment.insert("ROOST_DATA", data);
         environment.insert("ROOST_CLAUDE_ACP_PIN", pin);
         environment.insert("HOME", home);
+        environment.remove("CLAUDE_CONFIG_DIR");
         // A `claude` that lists bg-1 and bg-2, with no transcript: open
         // waits for a listing, and nothing is read, so no adapter is run.
         const QString bin = home + "/bin";

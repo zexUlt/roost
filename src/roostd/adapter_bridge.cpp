@@ -77,6 +77,9 @@ QJsonObject ToJson(const AgentSession& session) {
     if (session.StartedAt != 0) {
         json.insert(QStringLiteral("startedAt"), session.StartedAt);
     }
+    if (session.ActiveAt != 0) {
+        json.insert(QStringLiteral("activeAt"), session.ActiveAt);
+    }
     if (!session.Detail.isEmpty()) {
         json.insert(QStringLiteral("detail"), session.Detail);
     }
@@ -138,6 +141,17 @@ std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
                     .arg(session.Id));
         }
         session.StartedAt = *milliseconds;
+    }
+    const QJsonValue activeAt = object.value(QStringLiteral("activeAt"));
+    if (!activeAt.isUndefined()) {
+        const std::optional<qint64> milliseconds = rpc::ToInteger(activeAt);
+        if (!milliseconds || *milliseconds <= 0) {
+            return std::unexpected(
+                QStringLiteral("activeAt of session %1 must be milliseconds "
+                               "since the epoch")
+                    .arg(session.Id));
+        }
+        session.ActiveAt = *milliseconds;
     }
     if (!ReadString(object, QStringLiteral("detail"), session.Detail)) {
         return std::unexpected(
