@@ -30,7 +30,7 @@
 | `searchMatch` | фон совпадения в поиске по настройкам (не `selection`: тот читается как выделенный текст); `text`, `textSecondary` и `textMuted` на нём 4.5:1 | `#fdf0bf` |
 | `codeBackground` | блок кода в чате (`ChatCodeBlocks`); `text`, `textSecondary`, `accent`, `stateWorking`, `warning`, `error` на нём 4.5:1 | `#eef2f6` |
 | `promptBackground` | пузырь запроса в чате и закреплённая полоса последнего запроса; `text` и `textSecondary` на нём 4.5:1 | `#e9f1ff` |
-| `controlBorder` | рамка поля ввода и списка выбора, 3:1 к `surface`, `controlBackground`, `canvas`, `inputBackground`; кнопки, карточки и меню остаются на `line` | `#7d8b99` |
+| `controlBorder` | рамка поля ввода и списка выбора; рамка картинки в чате (в сообщении и в превью над полем): `line` на белом снимке экрана даёт 1.28:1 и картинка сливается со светлой темой (21-ui.md, «Цвет и состояния»); 3:1 к `surface`, `controlBackground`, `canvas`, `inputBackground`; кнопки, карточки и меню остаются на `line` | `#7d8b99` |
 | `shadow`, `scrim` | цвет слоёв тени всплывающего окна (прозрачность задаёт окно); затемнение под модальным окном | `#18232e`, `#66000000` |
 | `stateWorking`, `stateBlocked`, `stateFailed` | состояния сессии: работает (зелёный), ждёт (как `attention`), упала | `#2b7a3b`, `#8b500b`, `#c0262d` |
 | `warning`, `error`, `windowError` | предупреждение и ошибка | `#8b500b`, `#c0262d`, `#b00020` |
