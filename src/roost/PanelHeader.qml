@@ -35,17 +35,15 @@ Item {
     // an empty one (and for the placeholder of a panel that is not there).
     readonly property string title: root.waiting ? "" : (root.read("panelTitle") || root.slot.instanceId)
     readonly property string subtitle: root.read("panelSubtitle")
-    readonly property bool active: !root.waiting && (root.slot.hovered || root.slot.activeFocus || root.slot.headerMenuOpen)
 
     // The control before the title (`panelLeading`), or null. It stands on
-    // `panelPadding`; the title starts 6 after its icon (not after the square
-    // it sits in), else 20 from the edge.
+    // `panelPadding`; the title starts `spaceSmall` after the square it sits
+    // in (its hover background stays off the title), else 20 from the edge.
     readonly property Item leading: {
         const item = root.panel !== null ? root.panel["panelLeading"] : null;
         return item instanceof Item ? item : null;
     }
-    readonly property real leadingIcon: root.leading !== null && typeof root.leading["iconSize"] === "number" ? root.leading["iconSize"] : 16
-    readonly property int leftPadding: root.leading !== null ? Math.round(Roost.theme.panelPadding + (root.leading.implicitWidth + root.leadingIcon) / 2 + 6) : 20
+    readonly property int leftPadding: root.leading !== null ? Math.round(Roost.theme.panelPadding + root.leading.implicitWidth + Roost.theme.spaceSmall) : 20
     // The least room of the title: 80, or what the panel asks for with
     // `panelTitleMinimum` (a number) so that its own titles stay whole.
     readonly property int titleMinimum: {
@@ -288,7 +286,7 @@ Item {
                 RoostIconButton {
                     objectName: "panelSplit"
                     x: root.linksStep
-                    visible: !root.narrow && root.active
+                    visible: !root.narrow && !root.waiting
                     focusPolicy: Qt.NoFocus
                     tip: "Split with…"
                     // Tabler Icons, icons/outline/layout-columns.svg (THIRD_PARTY_LICENSES).
@@ -299,7 +297,7 @@ Item {
                 RoostIconButton {
                     objectName: "panelMenuButton"
                     x: root.narrow ? 0 : root.linksStep + root.buttonStep
-                    visible: root.active
+                    visible: !root.waiting
                     focusPolicy: Qt.NoFocus
                     tip: "Panel menu"
                     // Tabler Icons, icons/outline/dots.svg (THIRD_PARTY_LICENSES).
@@ -312,7 +310,7 @@ Item {
                 RoostIconButton {
                     objectName: "panelClose"
                     x: root.narrow ? root.buttonStep : root.linksStep + 2 * root.buttonStep
-                    visible: root.active
+                    visible: !root.waiting
                     enabled: root.slot.canClose
                     focusPolicy: Qt.NoFocus
                     tip: "Close panel"
