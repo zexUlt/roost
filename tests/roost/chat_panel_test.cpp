@@ -2830,6 +2830,19 @@ private slots:
         QVERIFY(picture != nullptr);
         QCOMPARE(frame->width(), picture->width());
         QCOMPARE(frame->height(), picture->height());
+        QCOMPARE(frame->mapToScene(QPointF(0, 0)),
+                 picture->mapToScene(QPointF(0, 0)));
+        // One node for the assistive technology: the button, named by what it
+        // does.
+        QAccessibleInterface* button =
+            QAccessible::queryAccessibleInterface(frame);
+        QVERIFY(button != nullptr);
+        QCOMPARE(button->text(QAccessible::Name), QStringLiteral("Open image"));
+        QCOMPARE(button->role(), QAccessible::Button);
+        QAccessibleInterface* image =
+            QAccessible::queryAccessibleInterface(picture);
+        QVERIFY(image == nullptr || image->state().invisible ||
+                image->text(QAccessible::Name).isEmpty());
         QVERIFY(opened.isEmpty());
         Click(frame);
         QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, TIMEOUT_MS);
@@ -2861,6 +2874,119 @@ private slots:
                  Theme()->property("controlBorder").value<QColor>());
         QTRY_COMPARE_WITH_TIMEOUT(frame->width(), picture->width(), TIMEOUT_MS);
         QCOMPARE(frame->height(), picture->height());
+        QCOMPARE(frame->mapToScene(QPointF(0, 0)),
+                 picture->mapToScene(QPointF(0, 0)));
+    }
+
+    // A picture wider than 2:1 is drawn lower than a box: the frame is the
+    // size of what is drawn, not of the box, and the remove button sits on
+    // its top right corner.
+    void TheFrameOfAWidePreviewFollowsTheDrawnPicture() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QImage wide(1600, 300, QImage::Format_RGB32);
+        wide.fill(Qt::white);
+        QGuiApplication::clipboard()->setImage(wide);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        QQuickItem* thumb = Thumbnails().first();
+        QQuickItem* frame = thumb->findChild<QQuickItem*>("chatImageFrame");
+        QQuickItem* picture = thumb->findChild<QQuickItem*>("chatImagePicture");
+        QQuickItem* remove = thumb->findChild<QQuickItem*>("chatImageRemove");
+        if (frame == nullptr || picture == nullptr || remove == nullptr) {
+            QFAIL("the preview has no frame, picture or remove button");
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(picture->property("status").toInt() == 1,
+                                 TIMEOUT_MS);
+        const double paintedWidth =
+            picture->property("paintedWidth").toDouble();
+        const double paintedHeight =
+            picture->property("paintedHeight").toDouble();
+        QTRY_COMPARE_WITH_TIMEOUT(frame->width(), paintedWidth, TIMEOUT_MS);
+        QCOMPARE(frame->height(), paintedHeight);
+        QVERIFY(paintedHeight <
+                picture->property("sourceSize").toSize().height());
+        QCOMPARE(frame->mapToScene(QPointF(0, 0)),
+                 picture->mapToScene(QPointF(0, 0)));
+        // The button is on the right edge and the top edge of the picture, half
+        // over it.
+        const QPointF corner = frame->mapToScene(QPointF(frame->width(), 0));
+        const QPointF centre = remove->mapToScene(
+            QPointF(remove->width() / 2, remove->height() / 2));
+        QCOMPARE(centre.x(), corner.x());
+        QCOMPARE(centre.y(), corner.y());
+        QCOMPARE(thumb->height(), paintedHeight + remove->height() / 2);
+    }
+
+    // The picture of a message shows the mouse over it (a ring of the hover
+    // colour) and says what a click does.
+    void ThePictureOfAMessageReactsToTheMouse() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("shot.png");
+        QImage white(400, 200, QImage::Format_RGB32);
+        white.fill(Qt::white);
+        QPainter(&white).fillRect(QRect(40, 40, 160, 40), QColor("#3d78d8"));
+        QVERIFY(white.save(path, "PNG"));
+        QJsonObject withPath = Message(2, "user", "[image]");
+        withPath.insert("imagePath", path);
+        Boot({{"open", Result(Snapshot(
+                           QJsonArray{Message(0, "user", "Look at this."),
+                                      Message(1, "assistant", "Sure."),
+                                      withPath, Message(3, "assistant", "ok")},
+                           "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* frame = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* item : ItemsNamed("chatRowImageFrame")) {
+                    if (item->isVisible()) {
+                        frame = item;
+                    }
+                }
+                return frame != nullptr;
+            }(),
+            TIMEOUT_MS);
+        if (frame == nullptr) {
+            return;
+        }
+        QQuickItem* ring = frame->findChild<QQuickItem*>("chatRowImageHover");
+        if (ring == nullptr) {
+            QFAIL("the frame has no hover ring");
+            return;
+        }
+        QVERIFY(!ring->isVisible());
+        const QPoint inside =
+            frame->mapToScene(QPointF(frame->width() / 2, frame->height() / 2))
+                .toPoint();
+        QTest::mouseMove(Window(), inside + QPoint(-3, 0));
+        QTest::mouseMove(Window(), inside);
+        QTRY_VERIFY_WITH_TIMEOUT(ring->isVisible(), TIMEOUT_MS);
+        QObject* border = ring->property("border").value<QObject*>();
+        QVERIFY(border != nullptr);
+        QCOMPARE(border->property("color").value<QColor>(),
+                 Theme()->property("hoverBackground").value<QColor>());
+        QObject* line = frame->property("border").value<QObject*>();
+        QTRY_COMPARE_WITH_TIMEOUT(line->property("color").value<QColor>(),
+                                  Theme()->property("text").value<QColor>(),
+                                  TIMEOUT_MS);
+        QQmlProperty tip(frame, "ToolTip.visible", qmlContext(frame));
+        QQmlProperty tipText(frame, "ToolTip.text", qmlContext(frame));
+        QVERIFY(tip.isValid() && tipText.isValid());
+        QTRY_VERIFY_WITH_TIMEOUT(tip.read().toBool(), TIMEOUT_MS);
+        QCOMPARE(tipText.read().toString(), QStringLiteral("Open image"));
+        QVERIFY(SaveCapture("hover"));
+        QTest::mouseMove(Window(), QPoint(2, 2));
+        QTRY_VERIFY_WITH_TIMEOUT(!ring->isVisible(), TIMEOUT_MS);
     }
 
     void FramedPicturesAreDrawnInTheLightAndTheDarkTheme_data() {
@@ -2939,7 +3065,96 @@ private slots:
                 return ready == 2;
             }(),
             TIMEOUT_MS);
+        QQuickItem* preview =
+            Thumbnails().first()->findChild<QQuickItem*>("chatImagePicture");
+        if (preview == nullptr) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(preview->property("status").toInt() == 1,
+                                 TIMEOUT_MS);
         QVERIFY(SaveCapture(dark ? "framed-dark" : "framed-light"));
+    }
+
+    void FramedPicturesAreDrawnNarrowInALargeFontAndWide_data() {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<double>("font");
+        QTest::addColumn<int>("pasteWidth");
+        QTest::newRow("narrow") << 610 << 13.0 << 400;
+        QTest::newRow("large-font") << 1040 << 26.0 << 400;
+        QTest::newRow("wide-preview") << 900 << 13.0 << 1600;
+    }
+
+    // For a person to look at: the same feed in a narrow panel, in a large
+    // font (the picture is bounded by 14 rows) and with a preview wider than
+    // 2:1.
+    void FramedPicturesAreDrawnNarrowInALargeFontAndWide() {
+        QFETCH(int, width);
+        QFETCH(double, font);
+        QFETCH(int, pasteWidth);
+        QVERIFY(WriteSettings({{"uiFontSize", font}}));
+        const auto make = [&](const QString& name, int w, int h) {
+            QImage image(w, h, QImage::Format_RGB32);
+            image.fill(Qt::white);
+            QPainter painter(&image);
+            painter.fillRect(QRect(w / 10, h / 10, w / 3, h / 8),
+                             QColor("#3d78d8"));
+            painter.fillRect(QRect(w / 10, h / 3, w * 4 / 5, h / 6),
+                             QColor("#e6edf3"));
+            painter.end();
+            const QString path = Dir_->filePath(name);
+            return image.save(path, "PNG") ? path : QString();
+        };
+        const QString large = make("large.png", 1600, 1200);
+        QVERIFY(!large.isEmpty());
+        QJsonObject a = Message(0, "user", "[image]");
+        a.insert("imagePath", large);
+        Boot({{"open", Result(Snapshot(
+                           QJsonArray{a, Message(1, "assistant", "Got it.")},
+                           "idle"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Window()->resize(width, 900);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 2, TIMEOUT_MS);
+        In("chatInput")->forceActiveFocus();
+        QImage pasted(pasteWidth, pasteWidth == 1600 ? 300 : 200,
+                      QImage::Format_RGB32);
+        pasted.fill(Qt::white);
+        QGuiApplication::clipboard()->setImage(pasted);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                int ready = 0;
+                for (QQuickItem* item : ItemsNamed("chatRowImage")) {
+                    ready += item->isVisible() &&
+                             item->property("status").toInt() == 1;
+                }
+                return ready == 1;
+            }(),
+            TIMEOUT_MS);
+        QQuickItem* preview =
+            Thumbnails().first()->findChild<QQuickItem*>("chatImagePicture");
+        if (preview == nullptr) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(preview->property("status").toInt() == 1,
+                                 TIMEOUT_MS);
+        // Nothing of the feed is cut at the right edge of the panel.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (QQuickItem* item : ItemsNamed("chatRowImageFrame")) {
+                    if (item->isVisible() &&
+                        item->mapToItem(Panel(), QPointF(item->width(), 0))
+                                .x() > Panel()->width()) {
+                        return false;
+                    }
+                }
+                return true;
+            }(),
+            TIMEOUT_MS);
+        QVERIFY(SaveCapture(QTest::currentDataTag()));
     }
 
     // The picture of a sent message fills its bubble: the bubble is as big

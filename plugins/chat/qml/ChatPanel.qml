@@ -1512,27 +1512,47 @@ FocusScope {
                                         }
                                     }
                                     source: userRow.hasImage ? "file://" + userRow.imagePath.split("/").map(encodeURIComponent).join("/") : ""
-                                    Accessible.name: "Image in the message"
+                                    // The frame over it is the one node for the assistive technology.
+                                    Accessible.ignored: true
                                 }
 
                                 // The frame of the picture: 1 px of the border of a control, so a white
                                 // screenshot does not melt into the light theme. Square like the picture
                                 // (a round frame would leave its corners outside the line). A click opens
                                 // the file in the system viewer; the arrow stays (the hand is for links).
+                                // Under the mouse a ring of `hoverBackground` shows inside the frame, and
+                                // the tooltip says what a click does.
                                 Rectangle {
                                     objectName: "chatRowImageFrame"
+                                    readonly property bool hovered: imageOpen.containsMouse
                                     anchors.fill: userImage
                                     visible: userRow.pictureShown
                                     color: "transparent"
                                     border.width: 1
-                                    border.color: Roost.theme.controlBorder
+                                    border.color: hovered ? Roost.theme.text : Roost.theme.controlBorder
                                     Accessible.role: Accessible.Button
-                                    Accessible.name: "Open the image"
+                                    Accessible.name: "Open image"
                                     Accessible.onPressAction: root.openImage(userImage.source)
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: "Open image"
+
+                                    Rectangle {
+                                        objectName: "chatRowImageHover"
+                                        anchors.fill: parent
+                                        anchors.margins: parent.border.width
+                                        visible: parent.hovered
+                                        color: "transparent"
+                                        border.width: 4
+                                        border.color: Roost.theme.hoverBackground
+                                    }
 
                                     MouseArea {
+                                        id: imageOpen
+
                                         objectName: "chatRowImageOpen"
                                         anchors.fill: parent
+                                        hoverEnabled: true
                                         onClicked: root.openImage(userImage.source)
                                     }
                                 }
@@ -2584,7 +2604,7 @@ FocusScope {
                     objectName: "chatImage"
                     // The remove button sits on the top right corner of the picture, half over it.
                     width: picture.width + remove.width / 2
-                    height: box + remove.height / 2
+                    height: picture.height + remove.height / 2
 
                     Image {
                         id: picture
@@ -2592,11 +2612,12 @@ FocusScope {
                         objectName: "chatImagePicture"
                         x: 0
                         y: remove.height / 2
-                        // The height of the box, the width of the picture (up to two boxes).
-                        height: thumb.box
-                        width: status === Image.Ready ? Math.min(thumb.box * 2, implicitWidth * thumb.box / implicitHeight) : thumb.box
+                        // The size of what is drawn: up to a box high and two boxes wide, the aspect kept (the frame follows it).
+                        readonly property real aspect: status === Image.Ready && implicitHeight > 0 ? implicitWidth / implicitHeight : 1
+                        width: Math.min(thumb.box * 2, thumb.box * aspect)
+                        height: width / aspect
                         fillMode: Image.PreserveAspectFit
-                        sourceSize.height: height * 2
+                        sourceSize.height: thumb.box * 2
                         source: "data:" + thumb.modelData.mime + ";base64," + thumb.modelData.data
                         Accessible.name: "Pasted image " + (thumb.index + 1) + " of " + root.images.length
                     }
