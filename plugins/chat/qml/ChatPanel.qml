@@ -118,6 +118,15 @@ FocusScope {
         }
     }
     property bool sending: false
+    // A picture of a message opens in the system viewer (as the Files panel opens a file). Off in a test.
+    property bool openExternally: true
+    signal imageOpened(url file)
+    function openImage(file) {
+        imageOpened(file);
+        if (openExternally) {
+            Qt.openUrlExternally(file);
+        }
+    }
     // The pictures pasted into the input and not sent yet: {mime, data
     // (base64), bytes}. The window keeps them in memory; the backend writes the
     // files.
@@ -1506,6 +1515,28 @@ FocusScope {
                                     Accessible.name: "Image in the message"
                                 }
 
+                                // The frame of the picture: 1 px of the border of a control, so a white
+                                // screenshot does not melt into the light theme. Square like the picture
+                                // (a round frame would leave its corners outside the line). A click opens
+                                // the file in the system viewer; the arrow stays (the hand is for links).
+                                Rectangle {
+                                    objectName: "chatRowImageFrame"
+                                    anchors.fill: userImage
+                                    visible: userRow.pictureShown
+                                    color: "transparent"
+                                    border.width: 1
+                                    border.color: Roost.theme.controlBorder
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Open the image"
+                                    Accessible.onPressAction: root.openImage(userImage.source)
+
+                                    MouseArea {
+                                        objectName: "chatRowImageOpen"
+                                        anchors.fill: parent
+                                        onClicked: root.openImage(userImage.source)
+                                    }
+                                }
+
                                 // The text of the request in parts (the model
                                 // gives them): text, a pasted block (an inset)
                                 // and a quote (a bar), all plain text.
@@ -2568,6 +2599,18 @@ FocusScope {
                         sourceSize.height: height * 2
                         source: "data:" + thumb.modelData.mime + ";base64," + thumb.modelData.data
                         Accessible.name: "Pasted image " + (thumb.index + 1) + " of " + root.images.length
+                    }
+
+                    // The frame of the picture, as in a sent message.
+                    Rectangle {
+                        objectName: "chatImageFrame"
+                        x: picture.x
+                        y: picture.y
+                        width: picture.width
+                        height: picture.height
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Roost.theme.controlBorder
                     }
 
                     RoostIconButton {
