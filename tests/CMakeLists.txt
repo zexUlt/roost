@@ -146,7 +146,7 @@ roost_add_qt_test(terminal_item_mouse_test qml_api/terminal_item_mouse_test.cpp 
 roost_add_qt_test(terminal_item_selection_test qml_api/terminal_item_selection_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_item_link_test qml_api/terminal_item_link_test.cpp roost_qml_api)
 roost_add_qt_test(terminal_paint_node_test qml_api/terminal_paint_node_test.cpp
-    roost_qml_api Qt6::Quick)
+    roost_qml_api roost_test_helpers Qt6::Quick)
 set_tests_properties(terminal_paint_node_test PROPERTIES
     ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};QSG_RENDER_LOOP=basic")
 add_test(NAME terminal_paint_node_test_threaded COMMAND terminal_paint_node_test)

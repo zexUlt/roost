@@ -3,6 +3,7 @@
 // remove it: it stays in the tree, drawn, and the next node is prepended
 // under it. A session switch through "no session" must leave one root.
 
+#include "helpers/window_teardown.hpp"
 #include "qml_api/terminal_item.hpp"
 #include "terminal/terminal_session.hpp"
 
@@ -102,6 +103,11 @@ private slots:
         Item_ = nullptr;
         Window_.disconnect(this);
     }
+
+    // The window is destroyed with the test object, after the last case: under
+    // the threaded loop ~QQuickWindow sometimes waited forever for the render
+    // thread, which the hide in cleanup() had just woken (issue 1022).
+    void cleanupTestCase() { roost::testing::QuiesceWindow(&Window_); }
 
     void SwitchThroughNoSessionLeavesOneRoot() {
         QVERIFY(DrawFrame());
