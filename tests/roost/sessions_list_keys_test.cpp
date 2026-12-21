@@ -635,10 +635,11 @@ private slots:
         QCOMPARE(PaletteCell("claude.remove", "key").toString(), REMOVE_TEXT);
         QCOMPARE(PaletteCell("claude.respawn", "key").toString(), RESPAWN_TEXT);
         for (const char* command :
-             {"claude.respawnAll", "sessions.nextTab", "sessions.toggleArchive",
-              "sessions.toggleCompact", "sessions.narrower", "sessions.wider",
-              "sessions.pinCategory", "sessions.unfoldAll",
-              "sessions.setCategory", "sessions.rename", "sessions.help"}) {
+             {"claude.respawnAll", "sessions.nextTab", "sessions.nextSort",
+              "sessions.toggleArchive", "sessions.toggleCompact",
+              "sessions.narrower", "sessions.wider", "sessions.pinCategory",
+              "sessions.unfoldAll", "sessions.setCategory", "sessions.rename",
+              "sessions.help"}) {
             QVERIFY2(PaletteCell(command, "key").toString().isEmpty(), command);
             // The row is there: the palette runs it.
             QVERIFY2(!PaletteCell(command, "commandId").toString().isEmpty(),

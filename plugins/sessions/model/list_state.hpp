@@ -102,6 +102,7 @@ public:
     bool UnfoldAll();
     bool SetQuery(const QString& query);
     bool SetTab(ETab tab);
+    bool SetSort(ESort sort);
     bool SetViewArchive(bool archive);
     bool SetCompact(bool compact);
     bool SetNewAgent(const QString& agent);
