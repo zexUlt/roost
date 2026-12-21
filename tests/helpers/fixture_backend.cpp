@@ -181,7 +181,10 @@ void Delay(const QJsonObject& answer);
 void AnswerChat(const QJsonValue& id, const QString& verb,
                 const QJsonValue& args, const QString& stem = "chat") {
     QFile calls(stem + ".calls");
-    if (calls.open(QIODevice::WriteOnly | QIODevice::Append)) {
+    // Unbuffered: the line is one write(2). The file exists before it, so a
+    // reader may still see it empty.
+    if (calls.open(QIODevice::WriteOnly | QIODevice::Append |
+                   QIODevice::Unbuffered)) {
         calls.write(QJsonDocument(QJsonObject{{"verb", verb}, {"args", args}})
                         .toJson(QJsonDocument::Compact) +
                     '\n');
@@ -361,7 +364,10 @@ void AnswerAgent(const QJsonValue& id, const QString& method,
     // One line per request, closed (flushed) before the answer: a test counts
     // the requests the backend has taken.
     QFile calls("agent.calls");
-    if (calls.open(QIODevice::WriteOnly | QIODevice::Append)) {
+    // Unbuffered: the line is one write(2). The file exists before it, so a
+    // reader may still see it empty.
+    if (calls.open(QIODevice::WriteOnly | QIODevice::Append |
+                   QIODevice::Unbuffered)) {
         calls.write(QJsonDocument(QJsonObject{{"method", method},
                                               {"agent", params.value("agent")}})
                         .toJson(QJsonDocument::Compact) +

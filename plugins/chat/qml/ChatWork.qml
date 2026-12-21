@@ -37,6 +37,8 @@ RowLayout {
     // The clock of the durations and of the end of a finished entry's stay: it
     // runs only while the list is open or an entry has ended.
     property double nowMs: Date.now()
+    // Where nowMs is read from, ms since the epoch; a test sets its own.
+    property var clock: () => Date.now()
     // The entries to show: the running ones and the recently finished, sorted
     // as the list shows them (subagents, shells, monitors). Replaced only when
     // the content changes, so the cursor of the list is not lost on a tick.
@@ -75,7 +77,7 @@ RowLayout {
     }
 
     function refresh() {
-        nowMs = Date.now();
+        nowMs = clock();
         const kinds = ["agent", "shell", "monitor"];
         const next = (chat !== null ? chat.work : []).filter(entry => entry.endedAt === undefined || nowMs - entry.endedAt <= keepFinishedMs).sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
         const signature = JSON.stringify(next);
