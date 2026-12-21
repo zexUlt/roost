@@ -87,8 +87,12 @@ QJsonObject ToJson(const AgentSession& session) {
     return json;
 }
 
-QJsonObject ToServedJson(const AgentSession& session, const QString& name) {
+QJsonObject ToServedJson(const AgentSession& session, const QString& name,
+                         qint64 waitingSince) {
     QJsonObject json = ToJson(session);
+    if (waitingSince != 0) {
+        json.insert(QStringLiteral("waitingSince"), waitingSince);
+    }
     json.insert(QStringLiteral("agentTitle"), session.Title);
     if (!name.isEmpty()) {
         json.insert(QStringLiteral("title"), name);

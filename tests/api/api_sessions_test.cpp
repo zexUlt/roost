@@ -239,6 +239,29 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // roostd stamps a blocked session with the time it first saw it; the stamp
+    // reaches the row. Its value is the daemon's clock: the test reads that
+    // it is there, not what it is.
+    void AWaitingStampReachesTheRow() {
+        QVERIFY(StartDaemon());
+        QVERIFY(ConnectApi());
+        const auto& sessions = Api_->Sessions();
+        QVERIFY(!sessions.Rows()[0].contains("waitingSince"));
+        QVERIFY(Notify({StateChanged(Row("s3", "blocked", "new"))}));
+        QTRY_COMPARE_WITH_TIMEOUT(sessions.IndexOf(AGENT, "s3"), 2, TIMEOUT_MS);
+        const QJsonValue since = sessions.Rows()[2].value("waitingSince");
+        QVERIFY(since.isDouble());
+        QVERIFY(since.toInteger() > 0);
+        QVERIFY(
+            QStringList(api::SessionService::FIELDS).contains("waitingSince"));
+        // Another state takes it away, the whole row being replaced.
+        QVERIFY(Notify({StateChanged(Row("s3", "working", "new"))}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            sessions.Rows()[2].value("state").toString() == "working",
+            TIMEOUT_MS);
+        QVERIFY(!sessions.Rows()[2].contains("waitingSince"));
+    }
+
     void AnUnknownSessionIsAppended() {
         QVERIFY(StartDaemon());
         QVERIFY(ConnectApi());
@@ -251,7 +274,10 @@ private slots:
         QCOMPARE(inserted[0][0].toInt(), 2);
         QVERIFY(changed.isEmpty());
         QCOMPARE(Api_->Sessions().Rows().size(), 3);
-        QCOMPARE(Api_->Sessions().Rows()[2], added);
+        // roostd adds when the wait began (AWaitingStampReachesTheRow).
+        QJsonObject row = Api_->Sessions().Rows()[2];
+        QVERIFY(row.take("waitingSince").toInteger() > 0);
+        QCOMPARE(row, added);
         QCOMPARE(Api_->Sessions().IndexOf(AGENT, "s3"), 2);
         // Said again, it is the same row.
         QVERIFY(Notify({StateChanged(Row("s3", "done", "new"))}));

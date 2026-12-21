@@ -497,6 +497,8 @@ roost_add_qt_test(agents_test roostd/agents_test.cpp roostd_lib)
 target_compile_definitions(agents_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")
 add_dependencies(agents_test fixture_backend)
+# Pure: the time is passed in; no threads.
+roost_add_qt_test(waiting_since_test roostd/waiting_since_test.cpp roostd_lib)
 roost_add_qt_test(plugin_bus_test roostd/plugin_bus_test.cpp roostd_lib)
 target_compile_definitions(plugin_bus_test PRIVATE
     FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>")

@@ -50,6 +50,8 @@
 //                    answer, on one pipe).
 //   fixchat.files.<verb>  the same for the files of a session, with files.calls
 //                    and files.json.
+// Each agent request is recorded as a line {method, agent} in agent.calls in
+// the working directory, before it is answered.
 // An agent method such as agent.listSessions {agent, ...} is answered as
 // agent.json in the working directory says, read anew for each request:
 //   {"<method>": {"<agent>": {"result": ...} | {"error": {...}} | "crash" |
@@ -356,6 +358,16 @@ void Delay(const QJsonObject& answer) {
 
 void AnswerAgent(const QJsonValue& id, const QString& method,
                  const QJsonObject& params) {
+    // One line per request, closed (flushed) before the answer: a test counts
+    // the requests the backend has taken.
+    QFile calls("agent.calls");
+    if (calls.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        calls.write(QJsonDocument(QJsonObject{{"method", method},
+                                              {"agent", params.value("agent")}})
+                        .toJson(QJsonDocument::Compact) +
+                    '\n');
+        calls.close();
+    }
     QFile file("agent.json");
     const QJsonObject answers =
         file.open(QIODevice::ReadOnly)

@@ -458,9 +458,31 @@ void PluginHost::OnPublish(const QString& pluginId, const QJsonObject& params) {
     Server_.Bus().Publish(name, published);
 }
 
-QJsonObject PluginHost::Served(const AgentSession& session) const {
-    return ToServedJson(session,
-                        SessionNames_.value(session.Agent + u'/' + session.Id));
+QJsonObject PluginHost::Served(const AgentSession& session) {
+    const QString key = session.Agent + u'/' + session.Id;
+    return ToServedJson(session, SessionNames_.value(key),
+                        Waiting_.Observe(key, session.State, Now_()));
+}
+
+void PluginHost::Seed(const QStringList& agents) {
+    using Listed = AdapterBridge::Answer<std::vector<AgentSession>>;
+    for (const QString& agent : agents) {
+        AdapterBridge* bridge = BridgeOf(agent);
+        if (bridge == nullptr) {
+            continue;
+        }
+        bridge->ListSessions().then(this, [this, agent](const Listed& answer) {
+            if (!answer) {
+                return;
+            }
+            QSet<QString> ids;
+            for (const AgentSession& session : *answer) {
+                Served(session);
+                ids.insert(session.Id);
+            }
+            Waiting_.KeepOnly(agent, ids);
+        });
+    }
 }
 
 void PluginHost::SetSessionNames(const QJsonObject& names, bool announce) {
@@ -561,10 +583,15 @@ QFuture<rpc::Result> PluginHost::ListSessionsAnswer() {
                         });
                         continue;
                     }
+                    QSet<QString> ids;
                     for (const AgentSession& session : *answer) {
                         sessions.append(self
                                             ? self->Served(session)
                                             : ToServedJson(session, QString()));
+                        ids.insert(session.Id);
+                    }
+                    if (self) {
+                        self->Waiting_.KeepOnly(agents[i], ids);
                     }
                 }
                 const QJsonObject list{
@@ -636,6 +663,7 @@ void PluginHost::OnRemoved(const QString& pluginId, const QJsonObject& params) {
             qUtf8Printable(pluginId));
         return;
     }
+    Waiting_.Forget(agent + u'/' + id);
     const QString event = QStringLiteral("session.removed");
     const QJsonObject payload{
         {QStringLiteral("agent"), agent},
@@ -728,6 +756,14 @@ void PluginHost::StartBackend(const PluginManifest& plugin, bool announce) {
         }
     }
     if (!agents.isEmpty()) {
+        // An adapter's first listing sends no session.stateChanged, so a
+        // session that waits when the backend starts is stamped by listing.
+        QStringList owned;
+        for (const QJsonValue& agent : agents) {
+            owned.append(agent.toString());
+        }
+        connect(backend.get(), &Backend::Started, this,
+                [this, owned]() { Seed(owned); });
         // A start that follows a stop is a restart, whether the process ran
         // before or failed to start (then QProcess::started never fired for
         // it). The very first successful start, with nothing before it, is not;
