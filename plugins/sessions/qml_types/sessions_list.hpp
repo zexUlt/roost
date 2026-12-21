@@ -158,8 +158,13 @@ public:
     Q_INVOKABLE QString waitingText(qint64 since, qint64 now) const;
 
     // {agent, id} of the session that has waited longest (not archived, the
-    // first of the source on a tie), null if none waits.
-    Q_INVOKABLE QVariant oldestWaiting() const;
+    // first of the source on a tie), null if none waits; `opened` ({agent, id}
+    // or null) is the session the list has open: see OldestWaiting.
+    Q_INVOKABLE QVariant oldestWaiting(const QVariant& opened) const;
+
+    // Whether the source was reset and is not read again: the entries are
+    // those from before the reset, and nothing may be picked from them.
+    Q_INVOKABLE bool holding() const;
 
     // The sessions the list would show for the search text, whatever its own
     // query, tab and folds: those of the archive view it is in (the archived
@@ -286,7 +291,6 @@ private:
     // The category of a listed session, nullopt if it is not listed.
     std::optional<QString> listedCategory(const QString& key) const;
     bool categoryListed(const QString& category) const;
-    bool holding() const;
     void syncBody();
     std::optional<QString> cursorCategoryOf() const;
     int indexOfRow(const QString& key) const;

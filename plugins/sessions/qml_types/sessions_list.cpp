@@ -522,9 +522,9 @@ QVariant SessionsList::sessionOf(const QVariant& ref) const {
     return nullVariant();
 }
 
-QVariant SessionsList::oldestWaiting() const {
+QVariant SessionsList::oldestWaiting(const QVariant& opened) const {
     const std::vector<SessionEntry> entries = State_.Entries();
-    const SessionEntry* oldest = OldestWaiting(entries);
+    const SessionEntry* oldest = OldestWaiting(entries, keyOf(opened));
     return oldest == nullptr
                ? nullVariant()
                : QVariantMap{{QStringLiteral("agent"), oldest->Agent},
