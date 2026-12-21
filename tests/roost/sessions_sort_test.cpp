@@ -366,8 +366,13 @@ private slots:
         QCOMPARE(button->property("focusPolicy").toInt(),
                  static_cast<int>(Qt::NoFocus));
         QCOMPARE(NameOf(button), QString("Sort: By category"));
+        // A click leaves the keyboard where it was.
+        QTRY_VERIFY_WITH_TIMEOUT(Window()->activeFocusItem() != nullptr,
+                                 TIMEOUT_MS);
+        const QQuickItem* const focused = Window()->activeFocusItem();
         Click(button);
         QTRY_COMPARE_WITH_TIMEOUT(SortNow(), QString("waiting"), TIMEOUT_MS);
+        QCOMPARE(Window()->activeFocusItem(), focused);
         QTRY_COMPARE_WITH_TIMEOUT(NameOf(button),
                                   QString("Sort: Waiting longest"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), BY_WAITING, TIMEOUT_MS);
