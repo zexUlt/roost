@@ -640,7 +640,9 @@ bool SessionsList::reveal(const QVariant& ref) {
         bool changed = State_.SetQuery(QString());
         changed |= State_.SetTab(ETab::All);
         changed |= State_.SetViewArchive(archived);
-        if (State_.View().Folded.contains(*category)) {
+        // A flat order shows every session, and its folds stay in the document.
+        if (State_.View().Sort == ESort::Category &&
+            State_.View().Folded.contains(*category)) {
             changed |= State_.ToggleFold(*category);
         }
         return changed;

@@ -115,7 +115,7 @@ private slots:
         QCOMPARE(Subtitle(), QString());
         QVERIFY(StoredView().value("sort").isUndefined());
 
-        NextSort("waiting", BY_WAITING, "Waiting longest first");
+        NextSort("waiting", BY_WAITING, "Waiting longest");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -123,7 +123,7 @@ private slots:
         QVERIFY(!Kinds().contains("header"));
         QTRY_COMPARE_WITH_TIMEOUT(StoredView().value("sort").toString(),
                                   QString("waiting"), TIMEOUT_MS);
-        NextSort("recent", BY_RECENT, "Recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -150,12 +150,12 @@ private slots:
         PressListCommand(Qt::Key_J);
         PressListCommand(Qt::Key_J);
         QTRY_COMPARE_WITH_TIMEOUT(CursorId(), GAMMA, TIMEOUT_MS);
-        NextSort("waiting", BY_WAITING, "Waiting longest first");
+        NextSort("waiting", BY_WAITING, "Waiting longest");
         if (QTest::currentTestFailed()) {
             return;
         }
         QTRY_COMPARE_WITH_TIMEOUT(CursorId(), GAMMA, TIMEOUT_MS);
-        NextSort("recent", BY_RECENT, "Recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -169,8 +169,8 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        NextSort("waiting", BY_WAITING, "Waiting longest first");
-        NextSort("recent", BY_RECENT, "Recent activity first");
+        NextSort("waiting", BY_WAITING, "Waiting longest");
+        NextSort("recent", BY_RECENT, "Recent activity");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -183,7 +183,7 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(SortNow(), QString("recent"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), BY_RECENT, TIMEOUT_MS);
-        QCOMPARE(Subtitle(), QString("Recent activity first"));
+        QCOMPARE(Subtitle(), QString("Recent activity"));
     }
 
     // GAMMA is in the folded category Ops, ALPHA in the pinned Dev. A flat list
@@ -213,7 +213,7 @@ private slots:
             return;
         }
         QCOMPARE(Ids(), (QStringList{ALPHA, BETA, DELTA}));
-        NextSort("waiting", BY_WAITING, "Waiting longest first");
+        NextSort("waiting", BY_WAITING, "Waiting longest");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -224,7 +224,7 @@ private slots:
         QCOMPARE(StoredDocument().value("folded").toArray(), ops);
         QCOMPARE(StoredDocument().value("pinned").toArray(), dev);
         QCOMPARE(Ids(), BY_WAITING);
-        NextSort("recent", BY_RECENT, "Recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -262,16 +262,66 @@ private slots:
         }
         const QString theme = dark ? "dark" : "light";
         QVERIFY(SaveSnapshot(Window(), theme + "-sort-category"));
-        NextSort("waiting", BY_WAITING, "Waiting longest first");
+        NextSort("waiting", BY_WAITING, "Waiting longest");
         if (QTest::currentTestFailed()) {
             return;
         }
         QVERIFY(SaveSnapshot(Window(), theme + "-sort-waiting"));
-        NextSort("recent", BY_RECENT, "Recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity");
         if (QTest::currentTestFailed()) {
             return;
         }
         QVERIFY(SaveSnapshot(Window(), theme + "-sort-recent"));
+    }
+
+    // At the least width of the list the subtitle of each flat order is whole,
+    // not cut to "Waiting …st".
+    void TheSubtitleIsWholeAtTheLeastWidthOfTheList() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const slot = Slot(LIST);
+        QVERIFY(slot != nullptr);
+        if (slot == nullptr) {
+            return;
+        }
+        for (int i = 0; i < 30; ++i) {
+            PressListCommand(Qt::Key_Comma);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            slot->width(), slot->property("minimumWidth").toReal(), TIMEOUT_MS);
+        const auto check = [this, slot](
+                               const QString& sort, const QStringList& ids,
+                               const QString& subtitle, const QString& shot) {
+            NextSort(sort, ids, subtitle);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(
+                slot->findChild<QQuickItem*>("panelHeaderSubtitle") != nullptr,
+                TIMEOUT_MS);
+            const QQuickItem* const label =
+                slot->findChild<QQuickItem*>("panelHeaderSubtitle");
+            if (label == nullptr) {
+                return;
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(label->property("text").toString(),
+                                      subtitle, TIMEOUT_MS);
+            // `truncated` is set after the layout; the whole text fitting the
+            // label is the state it must settle in.
+            QTRY_VERIFY_WITH_TIMEOUT(
+                label->width() > 0 && label->implicitWidth() <= label->width(),
+                TIMEOUT_MS);
+            QVERIFY(!label->property("truncated").toBool());
+            QVERIFY(SaveSnapshot(Window(), shot));
+        };
+        check("waiting", BY_WAITING, "Waiting longest", "narrow-sort-waiting");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        check("recent", BY_RECENT, "Recent activity", "narrow-sort-recent");
     }
 };
 

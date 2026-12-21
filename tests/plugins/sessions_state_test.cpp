@@ -735,10 +735,17 @@ void SessionsStateTest::TheSortOrderIsStoredPerInstanceAndTheDefaultHasNoKey() {
                  .toString(),
              QStringLiteral("waiting"));
     // Back to the default: the key goes.
+    // The base document still has "waiting": the key must not be carried over.
     QVERIFY(state.SetSort(ESort::Category));
-    QVERIFY(
-        !Doc(state).value("view").toObject().value("list").toObject().contains(
-            "sort"));
+    const QJsonObject stored{
+        {"view", QJsonObject{{"list", QJsonObject{{"sort", "waiting"}}}}}};
+    const std::optional<QJsonObject> back = state.ToDocument(stored);
+    QVERIFY(back.has_value());
+    if (!back.has_value()) {
+        return;
+    }
+    QVERIFY(!back->value("view").toObject().value("list").toObject().contains(
+        "sort"));
     // A change of the order is no write when the state is read-only.
     ListState newer;
     newer.Restore(QJsonObject{{"version", 2}});
