@@ -636,6 +636,37 @@ private slots:
         QCOMPARE(Notice(), QString());
     }
 
+    // A flat order has no category to drop on: the card under the pointer
+    // would name its own, so the gesture drags nothing.
+    void AFlatListTakesNoDrag() {
+        FailOnWarnings();
+        QVERIFY(
+            Seed({{"categories",
+                   QJsonObject{{KeyOf(GAMMA), "Ops"}, {KeyOf(DELTA), "Dev"}}},
+                  {"view",
+                   QJsonObject{{"list", QJsonObject{{"sort", "recent"}}}}}}));
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForThePanelToStopWriting();
+        QCOMPARE(Ids(), (QStringList{DELTA, GAMMA, BETA, ALPHA}));
+        QTRY_VERIFY_WITH_TIMEOUT(ViewItem(3) != nullptr, TIMEOUT_MS);
+        QCOMPARE(Kinds(),
+                 (QStringList{"session", "session", "session", "session"}));
+
+        Press(CenterOfSession(ALPHA));
+        MoveTo(CenterOfSession(DELTA));
+        MoveTo(CenterOfViewRow(0));
+        QVERIFY(!DraggingNow());
+        QVERIFY(!GhostShown());
+        Release();
+        WAIT_FOR_EFFECTS();
+        QVERIFY(CategoryOf(ALPHA).isEmpty());
+        QCOMPARE(CategoryOf(DELTA), QString("Dev"));
+        QCOMPARE(Notice(), QString());
+    }
+
     // A drop while the list is being replaced is refused with a notice, not
     // lost without a word and not written.
     void ADropWhileTheListIsBeingReplacedIsRefused() {

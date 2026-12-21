@@ -85,6 +85,10 @@ private slots:
     void OnlyTheFirstUnpinnedHeaderAfterAPinnedOneStartsUnpinned();
     void TheWaitingTextFloorsTheMinutesThenTheHours();
     void TheWaitingRowCarriesTheStamp();
+    void WaitingLongestPutsTheOldestWaitFirstThenRankedThenTheRest();
+    void RecentActivityPutsTheLatestFirstAndFallsBackToStartedAt();
+    void AFlatOrderHasNoHeadersAndIgnoresPinsAndFolds();
+    void AFlatOrderKeepsTheTabsTheSearchAndTheArchiveAsFilters();
     void TheOldestWaitingIsTheSmallestStampOfTheNotArchived();
     void TheOldestWaitingGoesRoundTheQueueFromTheOpenSession();
 };
@@ -408,6 +412,92 @@ void SessionsRowsTest::TheWaitingRowCarriesTheStamp() {
     waiting.WaitingSince = 1234;
     const RowsResult rows = BuildRows({waiting}, ViewState{});
     QCOMPARE(rows.Rows.back().WaitingSince, qint64(1234));
+}
+
+namespace {
+
+ViewState Flat(ESort sort) {
+    ViewState view;
+    view.Sort = sort;
+    return view;
+}
+
+SessionEntry Waiting(const QString& id, qint64 since) {
+    SessionEntry entry = Make(id, {}, "blocked");
+    entry.WaitingSince = since;
+    return entry;
+}
+
+SessionEntry Active(const QString& id, qint64 startedAt, qint64 activeAt) {
+    SessionEntry entry = Make(id);
+    entry.StartedAt = startedAt;
+    entry.ActiveAt = activeAt;
+    return entry;
+}
+
+}  // namespace
+
+void SessionsRowsTest::
+    WaitingLongestPutsTheOldestWaitFirstThenRankedThenTheRest() {
+    // Two waits and a tie (source order), a ranked session and two others.
+    const std::vector<SessionEntry> sessions = {
+        Make("plain1"), Waiting("late", 300),  Unread(Make("ranked")),
+        Make("plain2"), Waiting("early", 100), Waiting("tie", 300)};
+    QCOMPARE(
+        Ids(BuildRows(sessions, Flat(ESort::Waiting))),
+        (QStringList{"early", "late", "tie", "ranked", "plain1", "plain2"}));
+}
+
+void SessionsRowsTest::
+    RecentActivityPutsTheLatestFirstAndFallsBackToStartedAt() {
+    // `started` has no activeAt: its start counts. `tie` equals `b` and comes
+    // after it in the source, so after it in the list. `none` has neither.
+    const std::vector<SessionEntry> sessions = {
+        Active("a", 10, 500), Active("b", 10, 900), Active("started", 700, 0),
+        Active("tie", 10, 900), Make("none")};
+    QCOMPARE(Ids(BuildRows(sessions, Flat(ESort::Recent))),
+             (QStringList{"b", "tie", "started", "a", "none"}));
+}
+
+void SessionsRowsTest::AFlatOrderHasNoHeadersAndIgnoresPinsAndFolds() {
+    ViewState view = Flat(ESort::Recent);
+    view.Pinned = {"x"};
+    view.Folded = {"x", "y"};
+    const RowsResult result =
+        BuildRows({Active("a", 1, 1), Make("b", "x"), Active("c", 1, 5)}, view);
+    // The folded category hides nothing, no row is a header, and the rows
+    // still carry the category of the session.
+    QCOMPARE(Ids(result), (QStringList{"c", "a", "b"}));
+    QCOMPARE(result.Rows.size(), size_t{3});
+    QVERIFY(Headers(result).isEmpty());
+    QCOMPARE(result.Rows.back().Category, QStringLiteral("x"));
+    QCOMPARE(result.Counts.All, 3);
+}
+
+void SessionsRowsTest::AFlatOrderKeepsTheTabsTheSearchAndTheArchiveAsFilters() {
+    SessionEntry done = Active("done", 1, 9);
+    done.State = "done";
+    SessionEntry archived = Active("old", 1, 8);
+    archived.Archived = true;
+    const std::vector<SessionEntry> sessions = {Active("one", 1, 3), done,
+                                                Active("two", 1, 4), archived};
+    for (const ESort sort : {ESort::Waiting, ESort::Recent}) {
+        ViewState view = Flat(sort);
+        QCOMPARE(Ids(BuildRows(sessions, view)).size(), qsizetype{3});
+        view.Tab = ETab::Active;
+        QVERIFY(!Ids(BuildRows(sessions, view)).contains("done"));
+        // The opened session stays in the Active tab.
+        view.Opened = "claude/done";
+        QVERIFY(Ids(BuildRows(sessions, view)).contains("done"));
+        view = Flat(sort);
+        view.Query = "tw";
+        QCOMPARE(Ids(BuildRows(sessions, view)), QStringList{"two"});
+        view = Flat(sort);
+        view.ViewArchive = true;
+        QCOMPARE(Ids(BuildRows(sessions, view)), QStringList{"old"});
+        // The counts are those of the archive view the list shows, as ever.
+        QCOMPARE(BuildRows(sessions, view).Counts.All, 1);
+    }
 }
 
 void SessionsRowsTest::TheOldestWaitingIsTheSmallestStampOfTheNotArchived() {

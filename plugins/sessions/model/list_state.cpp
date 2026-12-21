@@ -28,6 +28,7 @@ const QString QUERY_KEY = QStringLiteral("query");
 const QString TAB_KEY = QStringLiteral("tab");
 const QString ARCHIVE_KEY = QStringLiteral("archive");
 const QString COMPACT_KEY = QStringLiteral("compact");
+const QString SORT_KEY = QStringLiteral("sort");
 const QString NEW_AGENT_KEY = QStringLiteral("newAgent");
 const QString NEW_MODES_KEY = QStringLiteral("newModes");
 const QString OPENED_KEY = QStringLiteral("opened");
@@ -35,6 +36,9 @@ const QString OPENED_KEY = QStringLiteral("opened");
 const QString TAB_ALL = QStringLiteral("all");
 const QString TAB_ACTIVE = QStringLiteral("active");
 const QString TAB_UNREAD = QStringLiteral("unread");
+
+const QString SORT_WAITING = QStringLiteral("waiting");
+const QString SORT_RECENT = QStringLiteral("recent");
 
 // "agent/id" with both parts present.
 bool IsSessionKey(const QString& key) {
@@ -120,6 +124,28 @@ ETab TabOf(const QString& name) {
     return ETab::All;
 }
 
+// The default has no name in the document: it is the absence of the key.
+std::optional<QString> SortName(ESort sort) {
+    switch (sort) {
+        case ESort::Waiting:
+            return SORT_WAITING;
+        case ESort::Recent:
+            return SORT_RECENT;
+        case ESort::Category:
+            break;
+    }
+    return std::nullopt;
+}
+
+// An unknown name, or none, is the default.
+ESort SortOf(const QJsonValue& value) {
+    const QString name = value.toString();
+    if (name == SORT_WAITING) {
+        return ESort::Waiting;
+    }
+    return name == SORT_RECENT ? ESort::Recent : ESort::Category;
+}
+
 // The view of the instance: its own member of `view` if the document has one,
 // else the shared `view` as an older roost wrote it.
 QJsonObject ViewOf(const QJsonObject& document, const QString& instance) {
@@ -189,6 +215,7 @@ bool ListState::Restore(const QJsonObject& document) {
     View_.Query = view.value(QUERY_KEY).toString();
     View_.Tab = TabOf(view.value(TAB_KEY).toString());
     View_.ViewArchive = view.value(ARCHIVE_KEY).toBool(false);
+    View_.Sort = SortOf(view.value(SORT_KEY));
     Compact_ = view.value(COMPACT_KEY).toBool(false);
     NewAgent_ = view.value(NEW_AGENT_KEY).toString();
     NewModes_.clear();
@@ -252,6 +279,15 @@ std::optional<QJsonObject> ListState::BuildDocument(
     own.insert(TAB_KEY, TabName(View_.Tab));
     own.insert(ARCHIVE_KEY, View_.ViewArchive);
     own.insert(COMPACT_KEY, Compact_);
+    const QJsonValue kept = ViewOf(base, Instance_).value(SORT_KEY);
+    if (const std::optional<QString> sort = SortName(View_.Sort)) {
+        own.insert(SORT_KEY, *sort);
+    } else if (!kept.isUndefined() && SortOf(kept) == ESort::Category) {
+        // A value this roost does not know (a newer one wrote it) reads as the
+        // default and is not erased by it; "waiting" and "recent" are dropped
+        // when the default is chosen.
+        own.insert(SORT_KEY, kept);
+    }
     // Written only when there is one: a view that never chose has no key.
     if (!NewAgent_.isEmpty()) {
         own.insert(NEW_AGENT_KEY, NewAgent_);
@@ -455,6 +491,8 @@ bool ListState::SetQuery(const QString& query) {
 }
 
 bool ListState::SetTab(ETab tab) { return Saved(Assign(View_.Tab, tab)); }
+
+bool ListState::SetSort(ESort sort) { return Saved(Assign(View_.Sort, sort)); }
 
 bool ListState::SetViewArchive(bool archive) {
     return Saved(Assign(View_.ViewArchive, archive));

@@ -117,6 +117,7 @@ RowsResult BuildRows(const std::vector<SessionEntry>& sessions,
     const QStringList words = QueryWords(view.Query);
 
     std::map<QString, Group> groups;
+    std::vector<const SessionEntry*> flat;
     for (const SessionEntry& session : sessions) {
         if (session.Archived != view.ViewArchive) {
             continue;
@@ -138,10 +139,42 @@ RowsResult BuildRows(const std::vector<SessionEntry>& sessions,
         if (!Matches(session, words)) {
             continue;
         }
+        if (view.Sort != ESort::Category) {
+            flat.push_back(&session);
+            continue;
+        }
         Group& group = groups[session.Category];
         group.Members.push_back(&session);
         group.Unread += session.Unread ? 1 : 0;
         group.Ranked += session.Ranked ? 1 : 0;
+    }
+
+    if (view.Sort != ESort::Category) {
+        const auto lastActive = [](const SessionEntry* s) {
+            return s->ActiveAt > 0 ? s->ActiveAt : s->StartedAt;
+        };
+        // Stable: ties stay in the order of the source.
+        if (view.Sort == ESort::Waiting) {
+            std::ranges::stable_sort(flat, [](const auto* a, const auto* b) {
+                const bool aWaits = a->WaitingSince > 0;
+                const bool bWaits = b->WaitingSince > 0;
+                if (aWaits || bWaits) {
+                    return aWaits &&
+                           (!bWaits || a->WaitingSince < b->WaitingSince);
+                }
+                return a->Ranked && !b->Ranked;
+            });
+        } else {
+            std::ranges::stable_sort(flat, [&](const auto* a, const auto* b) {
+                return lastActive(a) > lastActive(b);
+            });
+        }
+        for (const SessionEntry* session : flat) {
+            result.Rows.push_back(
+                SessionRow(*session, SessionKey(session->Agent, session->Id),
+                           view.Opened));
+        }
+        return result;
     }
 
     // As a dict built from enumerate: a repeated category takes its last place.

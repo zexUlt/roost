@@ -41,7 +41,7 @@ namespace roost::sessions {
 class SessionsList : public QAbstractListModel {
     Q_OBJECT
     // Any item model with the roles agent, id, title, cwd, state, startedAt,
-    // waitingSince.
+    // waitingSince, activeAt.
     Q_PROPERTY(QAbstractItemModel* source READ source WRITE setSource NOTIFY
                    sourceChanged)
     // Whether the first list of the connection is in: the rows of a reset
@@ -68,6 +68,10 @@ class SessionsList : public QAbstractListModel {
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     // "all", "active" or "unread".
     Q_PROPERTY(QString tab READ tab WRITE setTab NOTIFY tabChanged)
+    // "category", "waiting" or "recent": how the list orders the sessions;
+    // the last two are flat, with no headers.
+    Q_PROPERTY(
+        QString sortMode READ sortMode WRITE setSortMode NOTIFY sortModeChanged)
     Q_PROPERTY(bool viewArchive READ viewArchive WRITE setViewArchive NOTIFY
                    viewArchiveChanged)
     Q_PROPERTY(bool compact READ compact WRITE setCompact NOTIFY compactChanged)
@@ -120,6 +124,8 @@ public:
     void setQuery(const QString& query);
     QString tab() const;
     void setTab(const QString& tab);
+    QString sortMode() const;
+    void setSortMode(const QString& sort);
     bool viewArchive() const;
     void setViewArchive(bool archive);
     bool compact() const;
@@ -183,6 +189,8 @@ public:
     Q_INVOKABLE void unfoldAll();
     Q_INVOKABLE void togglePin(const QString& category);
     Q_INVOKABLE void nextTab();
+    // The next order, by category, waiting, recent, round.
+    Q_INVOKABLE void nextSort();
 
     // Edits of a session {agent, id}; a session that is not listed (yet) is
     // fine. forget drops all the list knows of it after its deletion; reveal
@@ -250,6 +258,7 @@ signals:
     void problemChanged();
     void queryChanged();
     void tabChanged();
+    void sortModeChanged();
     void viewArchiveChanged();
     void compactChanged();
     void newAgentChanged();

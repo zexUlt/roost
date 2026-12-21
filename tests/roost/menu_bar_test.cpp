@@ -551,6 +551,7 @@ private slots:
                               "sessions.archive",
                               "-",
                               "sessions.nextTab",
+                              "sessions.nextSort",
                               "sessions.toggleArchive",
                               "sessions.toggleCompact",
                               "sessions.search",

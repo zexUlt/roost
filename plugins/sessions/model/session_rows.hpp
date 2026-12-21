@@ -27,6 +27,9 @@ struct SessionEntry {
     // When roostd saw the session start waiting, ms since the epoch; 0 if it
     // did not say.
     qint64 WaitingSince = 0;
+    // When the session was last active, ms since the epoch; 0 if the listing
+    // did not say. Orders the Recent mode, never shown.
+    qint64 ActiveAt = 0;
     // "" is uncategorized.
     QString Category;
     // Shown as unread: already not working and not opened. Drives the Unread
@@ -42,8 +45,14 @@ struct SessionEntry {
 
 enum class ETab { All, Active, Unread };
 
+// How the list orders the sessions. Category groups them under headers; the
+// other two are flat (session rows only): Waiting puts the sessions that
+// wait first, the longest wait on top; Recent the latest activity first.
+enum class ESort { Category, Waiting, Recent };
+
 struct ViewState {
     ETab Tab = ETab::All;
+    ESort Sort = ESort::Category;
     // Words, all of which must be found; empty shows everything.
     QString Query;
     // Archived sessions are shown instead of the others.
@@ -148,6 +157,13 @@ QString SessionKey(const QString& agent, const QString& id);
 // header. Inside a group the Ranked come first and the rest keep the order of
 // `sessions`. The Unread tab and the counts use Unread, not Ranked. A folded
 // category is its header only.
+//
+// A flat Sort (Waiting, Recent) has no groups, headers, pins or folds: the
+// filters above apply as they do, and the sessions that pass them are
+// ordered. Waiting: those with a WaitingSince first, the oldest first; then
+// the Ranked, then the rest, in the order of `sessions`. Recent: by ActiveAt
+// (StartedAt where there is none), the latest first. Ties keep the order of
+// `sessions`.
 RowsResult BuildRows(const std::vector<SessionEntry>& sessions,
                      const ViewState& view);
 

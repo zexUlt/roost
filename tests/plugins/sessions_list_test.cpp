@@ -403,6 +403,7 @@ private slots:
     void TheSourceRolesAreRoostSessionsRoles();
     void TheModuleLoadsFromThePluginDirectory();
     void RevealClearsTheQueryUnfoldsAndPutsTheCursorOnTheSession();
+    void RevealInAFlatListKeepsTheFold();
     void NoEchoOutlivesItsWrite();
     void AForeignDocumentInTheMiddleOfOurWriteKeepsOurKeys();
     void AForeignDocumentKeepsUnsentEdits();
@@ -1287,6 +1288,20 @@ void SessionsListTest::
     QVERIFY(env.List.viewArchive());
     QCOMPARE(Cur(env.List), Key("b"));
     QVERIFY(!env.List.reveal(Ref("missing")));
+}
+
+// A flat order shows every session whatever its category, so a reveal there
+// has nothing to unfold: the fold stays in the document.
+void SessionsListTest::RevealInAFlatListKeepsTheFold() {
+    Env env;
+    env.Open({{"a"}, {"b"}, {"z"}}, Doc(WORK_AND_ALPHA, {"work"}));
+    env.List.setSortMode("waiting");
+    env.List.setQuery("z");
+    QVERIFY(env.List.reveal(Ref("a")));
+    QCOMPARE(env.List.query(), QString());
+    QCOMPARE(Cur(env.List), Key("a"));
+    Settle();
+    QCOMPARE(env.Store.value("folded").toArray(), Strings({"work"}));
 }
 
 // design.md §6, 3.6: roostd announces every successful write, equal or not,
