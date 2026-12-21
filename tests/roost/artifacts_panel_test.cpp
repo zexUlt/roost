@@ -25,6 +25,7 @@
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -69,6 +70,18 @@ const QByteArray MARKDOWN =
     "- Config is read from `settings.toml`\n"
     "- Old archives are pruned after 30 days\n\n"
     "```\nmake release\n```\n";
+
+// A plan with a table: its cells and borders make the text of the viewer more
+// than 64 nodes of the scene graph, the threshold at which the renderer makes
+// the text a batch root of its own.
+const QByteArray MARKDOWN_TABLE = [] {
+    QByteArray text = "# Plan\n\n| Step | File | State |\n|---|---|---|\n";
+    for (int row = 0; row < 20; ++row) {
+        text += "| " + QByteArray::number(row) + " | `src/part_" +
+                QByteArray::number(row) + ".cpp` | **done** |\n";
+    }
+    return text;
+}();
 
 const QByteArray LOG_TEXT =
     "2025-10-09T12:00:00 start\n2025-10-09T12:00:01 step one done\n"
@@ -657,6 +670,44 @@ private slots:
         Choose("k.pdf");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpen"), TIMEOUT_MS);
         QVERIFY(!In("artifactsFit")->isVisible());
+    }
+
+    // A drag of the divider lays the Markdown out again at every step. With a
+    // text of more than 64 nodes (a table) Qt 6.12.0 lost the place of the
+    // reused glyph nodes from the third layout on, and the render thread
+    // crashed in QSGBatchRenderer (QTBUG-151670, fixed in Qt 6.12.1). The
+    // software renderer, which offscreen uses by default, has no batches and
+    // never reaches the bug: the case is run with the RHI renderer by
+    // artifacts_panel_test_rhi (tests/CMakeLists.txt).
+    void AMarkdownTableSurvivesADragOfTheDivider() {
+        if (qVersion() == QLatin1String("6.12.0") &&
+            qEnvironmentVariable("QT_QUICK_BACKEND") == QLatin1String("rhi")) {
+            QSKIP("QTBUG-151670: Qt 6.12.0 crashes here, fixed in 6.12.1");
+        }
+        QVERIFY(WriteFile(Work("plan.md"), MARKDOWN_TABLE));
+        Boot(Files(
+            {Entry(Work("plan.md"), QDateTime::currentMSecsSinceEpoch())}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Choose("plan.md");
+        QTRY_COMPARE_WITH_TIMEOUT(Kind(), QString("markdown"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsMarkdown"), TIMEOUT_MS);
+        QQuickItem* const slot = SlotByInstance("list");
+        const QPoint from =
+            slot->mapToScene(QPointF(slot->width(), 60)).toPoint();
+        QSet<int> widths;
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier, from);
+        for (int step = 1; step <= 12; ++step) {
+            QTest::mouseMove(Window(),
+                             from + QPoint(step % 2 == 0 ? 0 : 40, 0));
+            NextFrame();
+            widths.insert(qRound(In("artifactsMarkdown")->width()));
+        }
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier, from);
+        // The drag did reach the viewer: its text was laid out at two widths.
+        QCOMPARE(widths.size(), 2);
     }
 
     // The header of the layout (PanelHeader.qml) is over the panel and has the

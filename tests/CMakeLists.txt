@@ -1692,6 +1692,14 @@ target_compile_definitions(artifacts_panel_test PRIVATE
 add_dependencies(artifacts_panel_test roostd fake_tui fixture_backend
     claude-adapter codex-adapter sessions_qml chat_qml logs_qml artifacts_qml
     notifications-backend pulls-backend keepawake-backend)
+# The drag of the divider over a Markdown table under the renderer of the app,
+# QSGBatchRenderer: offscreen draws in software otherwise. The null RHI backend
+# renders without a GPU; the render thread is the app's.
+add_test(NAME artifacts_panel_test_rhi
+    COMMAND artifacts_panel_test AMarkdownTableSurvivesADragOfTheDivider)
+set_tests_properties(artifacts_panel_test_rhi PROPERTIES
+    ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};QT_QUICK_BACKEND=rhi;QSG_RHI_BACKEND=null;QSG_RENDER_LOOP=threaded"
+    LABELS threads)
 
 # The setting openInChat of the plugin chat: what a session opens in at the
 # terminal of the default layout, its TUI or the panel chat.view. The real

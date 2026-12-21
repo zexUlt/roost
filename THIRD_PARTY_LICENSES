@@ -196,8 +196,8 @@ libxkbcommon
 Third-party code inside Qt
 ==========================
 The Qt libraries and plugins of the packages contain code of other projects,
-named in Qt 6.12.0's own attribution files (qt_attribution.json of qtbase and
-qtdeclarative, tag v6.12.0, https://doc.qt.io/qt-6/licenses-used-in-qt.html).
+named in Qt 6.12.1's own attribution files (qt_attribution.json of qtbase and
+qtdeclarative, tag v6.12.1, https://doc.qt.io/qt-6/licenses-used-in-qt.html).
 Listed: what is compiled into the Qt modules that go into the packages, for
 each OS. Each entry carries the "Copyright:" lines of its attribution file
 verbatim (LibJPEG-turbo has none there) and the text of the file's
@@ -215,7 +215,7 @@ styles of Qt Quick Controls, Qt Svg and others included), the AppImage is
 pruned by tools/package_linux.sh; the list covers the wider of the two.
 The .app carries the image plugins qgif, qico, qjpeg and qsvg only (no Qt Image Formats module, so no libtiff or
 libwebp), and Qt Svg and Qt Quick Vector Image have no attribution file of
-their own in Qt 6.12.0.
+their own in Qt 6.12.1.
 
 Not listed, because the code is not in the packages: Qt modules the packages
 do not carry (Qt Quick 3D, Qt Multimedia, Qt WebEngine, Qt Charts and the
@@ -229,7 +229,7 @@ Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles
 ---------------------------------------------------------------------------------------
 Licence: BSD 3-clause "New" or "Revised" License (SPDX: BSD-3-Clause).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/google/double-conversion ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/double-conversion
+Source: https://github.com/google/double-conversion ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/double-conversion
 
 Copyright:
     Copyright 2006-2012, the V8 project authors
@@ -261,11 +261,11 @@ Copyright:
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
     OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-PCRE2, 10.48
+PCRE2, 10.49
 ------------
 Licence: BSD 3-clause "New" or "Revised" License with PCRE2 binary-like Packages Exception (SPDX: LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception).
 In: AppImage and macOS .app; Qt Core.
-Source: http://www.pcre.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/pcre2
+Source: http://www.pcre.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/pcre2
 
 Copyright:
     Copyright (c) 1997-2007 University of Cambridge
@@ -377,11 +377,11 @@ Copyright:
     includes package A, the condition is not imposed on package B unless it uses
     PCRE2 independently.
 
-PCRE2 - Stack-less Just-In-Time Compiler, 10.48
+PCRE2 - Stack-less Just-In-Time Compiler, 10.49
 -----------------------------------------------
 Licence: BSD 2-clause "Simplified" License (SPDX: BSD-2-Clause).
 In: AppImage and macOS .app; Qt Core.
-Source: http://www.pcre.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/pcre2
+Source: http://www.pcre.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/pcre2
 
 Copyright:
     Copyright Zoltan Herczeg
@@ -412,11 +412,11 @@ Copyright:
      * ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
      */
 
-Data Compression Library (zlib), 1.3.2
---------------------------------------
+Data Compression Library (zlib), 1.4
+------------------------------------
 Licence: zlib License (SPDX: Zlib).
 In: AppImage and macOS .app; Qt Core.
-Source: https://zlib.net/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/zlib
+Source: https://zlib.net/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/zlib
 
 Copyright:
     (C) 1995-2026 Jean-loup Gailly and Mark Adler
@@ -454,7 +454,7 @@ BLAKE2 (reference implementation)
 Licence: Creative Commons Zero v1.0 Universal or Apache License 2.0 (SPDX: CC0-1.0 OR Apache-2.0).
 Used under: CC0 1.0.
 In: AppImage and macOS .app; Qt Core.
-Source: https://blake2.net/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/blake2
+Source: https://blake2.net/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/blake2
 Version: ed1974ea83433eba7b2d95c5dcd9ac33cb847913
 
 Copyright:
@@ -466,7 +466,7 @@ MD4
 ---
 Licence: Public Domain (SPDX: CC0-1.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/md4
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/md4
 
 Copyright:
     Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty.
@@ -477,7 +477,7 @@ MD5
 ---
 Licence: Public Domain (SPDX: CC0-1.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/md5
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/md5
 
 Copyright:
     Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>.
@@ -488,7 +488,7 @@ Secure Hash Algorithm SHA-1
 ---------------------------
 Licence: Public Domain (SPDX: LicenseRef-SHA1-Public-Domain).
 In: AppImage and macOS .app; Qt Core.
-Source: http://www.dominik-reichl.de/projects/csha1/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/sha1
+Source: http://www.dominik-reichl.de/projects/csha1/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/sha1
 
 Copyright:
     Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>
@@ -500,7 +500,7 @@ Secure Hash Algorithm SHA-3 - Keccak, 3.2
 -----------------------------------------
 Licence: Creative Commons Zero v1.0 Universal (SPDX: CC0-1.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/sha3
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/sha3
 
 Copyright:
     Guido Bertoni, Joan Daemen, Michaël Peeters and Gilles Van Assche.
@@ -513,7 +513,7 @@ Secure Hash Algorithm SHA-3 - brg_endian, 1.0.0
 -----------------------------------------------
 Licence: BSD 2-clause "Simplified" License (SPDX: BSD-2-Clause).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/sha3
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/sha3
 
 Copyright:
     Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved.
@@ -537,7 +537,7 @@ Secure Hash Algorithms SHA-384 and SHA-512
 ------------------------------------------
 Licence: BSD 3-clause "New" or "Revised" License (SPDX: BSD-3-Clause).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/rfc6234
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/rfc6234
 
 Copyright:
     Copyright (c) 2011 IETF Trust and the persons identified as authors of the code.
@@ -581,7 +581,7 @@ SipHash Algorithm
 -----------------
 Licence: Creative Commons Zero v1.0 Universal (SPDX: CC0-1.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://131002.net/siphash/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/siphash
+Source: https://131002.net/siphash/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/siphash
 
 Copyright:
     Copyright (C) 2012-2014 Jean-Philippe Aumasson
@@ -594,7 +594,7 @@ Easing Equations by Robert Penner
 ---------------------------------
 Licence: BSD 3-clause "New" or "Revised" License (SPDX: BSD-3-Clause).
 In: AppImage and macOS .app; Qt Core.
-Source: http://robertpenner.com/easing/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/easing
+Source: http://robertpenner.com/easing/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/easing
 
 Copyright:
     Copyright (c) 2001 Robert Penner
@@ -625,14 +625,14 @@ Copyright:
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-TinyCBOR, 7.0
+TinyCBOR, 7.1
 -------------
 Licence: MIT License (SPDX: MIT).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/intel/tinycbor ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/tinycbor
+Source: https://github.com/intel/tinycbor ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/tinycbor
 
 Copyright:
-    Copyright (C) 2015-2025 Intel Corporation
+    Copyright (C) 2015-2026 Intel Corporation
 
     MIT License
 
@@ -660,7 +660,7 @@ forkfd
 ------
 Licence: MIT License (SPDX: MIT).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/forkfd
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/forkfd
 
 Copyright:
     Copyright (C) 2016 Intel Corporation
@@ -691,7 +691,7 @@ tl::expected
 ------------
 Licence: Creative Commons Zero v1.0 Universal (SPDX: CC0-1.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/TartanLlama/expected/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/corelib/global
+Source: https://github.com/TartanLlama/expected/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/corelib/global
 Version: 41d3e1f48d682992a2230b2a715bca38b848b269
 
 Copyright:
@@ -703,7 +703,7 @@ QEventDispatcher on macOS
 -------------------------
 Licence: BSD 3-clause "New" or "Revised" License (SPDX: BSD-3-Clause).
 In: macOS .app only; Qt Core.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/corelib/kernel
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/corelib/kernel
 
 Copyright:
     Copyright (c) 2007-2008, Apple, Inc.
@@ -742,7 +742,7 @@ Apache Tika MimeType Definitions
 --------------------------------
 Licence: Apache License 2.0 (SPDX: Apache-2.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://github.com/apache/tika/tree/main/tika-core/src/main/resources/org/apache/tika/mime ; https://github.com/qt/qtbase/tree/v6.12.0/src/corelib/mimetypes/3rdparty
+Source: https://github.com/apache/tika/tree/main/tika-core/src/main/resources/org/apache/tika/mime ; https://github.com/qt/qtbase/tree/v6.12.1/src/corelib/mimetypes/3rdparty
 Version: c29724782854bb5a319f4a1940d0828a58ace3f9
 
 Copyright:
@@ -754,7 +754,7 @@ Unicode Character Database (UCD), 36
 ------------------------------------
 Licence: Unicode License Agreement - Data Files and Software (2016) (SPDX: Unicode-3.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://www.unicode.org/ucd/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/corelib/text
+Source: https://www.unicode.org/ucd/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/corelib/text
 
 Copyright:
     Copyright (C) 1991-2025 Unicode, Inc.
@@ -765,7 +765,7 @@ Unicode Common Locale Data Repository (CLDR), v48.2
 ---------------------------------------------------
 Licence: Unicode License v3 (SPDX: Unicode-3.0).
 In: AppImage and macOS .app; Qt Core.
-Source: https://cldr.unicode.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/corelib/text
+Source: https://cldr.unicode.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/corelib/text
 
 Copyright:
     Copyright (C) 2004-2025 Unicode, Inc.
@@ -776,7 +776,7 @@ libpsl - C library to handle the Public Suffix List
 ---------------------------------------------------
 Licence: BSD 3-clause "New" or "Revised" License (SPDX: BSD-3-Clause).
 In: AppImage and macOS .app; Qt Network.
-Source: https://github.com/rockdaboot/libpsl ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/libpsl
+Source: https://github.com/rockdaboot/libpsl ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/libpsl
 Version: 664f3dc85259ec65e30248a61fa1c45b7b0e4c3f
 
 Copyright:
@@ -817,7 +817,7 @@ The Public Suffix List
 ----------------------
 Licence: Mozilla Public License 2.0 (SPDX: MPL-2.0).
 In: AppImage and macOS .app; Qt Network.
-Source: http://publicsuffix.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/libpsl
+Source: http://publicsuffix.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/libpsl
 Version: 2026-05-14_08-35-31_UTC
 
 Copyright:
@@ -831,7 +831,7 @@ libdbus-1 headers, 1.13.12
 Licence: Academic Free License v2.1, or GNU General Public License v2.0 or later (SPDX: AFL-2.1 OR GPL-2.0-or-later).
 Used under: the Academic Free License 2.1.
 In: AppImage only; Qt D-Bus.
-Source: https://www.freedesktop.org/wiki/Software/dbus/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/dbus
+Source: https://www.freedesktop.org/wiki/Software/dbus/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/dbus
 
 Copyright:
     Copyright (C) 2002, 2003 CodeFactory AB
@@ -843,7 +843,7 @@ Adobe Glyph List For New Fonts, 1.7
 -----------------------------------
 Licence: BSD 3-Clause "New" or "Revised" License (SPDX: BSD-3-Clause).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: https://github.com/adobe-type-tools/agl-aglfn ; https://github.com/qt/qtbase/tree/v6.12.0/src/gui/text
+Source: https://github.com/adobe-type-tools/agl-aglfn ; https://github.com/qt/qtbase/tree/v6.12.1/src/gui/text
 
 Copyright:
     Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems
@@ -879,7 +879,7 @@ Emoji Segmenter, 0.4.0
 ----------------------
 Licence: Apache License 2.0 (SPDX: Apache-2.0).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: https://github.com/google/emoji-segmenter ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/emoji-segmenter
+Source: https://github.com/google/emoji-segmenter ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/emoji-segmenter
 
 Copyright:
     Copyright 2019 Google LLC
@@ -891,7 +891,7 @@ Anti-aliasing rasterizer from FreeType 2
 Licence: Freetype Project License or GNU General Public License v2.0 only (SPDX: FTL OR GPL-2.0-only).
 Used under: the FreeType Project License.
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: http://www.freetype.org ; https://github.com/qt/qtbase/tree/v6.12.0/src/gui/painting
+Source: http://www.freetype.org ; https://github.com/qt/qtbase/tree/v6.12.1/src/gui/painting
 
 Copyright:
     Copyright 2000-2016 by David Turner, Robert Wilhelm, and Werner Lemberg.
@@ -1108,12 +1108,12 @@ Copyright:
 
     --- end of FTL.TXT ---
 
-Freetype 2, 2.14.3
+Freetype 2, 2.15.0
 ------------------
 Licence: Freetype Project License or GNU General Public License v2.0 only (SPDX: FTL OR GPL-2.0-only).
 Used under: the FreeType Project License.
 In: AppImage only; Qt Gui, platform plugins.
-Source: http://www.freetype.org ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/freetype
+Source: http://www.freetype.org ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/freetype
 
 Copyright:
     Copyright (c) 2007-2014 Adobe Systems Incorporated
@@ -1285,11 +1285,11 @@ Copyright (Freetype 2 - Portable Compiled Format (PCF) support, SPDX: MIT AND MI
     used in advertising or otherwise to promote the sale, use or other dealings
     in this Software without prior written authorization from The Open Group.
 
-HarfBuzz-NG, 14.5.0
+HarfBuzz-NG, 15.1.0
 -------------------
 Licence: MIT License (SPDX: MIT).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: http://harfbuzz.org ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/harfbuzz-ng
+Source: http://harfbuzz.org ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/harfbuzz-ng
 
 Copyright:
     Copyright © 2010-2022  Google, Inc.
@@ -1353,11 +1353,11 @@ Copyright:
     ON AN "AS IS" BASIS, AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO
     PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
-LibPNG, 1.6.58
+LibPNG, 1.6.59
 --------------
 Licence: libpng License and PNG Reference Library version 2 (SPDX: Libpng AND libpng-2.0).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: http://www.libpng.org/pub/png/libpng.html ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/libpng
+Source: http://www.libpng.org/pub/png/libpng.html ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/libpng
 
 Copyright:
     Copyright (c) 1995-2026 The PNG Reference Library Authors
@@ -1518,11 +1518,11 @@ Copyright:
     this source code in a product, acknowledgment is not required but would
     be appreciated.
 
-LibJPEG-turbo, 3.2.0
+LibJPEG-turbo, 3.2.1
 --------------------
 Licence: Independent JPEG Group License and BSD 3-Clause "New" or "Revised" License (SPDX: IJG AND BSD-3-Clause).
 In: macOS .app only; Qt Gui, platform plugins.
-Source: http://libjpeg-turbo.virtualgl.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/libjpeg
+Source: http://libjpeg-turbo.virtualgl.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/libjpeg
 
     Copyright (C) 2009-2026 D. R. Commander
     Copyright (C) 1991-1998 Thomas G. Lane
@@ -1723,18 +1723,18 @@ Source: http://libjpeg-turbo.virtualgl.org/ ; https://github.com/qt/qtbase/tree/
     commercial products, provided that all warranty or liability claims are
     assumed by the product vendor.
 
-MD4C, 0.5.3
+MD4C, 0.6.0
 -----------
 Licence: MIT License (SPDX: MIT).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: https://github.com/mity/md4c ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/md4c
+Source: https://github.com/mity/md4c ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/md4c
 
 Copyright:
-    Copyright © 2016-2024 Martin Mitáš
+    Copyright © 2016-2026 Martin Mitáš
 
     # The MIT License (MIT)
 
-    Copyright © 2016-2024 Martin Mitáš
+    Copyright © 2016-2026 Martin Mitáš
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the “Software”),
@@ -1758,7 +1758,7 @@ sRGB color profile icc file
 ---------------------------
 Licence: International Color Consortium License (SPDX: LicenseRef-ICC-License).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: http://www.color.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/icc
+Source: http://www.color.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/icc
 
 Copyright:
     Copyright International Color Consortium, 2015
@@ -1778,7 +1778,7 @@ Smooth Scaling Algorithm
 ------------------------
 Licence: BSD 2-clause "Simplified" License and Imlib2 License (SPDX: BSD-2-Clause AND Imlib2).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/gui/painting
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/gui/painting
 
 Copyright:
     Copyright (C) 2004, 2005 Daniel M. Duley.
@@ -1850,7 +1850,7 @@ X Server helper
 ---------------
 Licence: X11 License and Historical Permission Notice and Disclaimer (SPDX: X11 AND HPND).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: https://www.x.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/gui/painting
+Source: https://www.x.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/gui/painting
 
 Copyright:
     Copyright (c) 1987, 1988 X Consortium
@@ -1900,11 +1900,11 @@ Copyright:
     ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS
     SOFTWARE.
 
-XSVG
-----
+XSVG, 0.2.1
+-----------
 Licence: Historical Permission Notice and Disclaimer - sell variant (SPDX: HPND-sell-variant).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/gui/util
+Source: https://cairographics.org/snapshots/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/gui/util
 
 Copyright:
     Copyright 2002 USC/Information Sciences Institute
@@ -1936,7 +1936,7 @@ WebGradients
 ------------
 Licence: MIT License (SPDX: MIT).
 In: AppImage and macOS .app; Qt Gui, platform plugins.
-Source: https://webgradients.com/ ; https://github.com/qt/qtbase/tree/v6.12.0/util/gradientgen
+Source: https://webgradients.com/ ; https://github.com/qt/qtbase/tree/v6.12.1/util/gradientgen
 
 Copyright:
     Copyright (c) 2017 itmeo
@@ -1967,7 +1967,7 @@ OpenGL Headers
 --------------
 Licence: MIT License (SPDX: MIT).
 In: AppImage only; Qt Gui, platform plugins.
-Source: https://www.khronos.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/gui/opengl
+Source: https://www.khronos.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/gui/opengl
 Version: Revision 27684
 
 Copyright:
@@ -1998,7 +1998,7 @@ OpenGL ES 2 Headers
 -------------------
 Licence: MIT License (SPDX: MIT).
 In: AppImage only; Qt Gui, platform plugins.
-Source: https://www.khronos.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/gui/opengl
+Source: https://www.khronos.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/gui/opengl
 Version: Revision 27673
 
 Copyright:
@@ -2010,7 +2010,7 @@ Vulkan Memory Allocator, 3.3.0
 ------------------------------
 Licence: MIT License (SPDX: MIT).
 In: AppImage only; Qt Gui, platform plugins.
-Source: https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/VulkanMemoryAllocator
+Source: https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/VulkanMemoryAllocator
 
 Copyright:
     Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved.
@@ -2039,7 +2039,7 @@ XCB-XInput
 ----------
 Licence: MIT License (SPDX: MIT).
 In: AppImage only; Qt Gui, platform plugins.
-Source: https://xcb.freedesktop.org/ ; https://github.com/qt/qtbase/tree/v6.12.0/src/3rdparty/xcb
+Source: https://xcb.freedesktop.org/ ; https://github.com/qt/qtbase/tree/v6.12.1/src/3rdparty/xcb
 
 Copyright:
     Copyright (C) 2001-2006 Bart Massey, Jamey Sharp, and Josh Triplett.
@@ -2074,7 +2074,7 @@ Cocoa Platform Plugin
 ---------------------
 Licence: BSD 3-clause "New" or "Revised" License (SPDX: BSD-3-Clause).
 In: macOS .app only; Qt Gui, platform plugins.
-Source: https://github.com/qt/qtbase/tree/v6.12.0/src/plugins/platforms/cocoa
+Source: https://github.com/qt/qtbase/tree/v6.12.1/src/plugins/platforms/cocoa
 
 Copyright:
     Copyright (c) 2007-2008, Apple, Inc.
@@ -2113,7 +2113,7 @@ JavaScriptCore Macro Assembler
 ------------------------------
 Licence: BSD 2-clause "Simplified" License (SPDX: BSD-2-Clause).
 In: AppImage and macOS .app; Qt Qml, Qt Quick, Qt Quick Controls.
-Source: https://trac.webkit.org/wiki/JavaScriptCore ; https://github.com/qt/qtdeclarative/tree/v6.12.0/src/3rdparty/masm
+Source: https://trac.webkit.org/wiki/JavaScriptCore ; https://github.com/qt/qtdeclarative/tree/v6.12.1/src/3rdparty/masm
 
 Copyright:
     Copyright (C) 2003-2018 Apple Inc. All rights reserved.
@@ -2157,7 +2157,7 @@ Yoga, 2.0.1
 -----------
 Licence: MIT License (SPDX: MIT).
 In: AppImage and macOS .app; Qt Qml, Qt Quick, Qt Quick Controls.
-Source: https://www.yogalayout.dev/ ; https://github.com/qt/qtdeclarative/tree/v6.12.0/src/3rdparty/yoga
+Source: https://www.yogalayout.dev/ ; https://github.com/qt/qtdeclarative/tree/v6.12.1/src/3rdparty/yoga
 
 Copyright:
     Copyright (c) Facebook, Inc. and its affiliates.
@@ -2189,7 +2189,7 @@ Shadow values from Angular Material
 -----------------------------------
 Licence: MIT License (SPDX: MIT).
 In: macOS .app only; Qt Qml, Qt Quick, Qt Quick Controls.
-Source: https://angularjs.org/ ; https://github.com/qt/qtdeclarative/tree/v6.12.0/src/quickcontrols/material
+Source: https://angularjs.org/ ; https://github.com/qt/qtdeclarative/tree/v6.12.1/src/quickcontrols/material
 
 Copyright:
     Copyright (c) 2014-2016 Google, Inc

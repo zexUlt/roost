@@ -27,6 +27,7 @@
     "panels": [
       {
         "id": "view",
+        "title": "Files",
         "qml": "qml/ArtifactsPanel.qml",
         "companion": true,
         "inputs": { "session": "SessionRef" },
