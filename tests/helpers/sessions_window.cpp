@@ -25,6 +25,7 @@
 #include "qml_api/sessions_model.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/key_matcher.hpp"
+#include "roost/qt_workarounds.hpp"
 #include "terminal/session_pane.hpp"
 
 namespace roost::testing {
@@ -341,6 +342,7 @@ void SessionsWindow::SelectStyleOnce() {
 // sessions.
 void SessionsWindow::OpenWindow() {
     SelectStyleOnce();
+    roost::KeepTextOutOfBatchRoots();
     Api_ = std::make_unique<api::Api>();
     Engine_ = std::make_unique<QQmlApplicationEngine>();
     Singleton_ =

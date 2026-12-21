@@ -21,6 +21,8 @@ add_library(roost_app STATIC
     plugin_loader.hpp
     plugin_watcher.cpp
     plugin_watcher.hpp
+    qt_workarounds.cpp
+    qt_workarounds.hpp
     settings_pages.cpp
     settings_pages.hpp
     shell.cpp
