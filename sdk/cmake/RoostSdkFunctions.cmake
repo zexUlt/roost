@@ -39,8 +39,9 @@
 #
 # QT_COMPONENTS names the Qt6 components the library uses. They are found
 # (find_package(Qt6 REQUIRED COMPONENTS ...)) and linked as Qt6::<component>.
-# Qt must be findable by the caller (CMAKE_PREFIX_PATH): find_package(RoostSdk)
-# does not provide it. native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are
+# roost_add_plugin is a macro, so Qt is found in the directory scope of the
+# caller, where Qt 6.12.1 finalizes the targets. Qt must be findable by the
+# caller (CMAKE_PREFIX_PATH): find_package(RoostSdk) does not provide it. native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are
 # the MAJOR.MINOR of the Qt found, the Qt the library is built with. roost
 # loads the library when that has the same major as the Qt in roost and a minor
 # not higher than it (docs/design/05-plugins.md). Without QT_COMPONENTS the
@@ -117,7 +118,37 @@ function(roost_sdk_write_exports target out_var)
     set(${out_var} ${file} PARENT_SCOPE)
 endfunction()
 
-function(roost_add_plugin target)
+# A macro, not a function: Qt must be found in the directory scope of the
+# caller. Qt 6.12.1 finalizes targets there, later, and fails with "Qt was not
+# found in this directory scope" if find_package(Qt6) ran inside a function.
+# The macro only finds Qt; everything else is _roost_add_plugin.
+macro(roost_add_plugin)
+    # All keywords, so that the list of QT_COMPONENTS ends where roost's does.
+    cmake_parse_arguments(_roost_qt
+        "NO_INSTALL"
+        "ID;VERSION;MANIFEST;DESTINATION;COMPONENT;OUTPUT_DIRECTORY;QML_MODULE"
+        "SOURCES;QT_COMPONENTS;QML_SOURCES;QML_FILES" ${ARGN})
+    if(_roost_qt_QML_MODULE)
+        list(APPEND _roost_qt_QT_COMPONENTS Qml)
+    endif()
+    if(_roost_qt_QT_COMPONENTS)
+        list(REMOVE_DUPLICATES _roost_qt_QT_COMPONENTS)
+        # The Qt tier needs the floor of roost itself (CMakeLists.txt of the
+        # project: 6.8; QTP0001 needs 6.5): an older Qt fails here, with this
+        # message, not in qt_add_qml_module.
+        if(_roost_qt_QML_MODULE)
+            find_package(Qt6 6.8 REQUIRED COMPONENTS ${_roost_qt_QT_COMPONENTS})
+        else()
+            find_package(Qt6 REQUIRED COMPONENTS ${_roost_qt_QT_COMPONENTS})
+        endif()
+    endif()
+    unset(_roost_qt_QML_MODULE)
+    unset(_roost_qt_QT_COMPONENTS)
+    _roost_add_plugin(${ARGV})
+endmacro()
+
+# Qt is already found by roost_add_plugin: Qt6_VERSION_* is read here.
+function(_roost_add_plugin target)
     cmake_parse_arguments(PARSE_ARGV 1 arg
         "NO_INSTALL"
         "ID;VERSION;MANIFEST;DESTINATION;COMPONENT;OUTPUT_DIRECTORY;QML_MODULE"
@@ -170,14 +201,6 @@ function(roost_add_plugin target)
         list(REMOVE_DUPLICATES arg_QT_COMPONENTS)
     endif()
     if(arg_QT_COMPONENTS)
-        # The Qt tier needs the floor of roost itself (CMakeLists.txt of the
-        # project: 6.8; QTP0001 below needs 6.5): an older Qt fails here, with
-        # this message, not in qt_add_qml_module.
-        if(arg_QML_MODULE)
-            find_package(Qt6 6.8 REQUIRED COMPONENTS ${arg_QT_COMPONENTS})
-        else()
-            find_package(Qt6 REQUIRED COMPONENTS ${arg_QT_COMPONENTS})
-        endif()
         list(TRANSFORM arg_QT_COMPONENTS PREPEND Qt6:: OUTPUT_VARIABLE qt_targets)
         set(qt_version ${Qt6_VERSION_MAJOR}.${Qt6_VERSION_MINOR})
     endif()
