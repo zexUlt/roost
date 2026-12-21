@@ -90,6 +90,20 @@ private:
         return true;
     }
 
+    // The key of the command as a person presses it: Cmd+Shift+A on macOS and
+    // Ctrl+Shift+A on Linux are the same Qt modifiers.
+    void PressNextWaiting() {
+        Press(Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+    }
+
+    QString NoticeNow() {
+        QQuickItem* notice =
+            PanelOf(LIST)->findChild<QQuickItem*>("sessionsNotice");
+        return notice != nullptr && notice->isVisible()
+                   ? notice->property("text").toString()
+                   : QString();
+    }
+
 private slots:
     void init() { Prepare(); }
 
@@ -168,6 +182,95 @@ private slots:
         }
         PIN_LIST_CLOCK(BETA, 3 * MINUTE_MS);
         QCOMPARE(DetailOf(BETA), QString("waiting 3 min · /work/beta"));
+    }
+
+    // From the terminal of another session: the key opens BETA, the only one
+    // that waits, and the keyboard is in the terminal, as after Enter.
+    void NextWaitingOpensTheSessionThatWaitsAndGivesTheTerminalTheKeyboard() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenRow(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(SelectedId(), ALPHA);
+        PressNextWaiting();
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), BETA, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("open"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(NoticeNow().isEmpty());
+    }
+
+    // The same, from the palette (the id runs as Enter in the palette runs
+    // it), with the list holding the keyboard.
+    void NextWaitingFromThePaletteOpensItToo() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QFuture<rpc::Result> ran = Api_->Commands().RunByPerson(
+            QStringLiteral("sessions.nextWaiting"));
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), BETA, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    void WithNoSessionWaitingTheFooterSaysSoAndNothingOpens_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void WithNoSessionWaitingTheFooterSaysSoAndNothingOpens() {
+        QFETCH(bool, dark);
+        FailOnWarnings();
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(UseDarkTheme(themeFile));
+        }
+        Boot(1, FAKE_CLAUDE, false, [this] {
+            QSaveFile file(AgentsPath());
+            const QJsonArray rows{QJsonObject{{"id", ALPHA},
+                                              {"name", "Fix the flaky test"},
+                                              {"cwd", "/work/alpha"},
+                                              {"kind", "background"},
+                                              {"state", "working"},
+                                              {"status", "busy"}}};
+            return file.open(QIODevice::WriteOnly) &&
+                   file.write(QJsonDocument(rows).toJson()) > 0 &&
+                   file.commit();
+        });
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (dark) {
+            const QFuture<rpc::Result> set = Api_->Store().Set(
+                QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
+        const QString theme = dark ? "dark" : "light";
+        PressNextWaiting();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            NoticeNow(), QString("No session is waiting for you"), TIMEOUT_MS);
+        QVERIFY(SelectedId().isEmpty());
+        QVERIFY(ListView()->hasActiveFocus());
+        QVERIFY(SaveSnapshot(Window(), theme + "-next-waiting-notice"));
+        // The row of the palette, with its key.
+        Press(Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteField()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        ThePaletteField()->setProperty("text", QStringLiteral(">longest"));
+        QTRY_VERIFY_WITH_TIMEOUT(ThePalette()
+                                         ->findChild<QQuickItem*>("paletteList")
+                                         ->property("count")
+                                         .toInt() > 0,
+                                 TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), theme + "-next-waiting-palette"));
     }
 
     void TheMinuteTimerMovesTheClockOnceAMinute() {

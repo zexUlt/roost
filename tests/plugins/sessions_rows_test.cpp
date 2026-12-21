@@ -85,6 +85,7 @@ private slots:
     void OnlyTheFirstUnpinnedHeaderAfterAPinnedOneStartsUnpinned();
     void TheWaitingTextFloorsTheMinutesThenTheHours();
     void TheWaitingRowCarriesTheStamp();
+    void TheOldestWaitingIsTheSmallestStampOfTheNotArchived();
 };
 
 void SessionsRowsTest::PinnedGoFirstInPinOrderAboveUnread() {
@@ -406,6 +407,32 @@ void SessionsRowsTest::TheWaitingRowCarriesTheStamp() {
     waiting.WaitingSince = 1234;
     const RowsResult rows = BuildRows({waiting}, ViewState{});
     QCOMPARE(rows.Rows.back().WaitingSince, qint64(1234));
+}
+
+void SessionsRowsTest::TheOldestWaitingIsTheSmallestStampOfTheNotArchived() {
+    const auto waiting = [](const QString& id, qint64 since,
+                            bool archived = false) {
+        SessionEntry entry = Make(id, {}, "blocked");
+        entry.WaitingSince = since;
+        entry.Archived = archived;
+        return entry;
+    };
+    // Nobody waits, or nobody says since when.
+    QVERIFY(OldestWaiting({}) == nullptr);
+    QVERIFY(OldestWaiting({Make("a"), waiting("b", 0)}) == nullptr);
+    // The oldest stamp wins, whatever the order of the source.
+    const std::vector<SessionEntry> sessions{
+        waiting("a", 300), Make("w"), waiting("b", 100), waiting("c", 200)};
+    QCOMPARE(OldestWaiting(sessions)->Id, QStringLiteral("b"));
+    // An archived session is skipped, even the oldest; all archived: none.
+    const std::vector<SessionEntry> withArchived{waiting("old", 50, true),
+                                                 waiting("b", 100)};
+    QCOMPARE(OldestWaiting(withArchived)->Id, QStringLiteral("b"));
+    QVERIFY(OldestWaiting({waiting("old", 50, true)}) == nullptr);
+    // A tie goes to the source order.
+    const std::vector<SessionEntry> tie{waiting("first", 100),
+                                        waiting("second", 100)};
+    QCOMPARE(OldestWaiting(tie)->Id, QStringLiteral("first"));
 }
 
 QTEST_GUILESS_MAIN(SessionsRowsTest)
