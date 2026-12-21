@@ -439,7 +439,22 @@ private slots:
         const rpc::Result listed =
             Window_->Call("sessions.list", QJsonObject{});
         QVERIFY2(listed, qPrintable(Why(listed)));
-        QCOMPARE(listed->toObject().value("sessions").toArray(), expected);
+        // roostd stamps the blocked session with its own clock: only that one
+        // has a time, and the rest of the rows is compared without it.
+        QJsonArray sessions;
+        QStringList stamped;
+        for (const QJsonValue& value :
+             listed->toObject().value("sessions").toArray()) {
+            QJsonObject row = value.toObject();
+            if (row.contains("waitingSince")) {
+                QVERIFY(row.value("waitingSince").toInteger() > 0);
+                stamped << row.value("id").toString();
+                row.remove("waitingSince");
+            }
+            sessions.append(row);
+        }
+        QCOMPARE(stamped, QStringList{"bg-1b2c3d4e"});
+        QCOMPARE(sessions, expected);
         QCOMPARE(listed->toObject().value("unavailable"),
                  QJsonValue(QJsonArray()));
 

@@ -58,6 +58,9 @@ BackendOptions Fast() {
     };
 }
 
+// The host's clock: a blocked session is stamped with it.
+constexpr qint64 WAITING_SINCE = 1790150000000;
+
 QJsonObject Request(int id, const QString& method, const QJsonValue& params) {
     return {
         {"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}};
@@ -122,6 +125,7 @@ private:
             return false;
         }
         Host_ = std::make_unique<PluginHost>(*Server_, Fast());
+        Host_->SetClock([] { return WAITING_SINCE; });
         Host_->Load({PluginsPath()});
         Store_ = std::make_unique<StoreService>(Store(ConfigPath()), *Server_,
                                                 *Host_);
@@ -263,7 +267,8 @@ private slots:
                                    {"title", ""},
                                    {"agentTitle", ""},
                                    {"cwd", ""},
-                                   {"state", "blocked"}}));
+                                   {"state", "blocked"},
+                                   {"waitingSince", WAITING_SINCE}}));
         QCOMPARE(received[1].toObject(), Event(subscription, "session.listed",
                                                QJsonObject{{"agent", "x"}}));
     }
