@@ -1,4 +1,5 @@
 #include "claude/backend/quota_status.hpp"
+#include "claude/backend/status_relay.hpp"
 
 #include <QJsonArray>
 #include <QJsonValue>
@@ -238,13 +239,21 @@ void QuotaWatcher::OnStatus(const QJsonObject& response) {
                    QStringLiteral("plan");
         });
     if (!std::exchange(LoggedNoWindows_, true)) {
+        // The way out: the relay (ADR 017) is on, or Settings can turn it on.
+        const RelayResult relay =
+            RelayStatus(UserSettingsPath(), Options_.TurnLimitsPath);
+        const bool relayOn =
+            !Options_.TurnLimitsPath.isEmpty() && relay && relay->On;
         qInfo(
             "claude-quota: quota/status has no plan windows: %s; the "
             "adapter's own reason, if any, is in the `claude-acp quota` "
-            "lines",
+            "lines; %s",
             pools.isEmpty() ? "`pools` is empty"
             : hasPlan       ? "the `plan` pool has no usable meters"
-                            : "there is no `plan` pool");
+                            : "there is no `plan` pool",
+            relayOn ? "the windows come from Claude Code's status line"
+                    : "Settings → Chat → Limits can take them from Claude "
+                      "Code's status line");
     }
     // The adapter builds the pools from a turn's `rate_limit_event` (roost
     // sends no prompt) or its read of the usage, so an account with no plan

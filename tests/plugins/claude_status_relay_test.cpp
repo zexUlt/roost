@@ -46,7 +46,7 @@ Ran RunShell(const QString& command, const QByteArray& input,
 }
 
 QByteArray Why(const RelayResult& result) {
-    return result ? QByteArray("ok") : result.error().toUtf8();
+    return result ? QByteArray("ok") : result.error().Message.toUtf8();
 }
 
 // Qt reports the owner bits twice (Owner and User): the Owner ones only.
@@ -456,7 +456,7 @@ private slots:
                                    TurnRelayOff(Settings(), Limits()),
                                    RelayStatus(Settings(), Limits())}) {
             QVERIFY(!result);
-            QVERIFY2(result.error().contains(Settings()),
+            QVERIFY2(result.error().Message.contains(Settings()),
                      Why(result).constData());
         }
         QVERIFY(QFileInfo(Settings()).isSymLink());
@@ -480,8 +480,8 @@ private slots:
                                    TurnRelayOff(Settings(), Limits()),
                                    RelayStatus(Settings(), Limits())}) {
             QVERIFY(!result);
-            QVERIFY2(result.error().contains(Settings()) &&
-                         result.error().contains("not valid JSON"),
+            QVERIFY2(result.error().Message.contains(Settings()) &&
+                         result.error().Message.contains("not valid JSON"),
                      Why(result).constData());
         }
         QCOMPARE(ReadAll(Settings()), broken);
@@ -493,7 +493,7 @@ private slots:
         WriteFile(Settings(), before);
         const auto result = TurnRelayOn(Settings(), Limits());
         QVERIFY(!result);
-        QVERIFY2(result.error().contains("is not a command"),
+        QVERIFY2(result.error().Message.contains("is not a command"),
                  Why(result).constData());
         QCOMPARE(ReadAll(Settings()), before);
     }
@@ -505,7 +505,8 @@ private slots:
         WriteFile(Settings(), before);
         const auto result = TurnRelayOn(Settings(), Limits());
         QVERIFY(!result);
-        QVERIFY2(result.error().contains("by hand"), Why(result).constData());
+        QVERIFY2(result.error().Message.contains("by hand"),
+                 Why(result).constData());
         QCOMPARE(ReadAll(Settings()), before);
     }
 
@@ -541,7 +542,8 @@ private slots:
             WriteFile(Settings(), changed);
         });
         QVERIFY(!result);
-        QVERIFY2(result.error().contains("changed while roost was editing it"),
+        QVERIFY2(result.error().Message.contains(
+                     "changed while roost was editing it"),
                  Why(result).constData());
         QCOMPARE(ReadAll(Settings()), changed);
     }

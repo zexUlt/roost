@@ -50,8 +50,8 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
     for (const char* verb :
          {"chat.open", "chat.close", "chat.history", "chat.send",
           "chat.interrupt", "chat.setup", "chat.runtime", "chat.dialogPlugin",
-          "chat.answer", "chat.columns", "chat.commands", "files.open",
-          "files.close"}) {
+          "chat.limitsRelay", "chat.answer", "chat.columns", "chat.commands",
+          "files.open", "files.close"}) {
         if (!chat) {
             break;
         }
