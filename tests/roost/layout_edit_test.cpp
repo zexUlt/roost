@@ -403,7 +403,8 @@ private:
   "contributes": {"panels": [
     {"id": "gauge", "qml": "Gauge.qml", "inputs": {},
      "outputs": {"level": "Level", "picked": "SessionRef"}},
-    {"id": "meter", "qml": "Meter.qml", "inputs": {"level": "Level"},
+    {"id": "meter", "title": "Level meter", "qml": "Meter.qml",
+     "inputs": {"level": "Level"},
      "outputs": {}}]}})");
         write("Gauge.qml", R"(import QtQuick
 Item { property var level: 3; property var picked: null })");
@@ -2194,6 +2195,54 @@ private slots:
             QVERIFY2(!text->property("truncated").toBool(), qPrintable(name));
         }
         QVERIFY(SaveSnapshot(Window(), "split-with"));
+    }
+
+    // The rows of "Split with…" are the names that the panels declare in their
+    // manifests (what the header shows), the id of a panel that declares none.
+    void TheSplitWithMenuNamesThePanels() {
+        FailOnWarnings();
+        WriteProbePlugin();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Loader_->Info("probe.meter").has_value(),
+                                 TIMEOUT_MS);
+        QQuickItem* slot = SlotByInstance("terminal");
+        QVERIFY(slot != nullptr);
+        QTest::mouseClick(
+            Window(), Qt::RightButton, Qt::NoModifier,
+            slot->mapToScene(QPointF(slot->width() / 2, slot->height() / 2))
+                .toPoint());
+        QObject* panelMenu = Root()->findChild<QObject*>("panelMenu");
+        QVERIFY(panelMenu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(panelMenu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(
+            Root()->findChild<QObject*>("menuSplitWith"), "open"));
+        const auto text = [this](const char* row) {
+            QObject* item = Root()->findChild<QObject*>(row);
+            return item == nullptr ? QString("<no row>")
+                                   : item->property("text").toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(text("menuSplitWith_terminal.view_right"),
+                                  QString("Right: Terminal"), TIMEOUT_MS);
+        QCOMPARE(text("menuSplitWith_terminal.view_down"),
+                 QString("Down: Terminal"));
+        QCOMPARE(text("menuSplitWith_terminal.shell_right"),
+                 QString("Right: Shell"));
+        QCOMPARE(text("menuSplitWith_sessions.list_right"),
+                 QString("Right: Sessions"));
+        QCOMPARE(text("menuSplitWith_artifacts.view_down"),
+                 QString("Down: Files"));
+        QCOMPARE(text("menuSplitWith_chat.view_right"), QString("Right: Chat"));
+        // The probe names one of its panels; the other falls back to its id.
+        QCOMPARE(text("menuSplitWith_probe.meter_right"),
+                 QString("Right: Level meter"));
+        QCOMPARE(text("menuSplitWith_probe.gauge_down"),
+                 QString("Down: probe.gauge"));
+        QVERIFY(SaveSnapshot(Window(), "names"));
     }
 
     void TheMenuOfTheLastPanelCannotClose() {

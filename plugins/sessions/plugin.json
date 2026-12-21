@@ -38,6 +38,7 @@
     "panels": [
       {
         "id": "list",
+        "title": "Sessions",
         "qml": "qml/SessionsPanel.qml",
         "inputs": {},
         "outputs": { "selected": "SessionRef" }

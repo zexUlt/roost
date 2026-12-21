@@ -13,6 +13,8 @@ RoostMenu {
     property var view: null
     // The panel types that "Split with…" offers: ids.
     property var panelTypes: []
+    // Their names, id -> title.
+    property var panelTitles: ({})
     // Those of them that belong to an experimental plugin.
     property var experimentalPanelTypes: []
     // Opened from the header of the panel, and the `keepKeyboard` of its edits.
@@ -73,6 +75,7 @@ RoostMenu {
     SplitWithMenu {
         objectName: "menuSplitWith"
         panelTypes: root.panelTypes
+        panelTitles: root.panelTitles
         experimentalPanelTypes: root.experimentalPanelTypes
         onPicked: (action, type) => root.run(action, {
                 panel: type

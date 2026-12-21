@@ -1055,6 +1055,37 @@ private slots:
         QVERIFY(nextToIt);
     }
 
+    // The Split button lists the panels by their names.
+    void TheSplitButtonMenuNamesThePanels_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void TheSplitButtonMenuNamesThePanels() {
+        QFETCH(bool, dark);
+        BootArtifacts(dark, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(HoverOn("artifacts"));
+        Click(InHeader("artifacts", "panelSplit"), Window());
+        QObject* const menu = Root()->findChild<QObject*>("splitMenu");
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        const auto text = [this](const char* row) {
+            QObject* const item = Root()->findChild<QObject*>(row);
+            return item == nullptr ? QString("<no row>")
+                                   : item->property("text").toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(text("splitMenuItem_terminal.shell_right"),
+                                  QString("Right: Shell"), TIMEOUT_MS);
+        QCOMPARE(text("splitMenuItem_artifacts.view_down"),
+                 QString("Down: Files"));
+        QVERIFY(SaveSnapshot(Window(), dark ? "dark" : "light"));
+    }
+
     // A second click on the Split button closes its menu; Esc leaves the
     // keyboard.
     void TheSplitMenuClosesOnASecondClickAndOnEscape() {
