@@ -86,6 +86,7 @@ private slots:
     void TheWaitingTextFloorsTheMinutesThenTheHours();
     void TheWaitingRowCarriesTheStamp();
     void TheOldestWaitingIsTheSmallestStampOfTheNotArchived();
+    void TheOldestWaitingGoesRoundTheQueueFromTheOpenSession();
 };
 
 void SessionsRowsTest::PinnedGoFirstInPinOrderAboveUnread() {
@@ -433,6 +434,35 @@ void SessionsRowsTest::TheOldestWaitingIsTheSmallestStampOfTheNotArchived() {
     const std::vector<SessionEntry> tie{waiting("first", 100),
                                         waiting("second", 100)};
     QCOMPARE(OldestWaiting(tie)->Id, QStringLiteral("first"));
+}
+
+void SessionsRowsTest::TheOldestWaitingGoesRoundTheQueueFromTheOpenSession() {
+    const auto waiting = [](const QString& id, qint64 since,
+                            bool archived = false) {
+        SessionEntry entry = Make(id, {}, "blocked");
+        entry.WaitingSince = since;
+        entry.Archived = archived;
+        return entry;
+    };
+    const auto keyOf = [](const QString& id) {
+        return SessionKey(Make(id).Agent, id);
+    };
+    // The source order is not the queue: "c" waits longest.
+    const std::vector<SessionEntry> sessions{
+        waiting("a", 200), Make("w"), waiting("b", 300), waiting("c", 100),
+        waiting("gone", 150, true)};
+    // Nothing open, or an open session that does not wait: the oldest.
+    QCOMPARE(OldestWaiting(sessions)->Id, QStringLiteral("c"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("w"))->Id, QStringLiteral("c"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("gone"))->Id, QStringLiteral("c"));
+    // The open one waits: the next after it in the queue, c, a, b, c again.
+    QCOMPARE(OldestWaiting(sessions, keyOf("c"))->Id, QStringLiteral("a"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("a"))->Id, QStringLiteral("b"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("b"))->Id, QStringLiteral("c"));
+    // Alone in the queue: itself, for the caller to say that no other waits.
+    const std::vector<SessionEntry> alone{waiting("a", 200), Make("w")};
+    QCOMPARE(OldestWaiting(alone, keyOf("a"))->Id, QStringLiteral("a"));
+    QVERIFY(OldestWaiting({Make("w")}, keyOf("w")) == nullptr);
 }
 
 QTEST_GUILESS_MAIN(SessionsRowsTest)

@@ -551,11 +551,15 @@ FocusScope {
     }
 
     // The command sessions.nextWaiting: opens the session that has waited
-    // longest, as Enter on its row does; with none waiting, a notice.
+    // longest, as Enter on its row does; the key again goes to the next one
+    // that waits, round the queue. With none waiting, or the open one alone,
+    // a notice and nothing moves.
     function openOldestWaiting() {
-        const oldest = sessionsList.oldestWaiting();
+        const oldest = sessionsList.oldestWaiting(selected);
         if (oldest === null) {
             showNotice("No session is waiting for you");
+        } else if (isSame(selected, oldest)) {
+            showNotice("No other session is waiting for you");
         } else {
             openSession(oldest);
         }
@@ -1339,7 +1343,7 @@ FocusScope {
             askArchive(session);
             break;
         case "nextWaiting":
-            if (!sessionsList.ready) {
+            if (!sessionsList.ready || sessionsList.holding()) {
                 return "the list is not loaded yet";
             }
             openOldestWaiting();
