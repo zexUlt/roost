@@ -83,6 +83,8 @@ private slots:
     void CountsIgnoreTheTabAndTheQuery();
     void AnOpenedArchivedSessionIsHiddenOutsideTheArchive();
     void OnlyTheFirstUnpinnedHeaderAfterAPinnedOneStartsUnpinned();
+    void TheWaitingTextFloorsTheMinutesThenTheHours();
+    void TheWaitingRowCarriesTheStamp();
 };
 
 void SessionsRowsTest::PinnedGoFirstInPinOrderAboveUnread() {
@@ -378,6 +380,32 @@ void SessionsRowsTest::
     QCOMPARE(StartsUnpinned(BuildRows(sessions, pinned({"gone", "gamma"}))),
              QStringList{QStringLiteral("alpha")});
     QVERIFY(StartsUnpinned(BuildRows(sessions, pinned({"gone"}))).isEmpty());
+}
+
+void SessionsRowsTest::TheWaitingTextFloorsTheMinutesThenTheHours() {
+    constexpr qint64 since = 1'700'000'000'000;
+    const auto text = [&](qint64 afterMs) {
+        return WaitingText(since, since + afterMs);
+    };
+    QCOMPARE(text(0), QStringLiteral("waiting < 1 min"));
+    QCOMPARE(text(59'000), QStringLiteral("waiting < 1 min"));
+    QCOMPARE(text(60'000), QStringLiteral("waiting 1 min"));
+    QCOMPARE(text(12 * 60'000 + 5'000), QStringLiteral("waiting 12 min"));
+    QCOMPARE(text(3'599'000), QStringLiteral("waiting 59 min"));
+    QCOMPARE(text(3'600'000), QStringLiteral("waiting 1 h"));
+    QCOMPARE(text(125 * 60'000), QStringLiteral("waiting 2 h"));
+    QCOMPARE(text(30 * 3'600'000LL), QStringLiteral("waiting 30 h"));
+    // A stamp after the clock (skew) is under a minute, not negative.
+    QCOMPARE(text(-5'000), QStringLiteral("waiting < 1 min"));
+    // No stamp: the bare word, as before.
+    QCOMPARE(WaitingText(0, since), QStringLiteral("waiting"));
+}
+
+void SessionsRowsTest::TheWaitingRowCarriesTheStamp() {
+    SessionEntry waiting = Make("w", {}, "blocked");
+    waiting.WaitingSince = 1234;
+    const RowsResult rows = BuildRows({waiting}, ViewState{});
+    QCOMPARE(rows.Rows.back().WaitingSince, qint64(1234));
 }
 
 QTEST_GUILESS_MAIN(SessionsRowsTest)

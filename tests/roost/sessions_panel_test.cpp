@@ -102,8 +102,11 @@ private slots:
         for (int row = 0; row < titles.size(); ++row) {
             QCOMPARE(RowText(row, "sessionTitle"), titles[row]);
         }
+        // The waiting row says for how long, at the instant the clock is set.
+        PIN_LIST_CLOCK(BETA, 0);
         QCOMPARE(RowText(0, "sessionDetail"), QString("working · /work/alpha"));
-        QCOMPARE(RowText(1, "sessionDetail"), QString("waiting · /work/beta"));
+        QCOMPARE(RowText(1, "sessionDetail"),
+                 QString("waiting < 1 min · /work/beta"));
         QCOMPARE(RowText(2, "sessionDetail"), QString("done · /work/gamma"));
         QVERIFY(ListStatusNow().isEmpty());
         QVERIFY(!ListStatus()->isVisible());

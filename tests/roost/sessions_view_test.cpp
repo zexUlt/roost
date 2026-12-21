@@ -711,6 +711,7 @@ private slots:
         }
         QTRY_VERIFY_WITH_TIMEOUT(Role(ViewRowOf(GAMMA), "unread").toBool(),
                                  TIMEOUT_MS);
+        PIN_LIST_CLOCK(BETA, 0);
         const auto interfaceOf = [](QQuickItem* item) {
             QAccessibleInterface* accessible =
                 QAccessible::queryAccessibleInterface(item);
@@ -733,7 +734,7 @@ private slots:
         QVERIFY(beta != nullptr);
         QCOMPARE(beta->role(), QAccessible::ListItem);
         QCOMPARE(beta->text(QAccessible::Name),
-                 title(BETA) + ", waiting, /work/beta, unread");
+                 title(BETA) + ", waiting < 1 min, /work/beta, unread");
         QCOMPARE(CursorId(), BETA);
         QVERIFY(beta->state().selected);
         QAccessibleInterface* gamma = interfaceOf(ViewItem(ViewRowOf(GAMMA)));
@@ -808,10 +809,11 @@ private slots:
         QCOMPARE(detailColor(ALPHA), QColor("#5a6a7a"));
         QCOMPARE(detailColor(GAMMA), QColor("#5a6a7a"));
         // A blocked session says it waits.
+        PIN_LIST_CLOCK(BETA, 0);
         QCOMPARE(InRow(ViewRowOf(BETA), "sessionDetail")
                      ->property("text")
                      .toString(),
-                 QString("waiting · /work/beta"));
+                 QString("waiting < 1 min · /work/beta"));
         QCOMPARE(InRow(ViewRowOf(ALPHA), "sessionDetail")
                      ->property("text")
                      .toString(),

@@ -40,7 +40,8 @@ namespace roost::sessions {
 // appear only after the document was read and `source` is loaded.
 class SessionsList : public QAbstractListModel {
     Q_OBJECT
-    // Any item model with the roles agent, id, title, cwd, state, startedAt.
+    // Any item model with the roles agent, id, title, cwd, state, startedAt,
+    // waitingSince.
     Q_PROPERTY(QAbstractItemModel* source READ source WRITE setSource NOTIFY
                    sourceChanged)
     // Whether the first list of the connection is in: the rows of a reset
@@ -152,6 +153,9 @@ public:
     // row): {category, title, archived}, null if it is not listed. The title is
     // the one the row shows: the name the user gave, else the agent's.
     Q_INVOKABLE QVariant sessionOf(const QVariant& ref) const;
+    // The words of the second line of a waiting row, `now` ms since the epoch
+    // (the panel's minute clock): see WaitingText.
+    Q_INVOKABLE QString waitingText(qint64 since, qint64 now) const;
 
     // The sessions the list would show for the search text, whatever its own
     // query, tab and folds: those of the archive view it is in (the archived

@@ -27,6 +27,7 @@ Row SessionRow(const SessionEntry& session, const QString& key,
     row.State = session.State;
     row.Cwd = session.Cwd;
     row.StartedAt = session.StartedAt;
+    row.WaitingSince = session.WaitingSince;
     row.Unread = session.Unread;
     row.IsOpen = key == opened;
     row.Archived = session.Archived;
@@ -50,6 +51,18 @@ QString StateWord(const QString& state) {
                    state == QStringLiteral("needs_input")
                ? QStringLiteral("waiting")
                : state;
+}
+
+QString WaitingText(qint64 sinceMs, qint64 nowMs) {
+    if (sinceMs <= 0) {
+        return QStringLiteral("waiting");
+    }
+    const qint64 minutes = (nowMs - sinceMs) / 60000;
+    if (minutes < 1) {
+        return QStringLiteral("waiting < 1 min");
+    }
+    return minutes < 60 ? QStringLiteral("waiting %1 min").arg(minutes)
+                        : QStringLiteral("waiting %1 h").arg(minutes / 60);
 }
 
 QStringList QueryWords(const QString& query) {

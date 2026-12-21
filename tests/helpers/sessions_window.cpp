@@ -518,6 +518,25 @@ QList<int> SessionsWindow::SessionRows() {
     return rows;
 }
 
+void SessionsWindow::PinListClock(const QString& id, qint64 afterMs) {
+    qint64 since = 0;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&] {
+            const int session = static_cast<int>(Ids().indexOf(id));
+            since = session < 0
+                        ? 0
+                        : Role(ViewRow(session), "waitingSince").toLongLong();
+            return since > 0;
+        }(),
+        TIMEOUT_MS);
+    QQuickItem* panel = PanelOf(LIST);
+    QVERIFY(panel != nullptr);
+    QObject* timer = panel->findChild<QObject*>("sessionsMinuteTimer");
+    QVERIFY(timer != nullptr);
+    QVERIFY(timer->setProperty("running", false));
+    QVERIFY(panel->setProperty("nowMs", double(since + afterMs)));
+}
+
 // The number of the session under the cursor; NO_CURSOR without one,
 // ON_HEADER on a header.
 int SessionsWindow::Cursor() {

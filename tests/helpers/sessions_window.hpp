@@ -119,6 +119,13 @@ QByteArray ReadFile(const QString& path);
             return;                       \
         }                                 \
     } while (false)
+#define PIN_LIST_CLOCK(id, afterMs)       \
+    do {                                  \
+        PinListClock(id, afterMs);        \
+        if (QTest::currentTestFailed()) { \
+            return;                       \
+        }                                 \
+    } while (false)
 #define FLUSH_DEFERRED_CALLS()            \
     do {                                  \
         FlushDeferredCalls();             \
@@ -317,6 +324,13 @@ public:
     QQuickItem* RowItem(int session) { return ViewItem(ViewRow(session)); }
 
     QString RowText(int row, const QString& objectName);
+
+    // The minute clock of the list panel stopped at `afterMs` after the
+    // session began to wait (the `waitingSince` roostd gave it; waits for it):
+    // the row says what it says at that instant, whatever the machine clock
+    // says and without waiting for the timer. A failure leaves the case
+    // failed: call it through PIN_LIST_CLOCK.
+    void PinListClock(const QString& id, qint64 afterMs);
 
     TerminalItem* Terminal();
 

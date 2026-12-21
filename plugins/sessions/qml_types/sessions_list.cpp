@@ -37,6 +37,7 @@ enum class ERole : int {
     Folded,
     Pinned,
     StartsUnpinned,
+    WaitingSince,
 };
 
 constexpr int role(ERole value) { return static_cast<int>(value); }
@@ -148,6 +149,9 @@ QVariant SessionsList::data(const QModelIndex& index, int roleId) const {
         case ERole::StartedAt:
             return session && row.StartedAt != 0 ? QVariant(row.StartedAt)
                                                  : QVariant();
+        case ERole::WaitingSince:
+            return session && row.WaitingSince != 0 ? QVariant(row.WaitingSince)
+                                                    : QVariant();
         case ERole::Unread:
             return session ? QVariant(row.Unread) : QVariant();
         case ERole::IsOpen:
@@ -187,7 +191,8 @@ QHash<int, QByteArray> SessionsList::roleNames() const {
             {role(ERole::UnreadCount), "unreadCount"},
             {role(ERole::Folded), "folded"},
             {role(ERole::Pinned), "pinned"},
-            {role(ERole::StartsUnpinned), "startsUnpinned"}};
+            {role(ERole::StartsUnpinned), "startsUnpinned"},
+            {role(ERole::WaitingSince), "waitingSince"}};
 }
 
 // Properties.
@@ -493,6 +498,10 @@ QVariant SessionsList::refAt(int row) const {
     }
     return QVariantMap{{QStringLiteral("agent"), Rows_[row].Agent},
                        {QStringLiteral("id"), Rows_[row].Id}};
+}
+
+QString SessionsList::waitingText(qint64 since, qint64 now) const {
+    return WaitingText(since, now);
 }
 
 QVariant SessionsList::sessionOf(const QVariant& ref) const {
@@ -1051,6 +1060,7 @@ std::vector<SessionEntry> SessionsList::readSource() const {
         entry.State = read(at, "state").toString();
         entry.Cwd = read(at, "cwd").toString();
         entry.StartedAt = read(at, "startedAt").toLongLong();
+        entry.WaitingSince = read(at, "waitingSince").toLongLong();
         out.push_back(std::move(entry));
     }
     return out;

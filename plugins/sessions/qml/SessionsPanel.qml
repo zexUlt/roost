@@ -250,6 +250,28 @@ FocusScope {
         return state === "blocked" || state === "needs_input" ? "waiting" : state;
     }
 
+    // The clock of the waiting time in the rows (ms since the epoch): it moves
+    // once a minute, so the text changes then and not per frame. Tests stop
+    // `sessionsMinuteTimer` and write it.
+    property double nowMs: Date.now()
+
+    Timer {
+        objectName: "sessionsMinuteTimer"
+        interval: 60000
+        repeat: true
+        running: true
+        onTriggered: root.nowMs = Date.now()
+    }
+
+    // The words of the second line of a session row: for a waiting one how long
+    // it has waited (`waiting 12 min`), else the state word.
+    function detailWord(session) {
+        if (session.state !== "blocked" && session.state !== "needs_input") {
+            return session.state;
+        }
+        return sessionsList.waitingText(session.waitingSince || 0, nowMs);
+    }
+
     // Between the start of a reset of Roost.sessions and the reconcile of
     // `selected`: the list is not settled, so Enter does nothing.
     property bool resetting: false
@@ -531,7 +553,8 @@ FocusScope {
     // The sessions of this list that have every word of `text` (as the search
     // of the list does), for the palette of the window: [{agent, id, title,
     // cwd, state}] as a row of the list shows them (the name the user gave,
-    // else the agent's; the state word of the second line; one line each),
+    // else the agent's; the state word, `waiting` without the time; one line
+    // each),
     // in the order of the list's source, of the archive view the list is in.
     // The palette opens one through `openSession`.
     function searchSessions(text) {
@@ -675,7 +698,7 @@ FocusScope {
             "id": item.model.id
         };
         dragTitle = oneLine(item.model.title);
-        dragDetail = oneLine(stateWord(item.model.state) + " · " + item.model.cwd);
+        dragDetail = oneLine(detailWord(item.model) + " · " + item.model.cwd);
         dragAgent = item.model.agent;
         dragCategory = item.model.category;
         dragSize = Qt.size(item.width, item.height);
@@ -2718,6 +2741,14 @@ FocusScope {
             readonly property string pullsKey: isHeader ? "" : model.agent + "/" + model.id
             readonly property var pull: isHeader ? null : pullsFeed.summary(pullsKey)
             readonly property bool isUnread: !isHeader && model.unread
+            // A new stamp of the wait: the clock of the rows starts from it,
+            // not from the phase of the minute timer.
+            readonly property double waitingStamp: isHeader ? 0 : (model.waitingSince || 0)
+            onWaitingStampChanged: {
+                if (waitingStamp > 0) {
+                    root.nowMs = Date.now();
+                }
+            }
             // The title is being edited in this row (`e`, the pencil).
             readonly property bool isRenaming: !isHeader && root.promptKind === "rename" && root.isSame(root.promptRef, {
                 "agent": model.agent,
@@ -2761,7 +2792,7 @@ FocusScope {
             // What a screen reader says of the row: the words of its lines
             // and the signs that are drawn, not the picture.
             Accessible.role: Accessible.ListItem
-            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.stateWord(model.state), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
+            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.detailWord(model), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
             Accessible.selectable: true
             Accessible.selected: isCursor
             // A row is as high as its text needs and not lower than the row of
@@ -3044,7 +3075,7 @@ FocusScope {
                     elide: Text.ElideMiddle
                     color: row.isWaiting ? Roost.theme.attention : Roost.theme.textSecondary
                     font: Roost.theme.smallFont
-                    text: row.isHeader ? "" : root.oneLine(root.stateWord(row.model.state) + " · " + row.model.cwd)
+                    text: row.isHeader ? "" : root.oneLine(root.detailWord(row.model) + " · " + row.model.cwd)
                 }
             }
 
