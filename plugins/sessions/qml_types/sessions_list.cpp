@@ -106,10 +106,10 @@ SessionsList::~SessionsList() {
 }
 
 QStringList SessionsList::sourceRoleNames() {
-    return {QStringLiteral("agent"),     QStringLiteral("id"),
-            QStringLiteral("title"),     QStringLiteral("cwd"),
-            QStringLiteral("state"),     QStringLiteral("startedAt"),
-            QStringLiteral("agentTitle")};
+    return {QStringLiteral("agent"),      QStringLiteral("id"),
+            QStringLiteral("title"),      QStringLiteral("cwd"),
+            QStringLiteral("state"),      QStringLiteral("startedAt"),
+            QStringLiteral("agentTitle"), QStringLiteral("waitingSince")};
 }
 
 int SessionsList::rowCount(const QModelIndex& parent) const {
