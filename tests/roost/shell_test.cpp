@@ -360,7 +360,6 @@ private slots:
             QVERIFY(header->isVisible());
             QVERIFY(header->height() > 0);
             QVERIFY(TitleIn(header).isEmpty());
-            QVERIFY(Slot(type)->setProperty("headerMenuOpen", true));
             for (const char* name : {"panelClose", "panelMenuButton"}) {
                 auto* const button = header->findChild<QQuickItem*>(name);
                 if (button == nullptr) {
@@ -765,8 +764,7 @@ private slots:
         QVERIFY(header != nullptr && header->isVisible());
         QCOMPARE(TitleIn(header), instance);
         QVERIFY(header->findChild<QQuickItem*>("panelClose") != nullptr);
-        // Not the wait for roostd: the buttons show with the menu open.
-        QVERIFY(slot->setProperty("headerMenuOpen", true));
+        // Not the wait for roostd: the buttons show.
         QTRY_VERIFY_WITH_TIMEOUT(
             header->findChild<QQuickItem*>("panelClose")->isVisible(),
             TIMEOUT_MS);

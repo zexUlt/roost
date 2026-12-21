@@ -62,11 +62,9 @@ FocusScope {
 
     // The pointer is on the slot (passive: a terminal keeps its mouse).
     readonly property bool hovered: hover.hovered
-    // Written by the layout node: the panel may be closed, it takes inputs, and the menu of this
-    // slot's header is open (the buttons stay under it).
+    // Written by the layout node: the panel may be closed, and it takes inputs.
     property bool canClose: false
     property bool hasInputs: false
-    property bool headerMenuOpen: false
     // The buttons of the header ask the layout node.
     signal closeRequested
     signal linksRequested

@@ -127,7 +127,6 @@ Item {
                 resolveSource: instance => root.view.slotOf(instance)
                 canClose: root.view.describe(root.node.instance).canClose
                 hasInputs: root.view.describe(root.node.instance).hasInputs
-                headerMenuOpen: root.view.headerMenuOpenFor(root.node.instance)
                 onLinksRequested: root.view.edit("editLinks", {
                     keepKeyboard: root.view.keepKeyboardFor(slot)
                 }, slot.instanceId)
