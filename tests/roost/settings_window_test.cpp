@@ -29,6 +29,7 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
 #include <QUrl>
@@ -5747,6 +5748,53 @@ private slots:
                      .toObject(),
                  (QJsonObject{{"action", "remove"}}));
         QCOMPARE(action->property("text"), QVariant("Remove"));
+    }
+
+    // The button of the row stays enabled while its action runs, so the
+    // keyboard stays on it: Enter shows the step in words, a second Enter is
+    // ignored, and the answer finds the keyboard where it was.
+    void TheDialogsButtonKeepsTheKeyboardWhileTheActionRuns() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        QTemporaryDir gateDir;
+        QVERIFY(gateDir.isValid());
+        const QString gate = gateDir.filePath("go");
+        const auto answer = [this](const QJsonObject& dialogPlugin) {
+            return testing::WriteChatAnswers(
+                ClaudeDir(),
+                {{"runtime",
+                  QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+                 {"dialogPlugin", dialogPlugin}});
+        };
+        QVERIFY(answer({{"result", QJsonObject{{"state", "absent"}}}}));
+        auto window = OpenChatPage();
+        QVERIFY(window);
+        const auto find = [&window] {
+            return window->Find("chatDialogsAction");
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(find() != nullptr && find()->isVisible() &&
+                                     find()->property("text") == "Install",
+                                 TIMEOUT_MS);
+        // The install answers once the test lets it.
+        QVERIFY(answer({{"result", QJsonObject{{"state", "installed"}}},
+                        {"holdUntilFile", gate}}));
+        PressOn(*window, find, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(find()->property("text"),
+                                  QVariant(QString::fromUtf8("Installing…")),
+                                  TIMEOUT_MS);
+        QVERIFY(find()->isEnabled());
+        QCOMPARE(Focused(*window), find());
+        QTest::keyClick(window->Window(), Qt::Key_Return);
+
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_COMPARE_WITH_TIMEOUT(find()->property("text"), QVariant("Remove"),
+                                  TIMEOUT_MS);
+        // The backend answers in order: the echo is behind a second install, if
+        // the second Enter had sent one.
+        BackendBarrier(*window);
+        QCOMPARE(testing::ChatCalls(ClaudeDir(), "dialogPlugin").size(), 2);
+        QCOMPARE(Focused(*window), find());
     }
 
     // Installed, but the helper of its hook is gone (an AppImage of another
