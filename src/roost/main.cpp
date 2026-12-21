@@ -26,7 +26,6 @@
 #include "roost/native_menu_bar.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/plugin_watcher.hpp"
-#include "roost/qt_workarounds.hpp"
 #include "roost/settings_pages.hpp"
 #include "roost/shell.hpp"
 #include "roost/single_session.hpp"
@@ -177,7 +176,6 @@ int main(int argc, char* argv[]) {
         roost::WindowLogPath(roost::protocol::SocketPath()));
     roost::LogWindowStartup();
     roost::SelectControlsStyle();
-    roost::KeepTextOutOfBatchRoots();
     QCoreApplication::setApplicationName(QStringLiteral("roost"));
     roost::InstallWindowIcon();
     QCoreApplication::setApplicationVersion(

@@ -675,10 +675,14 @@ private slots:
     // A drag of the divider lays the Markdown out again at every step. With a
     // text of more than 64 nodes (a table) Qt 6.12.0 lost the place of the
     // reused glyph nodes from the third layout on, and the render thread
-    // crashed in QSGBatchRenderer (QTBUG-151670). Offscreen draws in software,
-    // which has no batches: the case is run with the RHI renderer by
+    // crashed in QSGBatchRenderer (QTBUG-151670, fixed in Qt 6.12.1). The
+    // software renderer, which offscreen uses by default, has no batches and
+    // never reaches the bug: the case is run with the RHI renderer by
     // artifacts_panel_test_rhi (tests/CMakeLists.txt).
     void AMarkdownTableSurvivesADragOfTheDivider() {
+        if (qVersion() == QLatin1String("6.12.0")) {
+            QSKIP("QTBUG-151670: Qt 6.12.0 crashes here, fixed in 6.12.1");
+        }
         QVERIFY(WriteFile(Work("plan.md"), MARKDOWN_TABLE));
         Boot(Files(
             {Entry(Work("plan.md"), QDateTime::currentMSecsSinceEpoch())}));

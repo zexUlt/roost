@@ -79,7 +79,7 @@ concurrency:
 
 # Keep in step with ci.yml.
 env:
-  QT_VERSION: 6.12.0
+  QT_VERSION: 6.12.1
   ZIG_VERSION: 0.17.1
 
 # Without an explicit shell, run steps get `bash -e` and no pipefail.
