@@ -8,13 +8,6 @@ MenuItem {
     id: control
 
     implicitHeight: Math.max(Roost.theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
-    // From the texts directly, not from the RowLayout below: a layout knows
-    // its implicitWidth only after a polish pass, one event-loop turn after
-    // the row is made, so a menu that reads it right at popup() (to decide
-    // its own width and, for a cascaded submenu, which side to open on) can
-    // see a smaller, stale width for a moment (#977). Reading the Text items
-    // is synchronous.
-    implicitWidth: leftPadding + rightPadding + label.implicitWidth + (noteLabel.visible ? rowSpacing.spacing + noteLabel.implicitWidth : 0) + (keyLabel.visible ? rowSpacing.spacing + keyLabel.implicitWidth : 0)
     Accessible.role: Accessible.MenuItem
     Accessible.name: control.text
     leftPadding: 12
@@ -28,13 +21,9 @@ MenuItem {
     property string key: ""
 
     contentItem: RowLayout {
-        id: rowSpacing
-
         spacing: 8
 
         Text {
-            id: label
-
             Layout.fillWidth: true
             text: control.text
             font: control.font
@@ -44,8 +33,6 @@ MenuItem {
         }
 
         Text {
-            id: noteLabel
-
             objectName: "menuRowNote"
             visible: control.note !== ""
             text: control.note
@@ -55,8 +42,6 @@ MenuItem {
         }
 
         Text {
-            id: keyLabel
-
             objectName: "menuRowKey"
             visible: control.key !== ""
             text: control.key
