@@ -203,8 +203,9 @@ std::optional<PluginLoader::PanelInfo> PluginLoader::Info(
     for (const auto& plugin : Loaded_) {
         for (const PanelType& type : plugin->Panels) {
             if (type.Id == panelId && !type.Disabled) {
-                return PanelInfo{plugin->Id, type.Inputs, type.Outputs,
-                                 type.Companion, plugin->Experimental};
+                return PanelInfo{plugin->Id,           type.Inputs,
+                                 type.Outputs,         type.Companion,
+                                 plugin->Experimental, type.Title};
             }
         }
     }
@@ -826,6 +827,13 @@ void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
                    QStringLiteral("\"companion\" must be a boolean"));
         return;
     }
+    if (const QJsonValue title = panel.value("title");
+        !title.isUndefined() &&
+        (!title.isString() || title.toString().isEmpty())) {
+        AddProblem(plugin.Id, id,
+                   QStringLiteral("\"title\" must be a non-empty string"));
+        return;
+    }
     const QString path = InsidePlugin(plugin.Directory, qml.toString());
     if (path.isEmpty()) {
         AddProblem(plugin.Id, id,
@@ -853,6 +861,7 @@ void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
     type.Inputs = panel.value("inputs").toObject().toVariantMap();
     type.Outputs = panel.value("outputs").toObject().toVariantMap();
     type.Companion = panel.value("companion").toBool();
+    type.Title = panel.value("title").toString();
     type.Component = std::move(component);
     plugin.Panels.push_back(std::move(type));
 }

@@ -12,6 +12,9 @@ RoostMenu {
 
     // The panel types that it offers: ids.
     property var panelTypes: []
+    // Their names, id -> the `title` of the panel in its manifest: what the
+    // rows show; the id of a panel without one.
+    property var panelTitles: ({})
     // Those of them that belong to an experimental plugin.
     property var experimentalPanelTypes: []
     // The start of the objectName of an item; the two menus of a window have
@@ -33,7 +36,7 @@ RoostMenu {
             readonly property bool toRight: index % 2 === 0
 
             objectName: root.itemPrefix + type + (toRight ? "_right" : "_down")
-            text: (toRight ? "Right: " : "Down: ") + type
+            text: (toRight ? "Right: " : "Down: ") + String(root.panelTitles[type] || type).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
             note: root.experimentalPanelTypes.includes(type) ? "experimental" : ""
             onTriggered: root.picked(toRight ? "splitRight" : "splitDown", type)
         }

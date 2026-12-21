@@ -31,12 +31,14 @@
     "panels": [
       {
         "id": "view",
+        "title": "Terminal",
         "qml": "qml/TerminalPanel.qml",
         "inputs": { "session": "SessionRef" },
         "outputs": {}
       },
       {
         "id": "shell",
+        "title": "Shell",
         "qml": "qml/ShellPanel.qml",
         "inputs": {},
         "outputs": {}

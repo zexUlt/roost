@@ -1204,6 +1204,16 @@ void Shell::PublishPanelTypes() {
             experimental.append(type);
         }
     }
+    QVariantMap titles;
+    for (const QString& type : types) {
+        if (const auto info = Loader_.Info(type);
+            info && !info->Title.isEmpty()) {
+            titles.insert(type, info->Title);
+        }
+    }
+    if (Root_.property("panelTypeTitles").toMap() != titles) {
+        Root_.setProperty("panelTypeTitles", titles);
+    }
     if (Root_.property("experimentalPanelTypes").toStringList() !=
         experimental) {
         Root_.setProperty("experimentalPanelTypes", experimental);
