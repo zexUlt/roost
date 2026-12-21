@@ -123,7 +123,7 @@ private slots:
         QVERIFY(!Kinds().contains("header"));
         QTRY_COMPARE_WITH_TIMEOUT(StoredView().value("sort").toString(),
                                   QString("waiting"), TIMEOUT_MS);
-        NextSort("recent", BY_RECENT, "Most recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity first");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -155,7 +155,7 @@ private slots:
             return;
         }
         QTRY_COMPARE_WITH_TIMEOUT(CursorId(), GAMMA, TIMEOUT_MS);
-        NextSort("recent", BY_RECENT, "Most recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity first");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -170,7 +170,7 @@ private slots:
             return;
         }
         NextSort("waiting", BY_WAITING, "Waiting longest first");
-        NextSort("recent", BY_RECENT, "Most recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity first");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -183,7 +183,7 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(SortNow(), QString("recent"), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Ids(), BY_RECENT, TIMEOUT_MS);
-        QCOMPARE(Subtitle(), QString("Most recent activity first"));
+        QCOMPARE(Subtitle(), QString("Recent activity first"));
     }
 
     // GAMMA is in the folded category Ops, ALPHA in the pinned Dev. A flat list
@@ -224,7 +224,7 @@ private slots:
         QCOMPARE(StoredDocument().value("folded").toArray(), ops);
         QCOMPARE(StoredDocument().value("pinned").toArray(), dev);
         QCOMPARE(Ids(), BY_WAITING);
-        NextSort("recent", BY_RECENT, "Most recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity first");
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -267,7 +267,7 @@ private slots:
             return;
         }
         QVERIFY(SaveSnapshot(Window(), theme + "-sort-waiting"));
-        NextSort("recent", BY_RECENT, "Most recent activity first");
+        NextSort("recent", BY_RECENT, "Recent activity first");
         if (QTest::currentTestFailed()) {
             return;
         }

@@ -61,7 +61,7 @@ FocusScope {
 
     // The order of a flat list, as the second line of the header says it; the
     // list by category says nothing, and nor does the form.
-    readonly property string panelSubtitle: root.newOpen ? "" : sessionsList.sortMode === "waiting" ? "Waiting longest first" : sessionsList.sortMode === "recent" ? "Most recent activity first" : ""
+    readonly property string panelSubtitle: root.newOpen ? "" : sessionsList.sortMode === "waiting" ? "Waiting longest first" : sessionsList.sortMode === "recent" ? "Recent activity first" : ""
 
     // The widest of the titles in the font of the header, so that none is
     // elided at the least width and the least width does not depend on the view.
