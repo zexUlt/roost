@@ -143,17 +143,22 @@ private:
         return future.result();
     }
 
+    // The lines of the file, 0 if it is not there. The file is opened anew on
+    // every call: the fixture creates it before it writes the line, so a poll
+    // may see it empty, and a file kept open from that poll would not open
+    // again.
+    static qsizetype LinesIn(const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+    }
+
     // The backend has taken `count` agent requests (the fixture records each in
     // agent.calls), and roostd has taken the answer to the last: a command sent
     // after the count answers behind it on the same pipe.
     bool WaitForAgentCalls(const QString& pluginId, int count) {
-        QFile calls(PluginsPath() + u'/' + pluginId + "/agent.calls");
-        const bool taken = QTest::qWaitFor(
-            [&] {
-                return calls.open(QIODevice::ReadOnly) &&
-                       (calls.seek(0), calls.readAll().count('\n') >= count);
-            },
-            TIMEOUT_MS);
+        const QString path = PluginsPath() + u'/' + pluginId + "/agent.calls";
+        const bool taken =
+            QTest::qWaitFor([&] { return LinesIn(path) >= count; }, TIMEOUT_MS);
         if (!taken) {
             return false;
         }
@@ -855,6 +860,66 @@ private slots:
         Notify("one", {state("blocked")});
         QCOMPARE(events.size(), 3);
         QCOMPARE(events[2].value("waitingSince").toInteger(), qint64{4000});
+    }
+
+    void ThePollOfTheCallsFileSurvivesItBeingEmptyAtFirst() {
+        QVERIFY(Dir_->isValid());
+        const QString path = Dir_->filePath("agent.calls");
+        // The fixture has created the file and not written the line yet.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+        QCOMPARE(LinesIn(path), qsizetype{0});
+        QVERIFY(file.write("{}\n") == 3);
+        QVERIFY(file.flush());
+        QCOMPARE(LinesIn(path), qsizetype{1});
+    }
+
+    void AWaitEndedByAStateThatCameBeforeTheLastListIsNotStartedAgain() {
+        AddPlugin("one", {"claude"});
+        AddPlugin("two", {"codex"});
+        QVERIFY(Start());
+        QVERIFY(WaitForAgentCalls("one", 1));
+        QVERIFY(WaitForAgentCalls("two", 1));
+        // The second agent answers when the test says so.
+        const QString gate = Dir_->filePath("gate");
+        SetAnswers("one", {{"agent.listSessions",
+                            QJsonObject{{"claude", Result(QJsonArray{Session(
+                                                       "s1", "blocked")})}}}});
+        SetAnswers(
+            "two",
+            {{"agent.listSessions",
+              QJsonObject{{"codex", QJsonObject{{"result", QJsonArray()},
+                                                {"holdUntilFile", gate}}}}}});
+        NowMs_ = 1000;
+        const QFuture<rpc::Result> listing =
+            Client_->Request("sessions.list", QJsonObject{});
+        // The first agent has answered, and roostd has taken the answer.
+        QVERIFY(WaitForAgentCalls("one", 2));
+        NowMs_ = 2000;
+        Notify("one", {Notification(
+                          "session.stateChanged",
+                          QJsonObject{{"agent", "claude"},
+                                      {"session", Session("s1", "working")}})});
+        QFile released(gate);
+        QVERIFY(released.open(QIODevice::WriteOnly));
+        released.close();
+        QVERIFY(WaitFor(listing));
+        QVERIFY(listing.result().has_value());
+        // The session works, so the old row did not start a wait: the wait
+        // begins at the blocked that comes now.
+        QList<QJsonObject> events;
+        QVERIFY(Server_->Bus().Subscribe(
+            "session.stateChanged",
+            [&](const QString&, const QJsonValue& payload) {
+                events.append(payload.toObject());
+            }));
+        NowMs_ = 3000;
+        Notify("one", {Notification(
+                          "session.stateChanged",
+                          QJsonObject{{"agent", "claude"},
+                                      {"session", Session("s1", "blocked")}})});
+        QCOMPARE(events.size(), 1);
+        QCOMPARE(events[0].value("waitingSince").toInteger(), qint64{3000});
     }
 
     void TheWaitIsTheSameForANewConnection() {
