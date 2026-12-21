@@ -861,6 +861,30 @@ private slots:
         QVERIFY(text->isVisible());
     }
 
+    // The command of the key asks the list for the session that waits
+    // longest, and the list that is not read yet has none to give.
+    void NextWaitingIsRefusedBeforeTheListIsLoaded() {
+        FailOnWarnings();
+        api::Api api;
+        QQmlEngine engine;
+        auto* singleton =
+            engine.singletonInstance<RoostSingleton*>("Roost.Api", "Roost");
+        QVERIFY(singleton != nullptr);
+        singleton->setApi(api);
+        engine.addImportPath(QStringLiteral(ROOST_PLUGINS_DIR "/sessions/qml"));
+        QQmlComponent component(
+            &engine, QUrl::fromLocalFile(QStringLiteral(
+                         SESSIONS_PLUGIN_DIR "/qml/SessionsPanel.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const std::unique_ptr<QObject> panel(component.create());
+        QVERIFY(panel != nullptr);
+        QVariant refusal;
+        QVERIFY(QMetaObject::invokeMethod(
+            panel.get(), "listCommand", Q_RETURN_ARG(QVariant, refusal),
+            Q_ARG(QVariant, "nextWaiting"), Q_ARG(QVariant, QVariant())));
+        QCOMPARE(refusal.toString(), QString("the list is not loaded yet"));
+    }
+
     void AnAgentThatCannotListIsSaidSoInsteadOfNoSessions() {
         FailOnWarnings();
         Boot(0, BROKEN_CLAUDE);

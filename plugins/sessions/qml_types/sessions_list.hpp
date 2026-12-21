@@ -157,6 +157,10 @@ public:
     // (the panel's minute clock): see WaitingText.
     Q_INVOKABLE QString waitingText(qint64 since, qint64 now) const;
 
+    // {agent, id} of the session that has waited longest (not archived, the
+    // first of the source on a tie), null if none waits.
+    Q_INVOKABLE QVariant oldestWaiting() const;
+
     // The sessions the list would show for the search text, whatever its own
     // query, tab and folds: those of the archive view it is in (the archived
     // ones in the archive view, the others outside it) that have every word

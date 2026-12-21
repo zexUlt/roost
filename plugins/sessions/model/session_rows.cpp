@@ -65,6 +65,18 @@ QString WaitingText(qint64 sinceMs, qint64 nowMs) {
                         : QStringLiteral("waiting %1 h").arg(minutes / 60);
 }
 
+const SessionEntry* OldestWaiting(const std::vector<SessionEntry>& sessions) {
+    const SessionEntry* oldest = nullptr;
+    for (const SessionEntry& session : sessions) {
+        if (session.WaitingSince > 0 && !session.Archived &&
+            (oldest == nullptr ||
+             session.WaitingSince < oldest->WaitingSince)) {
+            oldest = &session;
+        }
+    }
+    return oldest;
+}
+
 QStringList QueryWords(const QString& query) {
     return query.toLower().split(
         QRegularExpression(QStringLiteral("\\s+"),

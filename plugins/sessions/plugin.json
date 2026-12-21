@@ -23,7 +23,8 @@
       { "id": "sessions.setCategory", "title": "Set the category of the session", "menu": "Session", "menuGroup": "session", "menuTitle": "Set Category" },
       { "id": "sessions.rename", "title": "Rename the session", "menu": "Session", "menuGroup": "session", "menuTitle": "Rename Session" },
       { "id": "sessions.toggleFavorite", "title": "Add or remove the directory of the new session form as a favorite", "menu": "none" },
-      { "id": "sessions.archive", "title": "Archive the session", "menu": "Session", "menuGroup": "session", "menuTitle": "Archive Session" }
+      { "id": "sessions.archive", "title": "Archive the session", "menu": "Session", "menuGroup": "session", "menuTitle": "Archive Session" },
+      { "id": "sessions.nextWaiting", "title": "Go to the session waiting longest", "menu": "Session", "menuGroup": "waiting", "menuTitle": "Go to Session Waiting Longest" }
     ],
     "keybindings": [
       { "command": "sessions.newSession", "key": "Ctrl+Shift+N", "mac": "Cmd+N" },
@@ -33,6 +34,7 @@
       { "command": "sessions.foldCategory", "key": "Left", "when": "sessions.list" },
       { "command": "sessions.unfoldCategory", "key": "Right", "when": "sessions.list" },
       { "command": "sessions.toggleFavorite", "key": "Ctrl+Shift+S", "mac": "Cmd+Shift+S", "when": "sessions.list" },
+      { "command": "sessions.nextWaiting", "key": "Ctrl+Shift+A", "mac": "Cmd+Shift+A" },
       { "command": "sessions.archive", "key": "Delete", "mac": "Cmd+Backspace", "when": "sessions.list" }
     ],
     "panels": [
