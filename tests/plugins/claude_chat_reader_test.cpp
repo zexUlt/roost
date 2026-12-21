@@ -374,12 +374,18 @@ private:
     // A status line script: keeps its stdin, logs $COLUMNS once a run, then
     // does `body`. The stdin is renamed into place, so that a reader never
     // sees the file truncated or half written.
-    void WriteStatusScript(const QString& name, const QString& body) {
+    // With `logFirst` the run is logged before its stdin lands: the stdin that
+    // a test sees then has its run in the log already.
+    void WriteStatusScript(const QString& name, const QString& body,
+                           bool logFirst = false) {
+        const QString log = QStringLiteral("echo \"$COLUMNS\" >> \"%1\"\n")
+                                .arg(Path("status-runs.log"));
+        const QString keep =
+            QStringLiteral("cat > \"%1.tmp\" && mv \"%1.tmp\" \"%1\"\n")
+                .arg(Path("status-stdin.json"));
         WriteFile(
             Path(name),
-            QStringLiteral("#!/bin/sh\ncat > \"%1.tmp\" && mv \"%1.tmp\" "
-                           "\"%1\"\necho \"$COLUMNS\" >> \"%2\"\n%3\n")
-                .arg(Path("status-stdin.json"), Path("status-runs.log"), body)
+            ("#!/bin/sh\n" + (logFirst ? log + keep : keep + log) + body + "\n")
                 .toUtf8());
         QVERIFY(QFile::setPermissions(Path(name), QFileDevice::ReadOwner |
                                                       QFileDevice::WriteOwner |
@@ -2861,7 +2867,9 @@ private slots:
     void TheWindowsOfTheStatusLineFileAreRateLimitsWhenQuotaHasNone() {
         Quota(QJsonArray{QJsonObject{{"empty", true}}});
         WriteTurnLimitsFile();
-        WriteStatusScript("limits.sh", "echo ok");
+        // The run that puts 3.0 on stdin is in the log by then, so `runs`
+        // below is final, not read mid-run.
+        WriteStatusScript("limits.sh", "echo ok", true);
         WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
