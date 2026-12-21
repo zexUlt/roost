@@ -3174,19 +3174,22 @@ private slots:
 
     // An `initialize` that gets no answer kills the process, and the reader
     // gives up only after three of them: the first one is in the log at once.
+    // The timeout also bounds the start of the healthy second process (spawn
+    // plus `initialize`), so it is not a speed estimate: it is the 10 s limit,
+    // and the silent first process is what the test waits for.
     void ASilentInitializeOfTheFirstProcessIsInTheLog() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))}, {},
               QJsonObject{{"modes", QJsonArray{"hang", "ok"}}});
         WriteStatusScript("limits.sh", "echo ok");
         WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend({"--quota-poll-ms", "50", "--quota-backoff-max-ms",
-                              "100", "--acp-timeout-ms", "300"}));
+                              "100", "--acp-timeout-ms", "10000"}));
         QVERIFY(Backend_.Open().contains("result"));
         // The second process answers: the reader never gave up.
-        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, 2 * TIMEOUT_MS);
         QVERIFY(
             Backend_.LogHas("claude-quota: the first failure: Claude ACP "
-                            "adapter did not answer in 300 ms"));
+                            "adapter did not answer in 10 s"));
         QCOMPARE(Backend_.Count("claude-quota: the first failure"), 1);
     }
 
