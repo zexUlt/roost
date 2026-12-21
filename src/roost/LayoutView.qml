@@ -1080,7 +1080,7 @@ Item {
         // the list it names depends on the links of the panel that has the keyboard.
         Roost.commands.registerCommand("sessions.newSession", () => view.newSession());
         // The rest of the commands of the list, the same way.
-        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive", "toggleFavorite"]) {
+        for (const name of ["next", "previous", "nextTab", "toggleArchive", "toggleCompact", "help", "narrower", "wider", "pinCategory", "foldCategory", "unfoldCategory", "unfoldAll", "setCategory", "rename", "archive", "toggleFavorite", "nextWaiting"]) {
             Roost.commands.registerCommand("sessions." + name, () => view.listCommand(name));
         }
         // chat.quote is declared by the plugin `chat`, which has no backend,

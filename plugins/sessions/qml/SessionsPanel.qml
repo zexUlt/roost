@@ -550,6 +550,21 @@ FocusScope {
         activated();
     }
 
+    // The command sessions.nextWaiting: opens the session that has waited
+    // longest, as Enter on its row does; the key again goes to the next one
+    // that waits, round the queue. With none waiting, or the open one alone,
+    // a notice and nothing moves.
+    function openOldestWaiting() {
+        const oldest = sessionsList.oldestWaiting(selected);
+        if (oldest === null) {
+            showNotice("No session is waiting for you");
+        } else if (isSame(selected, oldest)) {
+            showNotice("No other session is waiting for you");
+        } else {
+            openSession(oldest);
+        }
+    }
+
     // The sessions of this list that have every word of `text` (as the search
     // of the list does), for the palette of the window: [{agent, id, title,
     // cwd, state}] as a row of the list shows them (the name the user gave,
@@ -1328,6 +1343,12 @@ FocusScope {
         case "archive":
             askArchive(session);
             break;
+        case "nextWaiting":
+            if (!sessionsList.ready || sessionsList.holding()) {
+                return "the list is not loaded yet";
+            }
+            openOldestWaiting();
+            break;
         default:
             return "the list has no command " + name;
         }
@@ -1501,6 +1522,11 @@ FocusScope {
                     "extra": ["Enter"],
                     "commands": [],
                     "text": "open the session, unfold a folded category"
+                },
+                {
+                    "commands": ["sessions.nextWaiting"],
+                    "anyWhen": true,
+                    "text": "open the session waiting longest"
                 }
             ]
         },
