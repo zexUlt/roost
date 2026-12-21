@@ -675,6 +675,7 @@ private slots:
         };
         const qreal minimum = slot->property("minimumWidth").toReal();
         whole("Sessions");
+        QVERIFY(SaveSnapshot(Window(), fontSize > 0 ? "least-large" : "least"));
         QVERIFY(model->setProperty("viewArchive", true));
         whole("Archive");
         QVERIFY(model->setProperty("viewArchive", false));
