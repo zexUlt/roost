@@ -119,6 +119,8 @@ private slots:
     void ViewEditsSayWhetherTheyChanged();
     void ColourIndexBoundary();
     void UpdateIsTrueWhenOnlyAStateChanges();
+    void TheSortOrderIsStoredPerInstanceAndTheDefaultHasNoKey();
+    void AnUnknownSortReadsAsTheDefaultAndStaysInTheDocument();
 };
 
 void SessionsStateTest::TheDocumentRoundTrips() {
@@ -692,6 +694,96 @@ void SessionsStateTest::UpdateIsTrueWhenOnlyAStateChanges() {
     QVERIFY(state.Update({Listed(QStringLiteral("a"), "working")}));
     QCOMPARE(UnreadOf(state), QStringList{});
     QVERIFY(!state.Update({Listed(QStringLiteral("a"), "working")}));
+}
+
+void SessionsStateTest::TheSortOrderIsStoredPerInstanceAndTheDefaultHasNoKey() {
+    ListState state;
+    state.SetInstance("list");
+    state.Restore({});
+    QCOMPARE(state.View().Sort, ESort::Category);
+    QVERIFY(
+        !Doc(state).value("view").toObject().value("list").toObject().contains(
+            "sort"));
+
+    QVERIFY(state.SetSort(ESort::Recent));
+    QVERIFY(!state.SetSort(ESort::Recent));
+    const QJsonObject recent = Doc(state);
+    QCOMPARE(recent.value("view")
+                 .toObject()
+                 .value("list")
+                 .toObject()
+                 .value("sort")
+                 .toString(),
+             QStringLiteral("recent"));
+    ListState restored;
+    restored.SetInstance("list");
+    QVERIFY(!restored.Restore(recent));
+    QCOMPARE(restored.View().Sort, ESort::Recent);
+    // Another instance of the same document keeps its own order.
+    ListState other;
+    other.SetInstance("list-2");
+    other.Restore(recent);
+    QCOMPARE(other.View().Sort, ESort::Category);
+
+    QVERIFY(state.SetSort(ESort::Waiting));
+    QCOMPARE(Doc(state)
+                 .value("view")
+                 .toObject()
+                 .value("list")
+                 .toObject()
+                 .value("sort")
+                 .toString(),
+             QStringLiteral("waiting"));
+    // Back to the default: the key goes.
+    QVERIFY(state.SetSort(ESort::Category));
+    QVERIFY(
+        !Doc(state).value("view").toObject().value("list").toObject().contains(
+            "sort"));
+    // A change of the order is no write when the state is read-only.
+    ListState newer;
+    newer.Restore(QJsonObject{{"version", 2}});
+    QVERIFY(!newer.SetSort(ESort::Waiting));
+}
+
+void SessionsStateTest::AnUnknownSortReadsAsTheDefaultAndStaysInTheDocument() {
+    const QJsonObject document{
+        {"version", 1},
+        {"view", QJsonObject{{"list", QJsonObject{{"sort", "oldest"},
+                                                  {"tab", "all"},
+                                                  {"query", ""},
+                                                  {"archive", false},
+                                                  {"compact", false},
+                                                  {"opened", ""}}}}}};
+    ListState state;
+    state.SetInstance("list");
+    state.Restore(document);
+    QCOMPARE(state.View().Sort, ESort::Category);
+    QCOMPARE(state.ToDocument(document)
+                 .value()
+                 .value("view")
+                 .toObject()
+                 .value("list")
+                 .toObject()
+                 .value("sort"),
+             QJsonValue("oldest"));
+    // Nothing to save: a document of this roost, unknown sort and all, is a
+    // fixed point of the read.
+    ListState again;
+    again.SetInstance("list");
+    const QJsonObject written = state.ToDocument(document).value();
+    again.Restore(written);
+    QVERIFY(!again.Restore(written));
+    // A choice replaces it.
+    QVERIFY(state.SetSort(ESort::Waiting));
+    QCOMPARE(state.ToDocument(document)
+                 .value()
+                 .value("view")
+                 .toObject()
+                 .value("list")
+                 .toObject()
+                 .value("sort")
+                 .toString(),
+             QStringLiteral("waiting"));
 }
 
 QTEST_GUILESS_MAIN(SessionsStateTest)

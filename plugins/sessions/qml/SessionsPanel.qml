@@ -59,6 +59,10 @@ FocusScope {
     // width of the panel does not depend on the view.
     readonly property string panelTitle: root.newOpen ? "New session" : sessionsList.viewArchive ? "Archive" : "Sessions"
 
+    // The order of a flat list, as the second line of the header says it; the
+    // list by category says nothing, and nor does the form.
+    readonly property string panelSubtitle: root.newOpen ? "" : sessionsList.sortMode === "waiting" ? "Waiting longest first" : sessionsList.sortMode === "recent" ? "Most recent activity first" : ""
+
     // The widest of the titles in the font of the header, so that none is
     // elided at the least width and the least width does not depend on the view.
     readonly property real panelTitleMinimum: Math.max(titleSessions.advanceWidth, titleArchive.advanceWidth, titleNew.advanceWidth)
@@ -1278,6 +1282,11 @@ FocusScope {
         if (newOpen || helpOpen) {
             return "";
         }
+        // A flat list has no categories on show: what acts on one does nothing,
+        // as on a header (`sessions.setCategory` still works).
+        if (["pinCategory", "foldCategory", "unfoldCategory", "unfoldAll"].includes(name) && sessionsList.sortMode !== "category") {
+            return "";
+        }
         const needsSession = ["pinCategory", "foldCategory", "unfoldCategory", "setCategory", "rename", "archive"].includes(name);
         if (needsSession && session === null) {
             return "the panel that has the keyboard shows no session";
@@ -1291,6 +1300,9 @@ FocusScope {
             break;
         case "nextTab":
             sessionsList.nextTab();
+            break;
+        case "nextSort":
+            sessionsList.nextSort();
             break;
         case "toggleArchive":
             sessionsList.viewArchive = !sessionsList.viewArchive;
@@ -1510,6 +1522,10 @@ FocusScope {
                 {
                     "commands": ["sessions.nextTab"],
                     "text": "next tab (All, Active, Unread)"
+                },
+                {
+                    "commands": ["sessions.nextSort"],
+                    "text": "next order (by category, waiting longest, recent activity): the last two list sessions without categories"
                 },
                 {
                     "commands": ["sessions.toggleArchive"],
@@ -2629,7 +2645,7 @@ FocusScope {
             acceptedButtons: Qt.LeftButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             target: null
-            enabled: cardHover.onCard && !sessionsList.viewArchive && !root.helpOpen && root.question === null && root.promptKind === ""
+            enabled: cardHover.onCard && !sessionsList.viewArchive && sessionsList.sortMode === "category" && !root.helpOpen && root.question === null && root.promptKind === ""
             // Help, the prompt or the question opened in the middle of a drag
             // cut it short: Qt ungrabs at the next event, and if that is the
             // release, `onGrabChanged` would drop. While the button is down

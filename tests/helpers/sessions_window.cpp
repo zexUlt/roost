@@ -742,6 +742,9 @@ void SessionsWindow::PressListCommand(Qt::Key key,
         case Qt::Key_A:
             byPalette(QStringLiteral("sessions.nextTab"));
             return;
+        case Qt::Key_O:
+            byPalette(QStringLiteral("sessions.nextSort"));
+            return;
         case Qt::Key_V:
             byPalette(QStringLiteral("sessions.toggleArchive"));
             return;

@@ -370,9 +370,9 @@ public:
     // command is named by the letter it had before the keys of the list were
     // moved, so that the cases read as they did: D remove, R respawn, Shift+R
     // respawn all, X archive, / search, ? help, J and K move the cursor (Down
-    // and Up), A the next tab, V the archive, M the compact view, P pin, Z
-    // fold (Left), Shift+Z unfold all, C category, E rename, , and < narrower,
-    // . and > wider. Any other key is pressed as it is.
+    // and Up), A the next tab, O the next order, V the archive, M the compact
+    // view, P pin, Z fold (Left), Shift+Z unfold all, C category, E rename, ,
+    // and < narrower, . and > wider. Any other key is pressed as it is.
     void PressListCommand(Qt::Key key,
                           Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 

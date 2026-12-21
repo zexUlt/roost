@@ -65,6 +65,22 @@ QString tabName(ETab tab) {
     return QStringLiteral("all");
 }
 
+QString sortName(ESort sort) {
+    switch (sort) {
+        case ESort::Waiting:
+            return QStringLiteral("waiting");
+        case ESort::Recent:
+            return QStringLiteral("recent");
+        case ESort::Category:
+            break;
+    }
+    return QStringLiteral("category");
+}
+
+const QStringList SORT_NAMES = {sortName(ESort::Category),
+                                sortName(ESort::Waiting),
+                                sortName(ESort::Recent)};
+
 bool isStopRow(const Row& row) {
     return row.Kind == ERowKind::Session || row.Folded;
 }
@@ -79,6 +95,7 @@ struct SessionsList::Exposed {
     QString Opened;
     QString Query;
     QString Tab;
+    QString Sort;
     bool Archive = false;
     bool Compact = false;
     QString NewAgent;
@@ -330,6 +347,16 @@ void SessionsList::setTab(const QString& tab) {
     edit([&] { return State_.SetTab(static_cast<ETab>(at)); });
 }
 
+QString SessionsList::sortMode() const { return sortName(State_.View().Sort); }
+
+void SessionsList::setSortMode(const QString& sort) {
+    const qsizetype at = SORT_NAMES.indexOf(sort);
+    if (at < 0) {
+        return;
+    }
+    edit([&] { return State_.SetSort(static_cast<ESort>(at)); });
+}
+
 bool SessionsList::viewArchive() const { return State_.View().ViewArchive; }
 
 void SessionsList::setViewArchive(bool archive) {
@@ -569,6 +596,12 @@ void SessionsList::nextTab() {
                       : now == ETab::Active ? ETab::Unread
                                             : ETab::All;
     edit([&] { return State_.SetTab(next); });
+}
+
+void SessionsList::nextSort() {
+    const auto now = static_cast<int>(State_.View().Sort);
+    const int next = (now + 1) % static_cast<int>(SORT_NAMES.size());
+    edit([&] { return State_.SetSort(static_cast<ESort>(next)); });
 }
 
 void SessionsList::setCategory(const QVariant& ref, const QString& name) {
@@ -1062,6 +1095,7 @@ std::vector<SessionEntry> SessionsList::readSource() const {
         entry.Cwd = read(at, "cwd").toString();
         entry.StartedAt = read(at, "startedAt").toLongLong();
         entry.WaitingSince = read(at, "waitingSince").toLongLong();
+        entry.ActiveAt = read(at, "activeAt").toLongLong();
         out.push_back(std::move(entry));
     }
     return out;
@@ -1078,6 +1112,7 @@ SessionsList::Exposed SessionsList::snapshot() const {
     out.Opened = State_.View().Opened;
     out.Query = State_.View().Query;
     out.Tab = tab();
+    out.Sort = sortMode();
     out.Archive = State_.View().ViewArchive;
     out.Compact = State_.Compact();
     out.NewAgent = State_.NewAgent();
@@ -1119,6 +1154,9 @@ void SessionsList::announce(const Exposed& before) {
     }
     if (now.Tab != before.Tab) {
         emit tabChanged();
+    }
+    if (now.Sort != before.Sort) {
+        emit sortModeChanged();
     }
     if (now.Archive != before.Archive) {
         emit viewArchiveChanged();
