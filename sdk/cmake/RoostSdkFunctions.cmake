@@ -41,8 +41,9 @@
 # (find_package(Qt6 REQUIRED COMPONENTS ...)) and linked as Qt6::<component>.
 # roost_add_plugin is a macro, so Qt is found in the directory scope of the
 # caller, where Qt 6.12.1 finalizes the targets. Qt must be findable by the
-# caller (CMAKE_PREFIX_PATH): find_package(RoostSdk) does not provide it. native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are
-# the MAJOR.MINOR of the Qt found, the Qt the library is built with. roost
+# caller (CMAKE_PREFIX_PATH): find_package(RoostSdk) does not provide it.
+# native.qt of plugin.json and ROOST_PLUGIN_QT_VERSION are the MAJOR.MINOR of
+# the Qt found, the Qt the library is built with. roost
 # loads the library when that has the same major as the Qt in roost and a minor
 # not higher than it (docs/design/05-plugins.md). Without QT_COMPONENTS the
 # library links no Qt, plugin.json has no native.qt, and the source defines
