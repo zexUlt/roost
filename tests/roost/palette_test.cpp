@@ -54,10 +54,12 @@ constexpr Qt::KeyboardModifiers CTRL_ALT =
 #ifdef Q_OS_MACOS
 const QString PALETTE_KEY = QStringLiteral("Cmd+Shift+P");
 const QString NEW_KEY = QStringLiteral("Cmd+N");
+const QString WAITING_KEY = QStringLiteral("Cmd+Shift+A");
 constexpr bool IS_MAC = true;
 #else
 const QString PALETTE_KEY = QStringLiteral("Ctrl+Shift+P");
 const QString NEW_KEY = QStringLiteral("Ctrl+Shift+N");
+const QString WAITING_KEY = QStringLiteral("Ctrl+Shift+A");
 constexpr bool IS_MAC = false;
 #endif
 
@@ -666,6 +668,32 @@ private slots:
         QCOMPARE(Shown(), QStringList{"sessions.newSession"});
         QTRY_COMPARE_WITH_TIMEOUT(ShownKeyLabel("sessions.newSession"), NEW_KEY,
                                   TIMEOUT_MS);
+    }
+
+    // The command to go to the session that waits longest is a row with its
+    // title and its key, in any panel (no `when`: it works from a terminal),
+    // and the key clashes with no other.
+    void TheNextWaitingCommandShowsItsKey() {
+        FailOnWarnings();
+        BootWithPlugins();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(CellOf("sessions.nextWaiting", "title").toString(),
+                 QString("Go to the session waiting longest"));
+        QCOMPARE(CellOf("sessions.nextWaiting", "key").toString(), WAITING_KEY);
+        QCOMPARE(CellOf("sessions.nextWaiting", "conflict").toString(),
+                 QString());
+        QCOMPARE(CellOf("sessions.nextWaiting", "capturesInput").toBool(),
+                 !IS_MAC);
+        OpenByKey();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("sessions.nextW");
+        QCOMPARE(Shown(), QStringList{"sessions.nextWaiting"});
+        QTRY_COMPARE_WITH_TIMEOUT(ShownKeyLabel("sessions.nextWaiting"),
+                                  WAITING_KEY, TIMEOUT_MS);
     }
 
     // This window cannot restart roostd (no launcher, as with --no-spawn): its

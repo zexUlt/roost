@@ -558,7 +558,9 @@ private slots:
                               "sessions.unfoldAll",
                               "-",
                               "sessions.narrower",
-                              "sessions.wider"}));
+                              "sessions.wider",
+                              "-",
+                              "sessions.nextWaiting"}));
         QCOMPARE(layouts.value("Window"),
                  QStringList({"minimizeMenuItem",
                               "zoomMenuItem",

@@ -65,6 +65,27 @@ QString WaitingText(qint64 sinceMs, qint64 nowMs) {
                         : QStringLiteral("waiting %1 h").arg(minutes / 60);
 }
 
+const SessionEntry* OldestWaiting(const std::vector<SessionEntry>& sessions,
+                                  const QString& openedKey) {
+    std::vector<const SessionEntry*> waiting;
+    for (const SessionEntry& session : sessions) {
+        if (session.WaitingSince > 0 && !session.Archived) {
+            waiting.push_back(&session);
+        }
+    }
+    // Stable: a tie stays in the order of the source.
+    std::ranges::stable_sort(waiting, {}, &SessionEntry::WaitingSince);
+    const auto opened = std::ranges::find_if(waiting, [&](const auto* session) {
+        return SessionKey(session->Agent, session->Id) == openedKey;
+    });
+    if (waiting.empty()) {
+        return nullptr;
+    }
+    return opened == waiting.end()
+               ? waiting.front()
+               : waiting[(opened - waiting.begin() + 1) % waiting.size()];
+}
+
 QStringList QueryWords(const QString& query) {
     return query.toLower().split(
         QRegularExpression(QStringLiteral("\\s+"),

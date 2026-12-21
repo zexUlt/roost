@@ -90,6 +90,67 @@ private:
         return true;
     }
 
+    // The key of the command as a person presses it: Cmd+Shift+A on macOS and
+    // Ctrl+Shift+A on Linux are the same Qt modifiers.
+    void PressNextWaiting() {
+        Press(Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier);
+    }
+
+    // `claude agents` lists the sessions of the fixture with these `blocked`
+    // (the row of BETA: state blocked, status idle) and the rest as the
+    // fixture has them, but BETA, which works when it is not among them. The
+    // file is replaced whole.
+    bool ListBlocked(const QStringList& blocked) const {
+        QJsonArray rows;
+        for (const QJsonValue& value :
+             QJsonDocument::fromJson(
+                 ReadFile(QStringLiteral(FIXTURES_DIR "/claude_agents.json")))
+                 .array()) {
+            QJsonObject row = value.toObject();
+            if (blocked.contains(row.value("id").toString())) {
+                row["state"] = "blocked";
+                row["status"] = "idle";
+            } else if (row.value("state") == "blocked") {
+                row["state"] = "working";
+                row["status"] = "busy";
+            }
+            rows.append(row);
+        }
+        QSaveFile file(AgentsPath());
+        return file.open(QIODevice::WriteOnly) &&
+               file.write(QJsonDocument(rows).toJson()) > 0 && file.commit();
+    }
+
+    // The stamp roostd gave the session of the list when it began to wait.
+    qint64 StampOf(const QString& id) {
+        const int session = static_cast<int>(Ids().indexOf(id));
+        return session < 0
+                   ? 0
+                   : Role(ViewRow(session), "waitingSince").toLongLong();
+    }
+
+    // The trap for a pick by the order of the source: DELTA, the last of it,
+    // waits first, and BETA, which comes before it, waits after it. A case
+    // that ends here with a failure is to return at once.
+    void BootWithDeltaWaitingFirst() {
+        Boot(4, FAKE_CLAUDE, false, [this] { return ListBlocked({DELTA}); });
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(StampOf(DELTA) > 0, TIMEOUT_MS);
+        QVERIFY(ListBlocked({DELTA, BETA}));
+        QTRY_VERIFY_WITH_TIMEOUT(StampOf(BETA) > 0, TIMEOUT_MS);
+        QVERIFY(StampOf(BETA) > StampOf(DELTA));
+    }
+
+    QString NoticeNow() {
+        QQuickItem* notice =
+            PanelOf(LIST)->findChild<QQuickItem*>("sessionsNotice");
+        return notice != nullptr && notice->isVisible()
+                   ? notice->property("text").toString()
+                   : QString();
+    }
+
 private slots:
     void init() { Prepare(); }
 
@@ -168,6 +229,203 @@ private slots:
         }
         PIN_LIST_CLOCK(BETA, 3 * MINUTE_MS);
         QCOMPARE(DetailOf(BETA), QString("waiting 3 min · /work/beta"));
+    }
+
+    // From the list, with ALPHA open: the key opens DELTA, which waits
+    // longest though BETA, which waits too, comes first in the source, and the
+    // keyboard goes to the terminal, as after Enter.
+    void
+    NextWaitingOpensTheSessionThatWaitsLongestAndGivesTheTerminalTheKeyboard() {
+        FailOnWarnings();
+        BootWithDeltaWaitingFirst();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenRow(static_cast<int>(Ids().indexOf(ALPHA)));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(SelectedId(), ALPHA);
+        // The keyboard is in the list, so that only an activation can move it.
+        BackToList();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        PressNextWaiting();
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), DELTA, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Status(), QString("open"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ScreenNow().contains(Greeting(DELTA)),
+                                 TIMEOUT_MS);
+        QVERIFY(NoticeNow().isEmpty());
+    }
+
+    // The key again, from the terminal of the session it opened: the next one
+    // that waits, round the queue (DELTA, BETA, DELTA).
+    void NextWaitingAgainGoesToTheNextSessionThatWaitsRoundTheQueue() {
+        FailOnWarnings();
+        BootWithDeltaWaitingFirst();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const QString& expected : {DELTA, BETA, DELTA}) {
+            PressNextWaiting();
+            QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), expected, TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(ScreenNow().contains(Greeting(expected)),
+                                     TIMEOUT_MS);
+            QVERIFY(NoticeNow().isEmpty());
+        }
+    }
+
+    // DELTA, which waits longest, is archived: the key opens BETA.
+    void NextWaitingSkipsAnArchivedSession() {
+        FailOnWarnings();
+        BootWithDeltaWaitingFirst();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QObject* model = PanelOf(LIST)->findChild<QObject*>("sessionsModel");
+        QVERIFY(model != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            model, "setArchived",
+            Q_ARG(QVariant,
+                  QVariant(QVariantMap{{"agent", "claude"}, {"id", DELTA}})),
+            Q_ARG(bool, true)));
+        QTRY_COMPARE_WITH_TIMEOUT(Count(), 3, TIMEOUT_MS);
+        PressNextWaiting();
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), BETA, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // The list was reset and has not read the sessions again (roostd is gone),
+    // but still holds those of before: the command is refused, it does not
+    // open a session that may be gone, nor says that none waits.
+    void NextWaitingIsRefusedWhileTheListWaitsForRoostd() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        StopDaemon();
+        QTRY_COMPARE_WITH_TIMEOUT(ListStatusNow(), QString("Loading sessions…"),
+                                  TIMEOUT_MS);
+        WaitUntilSettled();
+        const QFuture<rpc::Result> ran = Api_->Commands().RunByPerson(
+            QStringLiteral("sessions.nextWaiting"));
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+        QVERIFY(!ran.result().has_value());
+        QVERIFY2(
+            ran.result().error().Message.endsWith("the list is not loaded yet"),
+            qPrintable(ran.result().error().Message));
+        QVERIFY(SelectedId().isEmpty());
+        QVERIFY(NoticeNow().isEmpty());
+    }
+
+    void TheOnlySessionThatWaitsIsTheOpenOneSoTheFooterSaysSo_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    // BETA is the only one that waits and is open: the key keeps the keyboard
+    // where it is and the footer says that no other session waits.
+    void TheOnlySessionThatWaitsIsTheOpenOneSoTheFooterSaysSo() {
+        QFETCH(bool, dark);
+        FailOnWarnings();
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(UseDarkTheme(themeFile));
+        }
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (dark) {
+            const QFuture<rpc::Result> set = Api_->Store().Set(
+                QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
+        PressNextWaiting();
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), BETA, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+        PressNextWaiting();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            NoticeNow(), QString("No other session is waiting for you"),
+            TIMEOUT_MS);
+        QCOMPARE(SelectedId(), BETA);
+        QVERIFY(Terminal()->hasActiveFocus());
+        QVERIFY(SaveSnapshot(Window(), QString(dark ? "dark" : "light") +
+                                           "-next-waiting-no-other"));
+    }
+
+    // The same, from the palette (the id runs as Enter in the palette runs
+    // it), with the list holding the keyboard.
+    void NextWaitingFromThePaletteOpensItToo() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QFuture<rpc::Result> ran = Api_->Commands().RunByPerson(
+            QStringLiteral("sessions.nextWaiting"));
+        QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), BETA, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    void WithNoSessionWaitingTheFooterSaysSoAndNothingOpens_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void WithNoSessionWaitingTheFooterSaysSoAndNothingOpens() {
+        QFETCH(bool, dark);
+        FailOnWarnings();
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(UseDarkTheme(themeFile));
+        }
+        Boot(1, FAKE_CLAUDE, false, [this] {
+            QSaveFile file(AgentsPath());
+            const QJsonArray rows{QJsonObject{{"id", ALPHA},
+                                              {"name", "Fix the flaky test"},
+                                              {"cwd", "/work/alpha"},
+                                              {"kind", "background"},
+                                              {"state", "working"},
+                                              {"status", "busy"}}};
+            return file.open(QIODevice::WriteOnly) &&
+                   file.write(QJsonDocument(rows).toJson()) > 0 &&
+                   file.commit();
+        });
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (dark) {
+            const QFuture<rpc::Result> set = Api_->Store().Set(
+                QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
+        const QString theme = dark ? "dark" : "light";
+        PressNextWaiting();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            NoticeNow(), QString("No session is waiting for you"), TIMEOUT_MS);
+        QVERIFY(SelectedId().isEmpty());
+        QVERIFY(ListView()->hasActiveFocus());
+        QVERIFY(SaveSnapshot(Window(), theme + "-next-waiting-notice"));
+        // The row of the palette, with its key.
+        Press(Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteIsOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ThePaletteField()->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        ThePaletteField()->setProperty("text", QStringLiteral(">longest"));
+        QTRY_VERIFY_WITH_TIMEOUT(ThePalette()
+                                         ->findChild<QQuickItem*>("paletteList")
+                                         ->property("count")
+                                         .toInt() > 0,
+                                 TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), theme + "-next-waiting-palette"));
     }
 
     void TheMinuteTimerMovesTheClockOnceAMinute() {

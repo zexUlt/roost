@@ -126,6 +126,15 @@ QString StateWord(const QString& state);
 // `sinceMs` of 0 (unknown) is the bare "waiting".
 QString WaitingText(qint64 sinceMs, qint64 nowMs);
 
+// The session that has waited longest: the smallest `WaitingSince` above 0
+// among those not archived, the first in `sessions` on a tie; nullptr when
+// none waits (or none says since when). With the key of the session that is
+// open: the one that waits next after it, the oldest again after the newest,
+// so that the key goes round the queue; the open session itself when it is
+// the only one that waits.
+const SessionEntry* OldestWaiting(const std::vector<SessionEntry>& sessions,
+                                  const QString& openedKey = QString());
+
 // The words of a search text, lower-cased; none for an empty text.
 QStringList QueryWords(const QString& query);
 

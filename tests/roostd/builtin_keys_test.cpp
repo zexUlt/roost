@@ -82,6 +82,19 @@ private slots:
         QVERIFY(!registry.KeyContributions().empty());
         QVERIFY2(Shadowed(registry).isEmpty(),
                  qPrintable(Shadowed(registry).join('\n')));
+        // The key of the session that has waited longest has no `when`, so
+        // that it works from the terminal too, and no other key shadows it.
+        QStringList nextWaiting;
+        for (const KeyContribution& key : registry.KeyContributions()) {
+            if (key.Command == "sessions.nextWaiting") {
+                QVERIFY(key.When.isEmpty());
+                nextWaiting.append(WriteKeyChord(key.Chord));
+            }
+        }
+        QCOMPARE(nextWaiting,
+                 QStringList{static_cast<EPlatform>(platform) == EPlatform::Mac
+                                 ? "Cmd+Shift+A"
+                                 : "Ctrl+Shift+A"});
     }
 
     // The check itself: a pair that shadows, in two spellings of one key.

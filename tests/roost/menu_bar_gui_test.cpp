@@ -767,6 +767,8 @@ private slots:
              NS_OPTION | NS_SHIFT | NS_COMMAND},
             {u"Session"_s, u"Archive Session"_s, QString(QChar(NS_BACKSPACE)),
              NS_COMMAND},
+            {u"Session"_s, u"Go to Session Waiting Longest"_s, u"a"_s,
+             NS_SHIFT | NS_COMMAND},
             {u"View"_s, u"Enter Full Screen"_s, u"f"_s,
              NS_CONTROL | NS_COMMAND},
         };

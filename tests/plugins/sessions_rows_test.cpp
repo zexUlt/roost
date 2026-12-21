@@ -89,6 +89,8 @@ private slots:
     void RecentActivityPutsTheLatestFirstAndFallsBackToStartedAt();
     void AFlatOrderHasNoHeadersAndIgnoresPinsAndFolds();
     void AFlatOrderKeepsTheTabsTheSearchAndTheArchiveAsFilters();
+    void TheOldestWaitingIsTheSmallestStampOfTheNotArchived();
+    void TheOldestWaitingGoesRoundTheQueueFromTheOpenSession();
 };
 
 void SessionsRowsTest::PinnedGoFirstInPinOrderAboveUnread() {
@@ -496,6 +498,61 @@ void SessionsRowsTest::AFlatOrderKeepsTheTabsTheSearchAndTheArchiveAsFilters() {
         // The counts are those of the archive view the list shows, as ever.
         QCOMPARE(BuildRows(sessions, view).Counts.All, 1);
     }
+}
+
+void SessionsRowsTest::TheOldestWaitingIsTheSmallestStampOfTheNotArchived() {
+    const auto waiting = [](const QString& id, qint64 since,
+                            bool archived = false) {
+        SessionEntry entry = Make(id, {}, "blocked");
+        entry.WaitingSince = since;
+        entry.Archived = archived;
+        return entry;
+    };
+    // Nobody waits, or nobody says since when.
+    QVERIFY(OldestWaiting({}) == nullptr);
+    QVERIFY(OldestWaiting({Make("a"), waiting("b", 0)}) == nullptr);
+    // The oldest stamp wins, whatever the order of the source.
+    const std::vector<SessionEntry> sessions{
+        waiting("a", 300), Make("w"), waiting("b", 100), waiting("c", 200)};
+    QCOMPARE(OldestWaiting(sessions)->Id, QStringLiteral("b"));
+    // An archived session is skipped, even the oldest; all archived: none.
+    const std::vector<SessionEntry> withArchived{waiting("old", 50, true),
+                                                 waiting("b", 100)};
+    QCOMPARE(OldestWaiting(withArchived)->Id, QStringLiteral("b"));
+    QVERIFY(OldestWaiting({waiting("old", 50, true)}) == nullptr);
+    // A tie goes to the source order.
+    const std::vector<SessionEntry> tie{waiting("first", 100),
+                                        waiting("second", 100)};
+    QCOMPARE(OldestWaiting(tie)->Id, QStringLiteral("first"));
+}
+
+void SessionsRowsTest::TheOldestWaitingGoesRoundTheQueueFromTheOpenSession() {
+    const auto waiting = [](const QString& id, qint64 since,
+                            bool archived = false) {
+        SessionEntry entry = Make(id, {}, "blocked");
+        entry.WaitingSince = since;
+        entry.Archived = archived;
+        return entry;
+    };
+    const auto keyOf = [](const QString& id) {
+        return SessionKey(Make(id).Agent, id);
+    };
+    // The source order is not the queue: "c" waits longest.
+    const std::vector<SessionEntry> sessions{
+        waiting("a", 200), Make("w"), waiting("b", 300), waiting("c", 100),
+        waiting("gone", 150, true)};
+    // Nothing open, or an open session that does not wait: the oldest.
+    QCOMPARE(OldestWaiting(sessions)->Id, QStringLiteral("c"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("w"))->Id, QStringLiteral("c"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("gone"))->Id, QStringLiteral("c"));
+    // The open one waits: the next after it in the queue, c, a, b, c again.
+    QCOMPARE(OldestWaiting(sessions, keyOf("c"))->Id, QStringLiteral("a"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("a"))->Id, QStringLiteral("b"));
+    QCOMPARE(OldestWaiting(sessions, keyOf("b"))->Id, QStringLiteral("c"));
+    // Alone in the queue: itself, for the caller to say that no other waits.
+    const std::vector<SessionEntry> alone{waiting("a", 200), Make("w")};
+    QCOMPARE(OldestWaiting(alone, keyOf("a"))->Id, QStringLiteral("a"));
+    QVERIFY(OldestWaiting({Make("w")}, keyOf("w")) == nullptr);
 }
 
 QTEST_GUILESS_MAIN(SessionsRowsTest)
