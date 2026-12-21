@@ -138,6 +138,8 @@ Item {
     property var panelTypes: []
     // The panel types that have inputs: only they have links to edit.
     property var panelsWithInputs: []
+    // The names of the panel types, id -> title: "Split with…" shows them.
+    property var panelTypeTitles: ({})
     // The panel types of experimental plugins: "Split with…" marks them.
     property var experimentalPanelTypes: []
     // There is a layout edit to undo; written by the shell.
@@ -1200,6 +1202,7 @@ Item {
 
         view: view
         panelTypes: view.panelTypes
+        panelTitles: view.panelTypeTitles
         experimentalPanelTypes: view.experimentalPanelTypes
     }
 
@@ -1219,6 +1222,7 @@ Item {
         onClosed: splitMenu.x = 0
         itemPrefix: "splitMenuItem_"
         panelTypes: view.panelTypes
+        panelTitles: view.panelTypeTitles
         experimentalPanelTypes: view.experimentalPanelTypes
         onPicked: (action, type) => view.edit(action, {
                 panel: type,

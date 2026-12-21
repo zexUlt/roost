@@ -173,6 +173,8 @@ public:
         bool Companion = false;
         // The plugin says `experimental: true` in its manifest.
         bool Experimental = false;
+        // The `title` of the panel in its manifest, "" if it has none.
+        QString Title;
     };
 
     PluginLoader(QQmlEngine& engine, api::PluginService& plugins,
@@ -342,6 +344,7 @@ private:
         QVariantMap Inputs;
         QVariantMap Outputs;
         bool Companion = false;
+        QString Title;
         // Null when the component could not be made.
         std::unique_ptr<QQmlComponent> Component;
         // The creation failed once; until the plugin is loaded again.

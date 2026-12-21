@@ -403,7 +403,8 @@ private:
   "contributes": {"panels": [
     {"id": "gauge", "qml": "Gauge.qml", "inputs": {},
      "outputs": {"level": "Level", "picked": "SessionRef"}},
-    {"id": "meter", "qml": "Meter.qml", "inputs": {"level": "Level"},
+    {"id": "meter", "title": "Level meter", "qml": "Meter.qml",
+     "inputs": {"level": "Level"},
      "outputs": {}}]}})");
         write("Gauge.qml", R"(import QtQuick
 Item { property var level: 3; property var picked: null })");
@@ -430,6 +431,41 @@ Item { property var level: null })");
     {"id": "a-panel-type-with-a-very-long-name", "qml": "Long.qml",
      "inputs": {}, "outputs": {}}]}})");
         write("Long.qml", "import QtQuick\nItem {}\n");
+    }
+
+    // A plugin whose panel titles are hard for a menu row: markup, two lines,
+    // and one that is long.
+    static constexpr const char* LONG_TITLE =
+        "A panel type whose title is long enough to make the menu wide";
+
+    void WriteTitlesPlugin() {
+        const QString dir = Dir_->filePath("plugins/titles");
+        QVERIFY(QDir().mkpath(dir));
+        QFile file(dir + "/plugin.json");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto panel = [](const char* id, const QString& title) {
+            return QJsonObject{{"id", id},
+                               {"title", title},
+                               {"qml", "P.qml"},
+                               {"inputs", QJsonObject{}},
+                               {"outputs", QJsonObject{}}};
+        };
+        QJsonArray panels;
+        panels.append(panel("markup", "<b>x</b>"));
+        panels.append(panel("lines", "Two\nlines"));
+        panels.append(panel("long", LONG_TITLE));
+        const QByteArray manifest =
+            QJsonDocument(
+                QJsonObject{{"id", "titles"},
+                            {"version", "0.1.0"},
+                            {"api", "0"},
+                            {"contributes", QJsonObject{{"panels", panels}}}})
+                .toJson();
+        QVERIFY(file.write(manifest) > 0);
+        file.close();
+        QFile qml(dir + "/P.qml");
+        QVERIFY(qml.open(QIODevice::WriteOnly));
+        QVERIFY(qml.write("import QtQuick\nItem {}\n") > 0);
     }
 
 private slots:
@@ -2194,6 +2230,238 @@ private slots:
             QVERIFY2(!text->property("truncated").toBool(), qPrintable(name));
         }
         QVERIFY(SaveSnapshot(Window(), "split-with"));
+    }
+
+    // The rows of "Split with…" are the names that the panels declare in their
+    // manifests (`title`, the name of the panel type), the id of a panel that
+    // declares none. The header shows another thing: `panelTitle`, the name of
+    // the instance.
+    void TheSplitWithMenuNamesThePanels() {
+        FailOnWarnings();
+        WriteProbePlugin();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Loader_->Info("probe.meter").has_value(),
+                                 TIMEOUT_MS);
+        QQuickItem* slot = SlotByInstance("terminal");
+        QVERIFY(slot != nullptr);
+        QTest::mouseClick(
+            Window(), Qt::RightButton, Qt::NoModifier,
+            slot->mapToScene(QPointF(slot->width() / 2, slot->height() / 2))
+                .toPoint());
+        QObject* panelMenu = Root()->findChild<QObject*>("panelMenu");
+        QVERIFY(panelMenu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(panelMenu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(
+            Root()->findChild<QObject*>("menuSplitWith"), "open"));
+        const auto text = [this](const char* row) {
+            QObject* item = Root()->findChild<QObject*>(row);
+            return item == nullptr ? QString("<no row>")
+                                   : item->property("text").toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(text("menuSplitWith_terminal.view_right"),
+                                  QString("Right: Terminal"), TIMEOUT_MS);
+        QCOMPARE(text("menuSplitWith_terminal.view_down"),
+                 QString("Down: Terminal"));
+        QCOMPARE(text("menuSplitWith_terminal.shell_right"),
+                 QString("Right: Shell"));
+        QCOMPARE(text("menuSplitWith_sessions.list_right"),
+                 QString("Right: Sessions"));
+        QCOMPARE(text("menuSplitWith_artifacts.view_down"),
+                 QString("Down: Files"));
+        QCOMPARE(text("menuSplitWith_chat.view_right"), QString("Right: Chat"));
+        // The probe names one of its panels; the other falls back to its id.
+        QCOMPARE(text("menuSplitWith_probe.meter_right"),
+                 QString("Right: Level meter"));
+        QCOMPARE(text("menuSplitWith_probe.gauge_down"),
+                 QString("Down: probe.gauge"));
+        // The picture is of a drawn frame: the rows have been laid out.
+        QSignalSpy swapped(Window(), &QQuickWindow::frameSwapped);
+        QTRY_VERIFY_WITH_TIMEOUT((Window()->update(), swapped.count() >= 2),
+                                 TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "names"));
+    }
+
+    // The width that the rows of the menu need: the widest of them from its
+    // Text items (their implicit widths are known at once, unlike the one of
+    // the layout of the row), the paddings of a row and of the menu.
+    static qreal WidthTheRowsNeed(QObject* menu) {
+        qreal widest = 0;
+        const int count = menu->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem* row = nullptr;
+            QMetaObject::invokeMethod(
+                menu, "itemAt", Q_RETURN_ARG(QQuickItem*, row), Q_ARG(int, i));
+            auto* content =
+                row == nullptr
+                    ? nullptr
+                    : row->property("contentItem").value<QQuickItem*>();
+            if (content == nullptr) {
+                continue;
+            }
+            qreal width = row->property("leftPadding").toReal() +
+                          row->property("rightPadding").toReal();
+            bool first = true;
+            for (const QQuickItem* text : content->childItems()) {
+                if (text->isVisible()) {
+                    width += text->implicitWidth() + (first ? 0 : 8);
+                    first = false;
+                }
+            }
+            widest = std::max(widest, width);
+        }
+        return widest + menu->property("leftPadding").toReal() +
+               menu->property("rightPadding").toReal();
+    }
+
+    // #977: "Split with…" opens as wide as its longest row (an id, a note)
+    // needs, in the place it keeps: it does not widen and jump left a moment
+    // after it opens, and no row is cut with an ellipsis.
+    void TheSplitWithMenuOpensWideEnoughForEveryRow() {
+        FailOnWarnings();
+        WriteProbePlugin();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Loader_->Info("probe.meter").has_value(),
+                                 TIMEOUT_MS);
+        QQuickItem* slot = SlotByInstance("terminal");
+        QVERIFY(slot != nullptr);
+        QTest::mouseClick(
+            Window(), Qt::RightButton, Qt::NoModifier,
+            slot->mapToScene(QPointF(slot->width() / 2, slot->height() / 2))
+                .toPoint());
+        QObject* panelMenu = Root()->findChild<QObject*>("panelMenu");
+        QObject* submenu = Root()->findChild<QObject*>("menuSplitWith");
+        QVERIFY(panelMenu != nullptr);
+        QVERIFY(submenu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(panelMenu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(submenu, "open"));
+        QTRY_VERIFY_WITH_TIMEOUT(submenu->property("opened").toBool(),
+                                 TIMEOUT_MS);
+        const qreal needed = WidthTheRowsNeed(submenu);
+        QVERIFY(needed >
+                180);  // the case is one where the least width is short
+        const qreal width = submenu->property("width").toReal();
+        const qreal x = submenu->property("x").toReal();
+        QVERIFY2(width >= needed,
+                 qPrintable(QString("%1 < %2").arg(width).arg(needed)));
+        // A frame later and then some more: the same size in the same place.
+        QSignalSpy swapped(Window(), &QQuickWindow::frameSwapped);
+        QTRY_VERIFY_WITH_TIMEOUT((Window()->update(), swapped.count() >= 3),
+                                 TIMEOUT_MS);
+        QCOMPARE(submenu->property("width").toReal(), width);
+        QCOMPARE(submenu->property("x").toReal(), x);
+        QVERIFY(submenu->property("width").toReal() >=
+                WidthTheRowsNeed(submenu));
+        // And no row text is cut by a hair: an elided text shows less than it
+        // asks for (`truncated` stays false for the width of a layout that
+        // gave it exactly its implicit width less a rounding error).
+        const int count = submenu->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem* row = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(submenu, "itemAt",
+                                              Q_RETURN_ARG(QQuickItem*, row),
+                                              Q_ARG(int, i)));
+            auto* content =
+                row == nullptr
+                    ? nullptr
+                    : row->property("contentItem").value<QQuickItem*>();
+            if (content == nullptr || content->childItems().isEmpty()) {
+                continue;
+            }
+            const QQuickItem* text = content->childItems().first();
+            QVERIFY2(
+                text->property("contentWidth").toReal() >=
+                    text->implicitWidth() - 0.5,
+                qPrintable(
+                    text->property("text").toString() + ": " +
+                    QString::number(text->property("contentWidth").toReal()) +
+                    " < " + QString::number(text->implicitWidth())));
+        }
+    }
+
+    // The title comes from a manifest of any plugin: it is text, not markup,
+    // and one line. A long one widens the menu within the window.
+    void ATitleFromAManifestIsShownAsPlainOneLineText() {
+        FailOnWarnings();
+        WriteTitlesPlugin();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        WaitForLayout({{"list", "terminal"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Loader_->Info("titles.long").has_value(),
+                                 TIMEOUT_MS);
+        QQuickItem* slot = SlotByInstance("terminal");
+        QVERIFY(slot != nullptr);
+        QTest::mouseClick(
+            Window(), Qt::RightButton, Qt::NoModifier,
+            slot->mapToScene(QPointF(slot->width() / 2, slot->height() / 2))
+                .toPoint());
+        QObject* panelMenu = Root()->findChild<QObject*>("panelMenu");
+        QObject* submenu = Root()->findChild<QObject*>("menuSplitWith");
+        QVERIFY(panelMenu != nullptr);
+        QVERIFY(submenu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(panelMenu->property("visible").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(submenu, "open"));
+        QTRY_VERIFY_WITH_TIMEOUT(submenu->property("opened").toBool(),
+                                 TIMEOUT_MS);
+        const auto label = [this](const char* name) -> QQuickItem* {
+            auto* row = Root()->findChild<QQuickItem*>(name);
+            auto* content =
+                row == nullptr
+                    ? nullptr
+                    : row->property("contentItem").value<QQuickItem*>();
+            return content == nullptr || content->childItems().isEmpty()
+                       ? nullptr
+                       : content->childItems().first();
+        };
+        QQuickItem* markup = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (markup = label("menuSplitWith_titles.markup_right")) != nullptr,
+            TIMEOUT_MS);
+        if (markup == nullptr) {
+            return;
+        }
+        // The tags are shown, not applied: the text is not read as rich text.
+        QCOMPARE(markup->property("text").toString(),
+                 QString("Right: <b>x</b>"));
+        QCOMPARE(markup->property("textFormat").toInt(),
+                 static_cast<int>(Qt::PlainText));
+        QQuickItem* lines = label("menuSplitWith_titles.lines_right");
+        QVERIFY(lines != nullptr);
+        QCOMPARE(lines->property("text").toString(),
+                 QString("Right: Two lines"));
+        QTRY_COMPARE_WITH_TIMEOUT(lines->property("lineCount").toInt(), 1,
+                                  TIMEOUT_MS);
+        QQuickItem* longRow = label("menuSplitWith_titles.long_right");
+        QVERIFY(longRow != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!longRow->property("truncated").toBool(),
+                                 TIMEOUT_MS);
+        // The card of the menu, in the window.
+        auto* card = submenu->property("background").value<QQuickItem*>();
+        QVERIFY(card != nullptr);
+        const QRectF inWindow(card->mapToScene(QPointF(0, 0)), card->size());
+        QVERIFY2(
+            QRectF(QPointF(0, 0), QSizeF(Window()->size())).contains(inWindow),
+            qPrintable(QString("menu %1,%2 %3x%4 outside the window")
+                           .arg(inWindow.x())
+                           .arg(inWindow.y())
+                           .arg(inWindow.width())
+                           .arg(inWindow.height())));
+        QSignalSpy swapped(Window(), &QQuickWindow::frameSwapped);
+        QTRY_VERIFY_WITH_TIMEOUT((Window()->update(), swapped.count() >= 2),
+                                 TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(), "long-title"));
     }
 
     void TheMenuOfTheLastPanelCannotClose() {
