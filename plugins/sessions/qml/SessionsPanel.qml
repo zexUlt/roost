@@ -250,6 +250,28 @@ FocusScope {
         return state === "blocked" || state === "needs_input" ? "waiting" : state;
     }
 
+    // The clock of the waiting time in the rows (ms since the epoch): it moves
+    // once a minute, so the text changes then and not per frame. Tests stop
+    // `sessionsMinuteTimer` and write it.
+    property double nowMs: Date.now()
+
+    Timer {
+        objectName: "sessionsMinuteTimer"
+        interval: 60000
+        repeat: true
+        running: true
+        onTriggered: root.nowMs = Date.now()
+    }
+
+    // The words of the second line of a session row: for a waiting one how long
+    // it has waited (`waiting 12 min`), else the state word.
+    function detailWord(session) {
+        if (session.state !== "blocked" && session.state !== "needs_input") {
+            return session.state;
+        }
+        return sessionsList.waitingText(session.waitingSince || 0, nowMs);
+    }
+
     // Between the start of a reset of Roost.sessions and the reconcile of
     // `selected`: the list is not settled, so Enter does nothing.
     property bool resetting: false
@@ -675,7 +697,7 @@ FocusScope {
             "id": item.model.id
         };
         dragTitle = oneLine(item.model.title);
-        dragDetail = oneLine(stateWord(item.model.state) + " · " + item.model.cwd);
+        dragDetail = oneLine(detailWord(item.model) + " · " + item.model.cwd);
         dragAgent = item.model.agent;
         dragCategory = item.model.category;
         dragSize = Qt.size(item.width, item.height);
@@ -2761,7 +2783,7 @@ FocusScope {
             // What a screen reader says of the row: the words of its lines
             // and the signs that are drawn, not the picture.
             Accessible.role: Accessible.ListItem
-            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.stateWord(model.state), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
+            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.detailWord(model), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
             Accessible.selectable: true
             Accessible.selected: isCursor
             // A row is as high as its text needs and not lower than the row of
@@ -3044,7 +3066,7 @@ FocusScope {
                     elide: Text.ElideMiddle
                     color: row.isWaiting ? Roost.theme.attention : Roost.theme.textSecondary
                     font: Roost.theme.smallFont
-                    text: row.isHeader ? "" : root.oneLine(root.stateWord(row.model.state) + " · " + row.model.cwd)
+                    text: row.isHeader ? "" : root.oneLine(root.detailWord(row.model) + " · " + row.model.cwd)
                 }
             }
 

@@ -24,6 +24,9 @@ struct SessionEntry {
     QString State;
     QString Cwd;
     qint64 StartedAt = 0;
+    // When roostd saw the session start waiting, ms since the epoch; 0 if it
+    // did not say.
+    qint64 WaitingSince = 0;
     // "" is uncategorized.
     QString Category;
     // Shown as unread: already not working and not opened. Drives the Unread
@@ -70,6 +73,7 @@ struct Row {
     QString State;
     QString Cwd;
     qint64 StartedAt = 0;
+    qint64 WaitingSince = 0;
     bool Unread = false;
     bool IsOpen = false;
     bool Archived = false;
@@ -106,6 +110,12 @@ QString TitleOf(const SessionEntry& session);
 // The word of the state that the row shows: "waiting" for "blocked" and
 // "needs_input", else the state itself (SessionsPanel.stateWord).
 QString StateWord(const QString& state);
+
+// How long a session has waited, as the second line of its row says it:
+// "waiting < 1 min", "waiting 12 min", "waiting 2 h" (the unit is floored, no
+// days). A `sinceMs` after `nowMs` (clock skew) reads as under a minute; a
+// `sinceMs` of 0 (unknown) is the bare "waiting".
+QString WaitingText(qint64 sinceMs, qint64 nowMs);
 
 // The words of a search text, lower-cased; none for an empty text.
 QStringList QueryWords(const QString& query);
