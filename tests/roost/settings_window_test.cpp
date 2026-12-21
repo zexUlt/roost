@@ -5904,9 +5904,14 @@ private slots:
 
         QVERIFY(AnswerLimits(LimitsResult("on", true)));
         Click(*window, action);
-        QTRY_VERIFY_WITH_TIMEOUT(!window->Find("chatLimitsError")->isVisible(),
-                                 TIMEOUT_MS);
-        QCOMPARE(testing::ChatCalls(ClaudeDir(), "limitsRelay").size(), 3);
+        // The click clears the footer before the call reaches the backend:
+        // the answer (the new state) is what says the call was made.
+        QTRY_COMPARE_WITH_TIMEOUT(action->property("text"),
+                                  QVariant("Turn Off"), TIMEOUT_MS);
+        QVERIFY(!window->Find("chatLimitsError")->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            testing::ChatCalls(ClaudeDir(), "limitsRelay").size(), 3,
+            TIMEOUT_MS);
     }
 
     static QJsonObject LimitsInvalidJson() {
