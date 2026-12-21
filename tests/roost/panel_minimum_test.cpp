@@ -12,6 +12,7 @@
 #include <QQmlExtensionPlugin>
 #include <QSaveFile>
 #include <QTest>
+#include <algorithm>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -560,9 +561,11 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 200.0, TIMEOUT_MS);
         // The window is 960 px wide, the three dividers take
         // 3: the room for the list is 92, short of its minimum, and the last
-        // child gives up the rest.
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 557.0 - ListMinimum(),
-                                  TIMEOUT_MS);
+        // child gives up the rest, but not below its own minimum (the second
+        // list has the same one: the header with its two buttons).
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Wide("list2"), std::max(557.0 - ListMinimum(), ListMinimum()),
+            TIMEOUT_MS);
     }
 
     // Every slot lies inside the window.
