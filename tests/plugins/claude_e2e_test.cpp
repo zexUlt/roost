@@ -54,20 +54,20 @@ const QRegularExpression ANSWERED_ONCE(
 
 // The sessions of agents.json as roostd lists them: the states mapped
 // (needs_input and blocked to blocked, done with busy to working), a session
-// without a name titled by its id.
+// without a name titled by its id, activeAt the start (no transcript).
 constexpr const char* EXPECTED_SESSIONS = R"json([
   {"agent": "claude", "id": "bg-0a1b2c3d", "state": "working",
    "title": "Fix the flaky test", "agentTitle": "Fix the flaky test", "cwd": "/work/alpha",
-   "startedAt": 1790150000000},
+   "startedAt": 1790150000000, "activeAt": 1790150000000},
   {"agent": "claude", "id": "bg-1b2c3d4e", "state": "blocked",
    "title": "Review the PR", "agentTitle": "Review the PR", "cwd": "/work/beta",
-   "startedAt": 1790150100000},
+   "startedAt": 1790150100000, "activeAt": 1790150100000},
   {"agent": "claude", "id": "bg-2c3d4e5f", "state": "done",
    "title": "bg-2c3d4e5f", "agentTitle": "bg-2c3d4e5f", "cwd": "/work/gamma",
-   "startedAt": 1790150200000},
+   "startedAt": 1790150200000, "activeAt": 1790150200000},
   {"agent": "claude", "id": "bg-3d4e5f60", "state": "working",
    "title": "Answer a question", "agentTitle": "Answer a question", "cwd": "/work/delta",
-   "startedAt": 1790150300000}
+   "startedAt": 1790150300000, "activeAt": 1790150300000}
 ])json";
 
 // A fake `claude`, steered by the files next to it: agents.json is what
@@ -272,6 +272,9 @@ private:
         if (fakeClaude) {
             environment.insert("PATH", Dir_->filePath("bin") + u':' +
                                            environment.value("PATH"));
+            // Never the real transcripts: the adapter looks for one per
+            // session (activeAt), and the fake's sessions have none.
+            environment.insert("CLAUDE_CONFIG_DIR", Dir_->filePath("claude"));
         }
         Daemon_ = std::make_unique<QProcess>();
         Daemon_->setProcessEnvironment(environment);

@@ -316,6 +316,7 @@ private slots:
         QCOMPARE(first.value("cwd"), QJsonValue(WorkDirectory()));
         QCOMPARE(first.value("state"), QJsonValue("idle"));
         QCOMPARE(first.value("startedAt").toInteger(), 1'730'831'111'000LL);
+        QCOMPARE(first.value("activeAt").toInteger(), 1'730'831'111'000LL);
         QCOMPARE(rows.last().toObject().value("id"), QJsonValue("old"));
 
         const auto attached =

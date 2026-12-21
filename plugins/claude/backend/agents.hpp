@@ -21,6 +21,10 @@ struct Session {
     QString State;
     // Milliseconds since the epoch; 0 when unknown.
     qint64 StartedAt = 0;
+    // When the session was last active, milliseconds since the epoch: the
+    // mtime of its transcript (the adapter sets it, see Adapter::AddActivity),
+    // else StartedAt; 0 when neither is known.
+    qint64 ActiveAt = 0;
     // What a blocked, done or failed session waits for or did, from its
     // state.json (see ReadDetail); empty if unknown.
     QString Detail;
@@ -38,12 +42,13 @@ struct Session {
         return Id == other.Id && Title == other.Title &&
                WorkingDirectory == other.WorkingDirectory &&
                State == other.State && StartedAt == other.StartedAt &&
-               Detail == other.Detail && Prs == other.Prs;
+               ActiveAt == other.ActiveAt && Detail == other.Detail &&
+               Prs == other.Prs;
     }
 };
 
-// {id, state, title, cwd, startedAt?, detail?, prs?}, as agent.listSessions
-// answers.
+// {id, state, title, cwd, startedAt?, activeAt?, detail?, prs?}, as
+// agent.listSessions answers.
 QJsonObject ToJson(const Session& session);
 
 // The line of ~/.claude/jobs/<id>/state.json (jobsDir/<id>/state.json) that

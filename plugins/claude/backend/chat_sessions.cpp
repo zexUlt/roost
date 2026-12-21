@@ -772,28 +772,8 @@ void ChatSessions::FindTranscript(Chat& chat) {
     if (!chat.Path.isEmpty() && QFile::exists(chat.Path)) {
         return;
     }
-    chat.Path.clear();
     chat.Queued = {};
-    if (!IsTranscriptId(chat.TranscriptId)) {
-        return;
-    }
-    const QString name = chat.TranscriptId + QStringLiteral(".jsonl");
-    const QString projects = ConfigDirectory() + QStringLiteral("/projects");
-    const QString guess =
-        projects + u'/' + MungedDirectory(chat.Cwd) + u'/' + name;
-    if (QFile::exists(guess)) {
-        chat.Path = guess;
-        return;
-    }
-    const QDir directory(projects);
-    for (const QString& entry :
-         directory.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        const QString candidate = directory.filePath(entry) + u'/' + name;
-        if (QFile::exists(candidate)) {
-            chat.Path = candidate;
-            return;
-        }
-    }
+    chat.Path = FindTranscriptFile(chat.Cwd, chat.TranscriptId, true);
 }
 
 // True if the file is another one than at the last look and the chat was

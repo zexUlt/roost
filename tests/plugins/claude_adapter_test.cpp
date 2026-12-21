@@ -2,6 +2,7 @@
 // real claude-adapter binary over stdio with a fake `claude` first on PATH.
 // With ROOST_REAL_CLAUDE=1 it also lists the sessions of the real one.
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -152,6 +153,8 @@ private:
         QProcessEnvironment environment =
             QProcessEnvironment::systemEnvironment();
         environment.insert("HOME", Dir_->filePath("home"));
+        // The adapter looks for transcripts in $CLAUDE_CONFIG_DIR first.
+        environment.remove("CLAUDE_CONFIG_DIR");
         if (claude == EClaude::Fake) {
             environment.insert("PATH", Dir_->filePath("bin") + u':' +
                                            environment.value("PATH"));
@@ -319,6 +322,7 @@ private slots:
              .WorkingDirectory = "/work/alpha",
              .State = "working",
              .StartedAt = 1790150000000,
+             .ActiveAt = 1790150000000,
              .Detail = "",
              .Prs = {},
              .TranscriptId = {},
@@ -329,6 +333,7 @@ private slots:
              .WorkingDirectory = "/work/beta",
              .State = "blocked",
              .StartedAt = 1790150100000,
+             .ActiveAt = 1790150100000,
              .Detail = "",
              .Prs = {},
              .TranscriptId = {},
@@ -340,6 +345,7 @@ private slots:
              .WorkingDirectory = "/work/gamma",
              .State = "done",
              .StartedAt = 1790150200000,
+             .ActiveAt = 1790150200000,
              .Detail = "",
              .Prs = {},
              .TranscriptId = {},
@@ -351,6 +357,7 @@ private slots:
              .WorkingDirectory = "/work/delta",
              .State = "working",
              .StartedAt = 1790150300000,
+             .ActiveAt = 1790150300000,
              .Detail = "",
              .Prs = {},
              .TranscriptId = {},
@@ -908,6 +915,59 @@ private slots:
                 return false;
             }(),
             TIMEOUT_MS);
+    }
+
+    // A transcript as Claude Code keeps it, projects/<folder>/<id>.jsonl in the
+    // config directory (HOME/.claude here), with the mtime the test says.
+    void PutTranscript(const QString& folder, const QString& id,
+                       qint64 mtimeMs) {
+        QVERIFY(QDir(Dir_->path()).mkpath("home/.claude/projects/" + folder));
+        QFile file(Dir_->filePath("home/.claude/projects/" + folder + "/" + id +
+                                  ".jsonl"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(file.write("{}\n") > 0 && file.flush());
+        QVERIFY(file.setFileTime(QDateTime::fromMSecsSinceEpoch(mtimeMs),
+                                 QFileDevice::FileModificationTime));
+        file.close();
+    }
+
+    static QJsonObject Started(const QString& id, const QString& cwd,
+                               qint64 startedAt) {
+        QJsonObject entry = Entry(id, "working");
+        entry.insert("cwd", cwd);
+        entry.insert("startedAt", startedAt);
+        entry.insert("sessionId", "tr-" + id);
+        return entry;
+    }
+
+    // activeAt of a row is the mtime of its transcript, else its startedAt.
+    // The transcript is found in the folder of its cwd, else in another folder
+    // of projects/; a new mtime is in the next listing.
+    void ActiveAtIsTheMtimeOfTheTranscriptElseStartedAt() {
+        constexpr qint64 started = 1790150000000;
+        constexpr qint64 first = 1790160000000;
+        constexpr qint64 second = 1790170000000;
+        constexpr qint64 elsewhere = 1790180000000;
+        Put("agents.json", Agents({Started("a", "/work/alpha", started),
+                                   Started("b", "/work/beta", started + 1),
+                                   Started("c", "/work/gamma", started + 2)}));
+        PutTranscript("-work-alpha", "tr-a", first);
+        // b has no transcript; c's is in a folder that is not its cwd's.
+        PutTranscript("-somewhere-else", "tr-c", elsewhere);
+        StartAdapter();
+        QVERIFY(ListSessions().isArray());
+        QCOMPARE(Row("a").value("activeAt").toInteger(), first);
+        QCOMPARE(Row("b").value("activeAt").toInteger(), started + 1);
+        QCOMPARE(Row("c").value("activeAt").toInteger(), elsewhere);
+        QCOMPARE(Row("a").value("startedAt").toInteger(), started);
+
+        PutTranscript("-work-alpha", "tr-a", second);
+        QTRY_COMPARE_WITH_TIMEOUT(Row("a").value("activeAt").toInteger(),
+                                  second, TIMEOUT_MS);
+        // A transcript that appears later is taken in the next listing.
+        PutTranscript("-work-beta", "tr-b", second + 1);
+        QTRY_COMPARE_WITH_TIMEOUT(Row("b").value("activeAt").toInteger(),
+                                  second + 1, TIMEOUT_MS);
     }
 
     // A state.json that cannot be parsed after the pull requests were listed

@@ -160,6 +160,7 @@ private:
         environment.insert(
             "PATH", Dir_->filePath("bin") + u':' + environment.value("PATH"));
         environment.insert("HOME", Dir_->filePath("home"));
+        environment.remove("CLAUDE_CONFIG_DIR");
         Adapter_ = std::make_unique<QProcess>();
         Adapter_->setProcessEnvironment(environment);
         Adapter_->setProcessChannelMode(QProcess::ForwardedErrorChannel);

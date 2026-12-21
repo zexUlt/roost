@@ -26,6 +26,12 @@ inline constexpr std::array<std::string_view, 14> FILE_EXTENSIONS{
 QString MungedDirectory(const QString& cwd);
 bool IsTranscriptId(const QString& text);
 
+// The transcript <config>/projects/<munged cwd>/<id>.jsonl of a session, where
+// <config> is $CLAUDE_CONFIG_DIR or ~/.claude. With `scan`, a miss there also
+// looks in every other folder of projects/. Empty if there is none or `id` is
+// no transcript id.
+QString FindTranscriptFile(const QString& cwd, const QString& id, bool scan);
+
 struct SessionFile {
     QString Path;
     // Milliseconds since the epoch.
