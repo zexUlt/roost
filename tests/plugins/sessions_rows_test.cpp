@@ -383,9 +383,9 @@ void SessionsRowsTest::
 }
 
 void SessionsRowsTest::TheWaitingTextFloorsTheMinutesThenTheHours() {
-    constexpr qint64 SINCE = 1'700'000'000'000;
+    constexpr qint64 since = 1'700'000'000'000;
     const auto text = [&](qint64 afterMs) {
-        return WaitingText(SINCE, SINCE + afterMs);
+        return WaitingText(since, since + afterMs);
     };
     QCOMPARE(text(0), QStringLiteral("waiting < 1 min"));
     QCOMPARE(text(59'000), QStringLiteral("waiting < 1 min"));
@@ -398,7 +398,7 @@ void SessionsRowsTest::TheWaitingTextFloorsTheMinutesThenTheHours() {
     // A stamp after the clock (skew) is under a minute, not negative.
     QCOMPARE(text(-5'000), QStringLiteral("waiting < 1 min"));
     // No stamp: the bare word, as before.
-    QCOMPARE(WaitingText(0, SINCE), QStringLiteral("waiting"));
+    QCOMPARE(WaitingText(0, since), QStringLiteral("waiting"));
 }
 
 void SessionsRowsTest::TheWaitingRowCarriesTheStamp() {

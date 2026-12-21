@@ -10,6 +10,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -47,7 +48,7 @@ const QByteArray DARK_THEME = R"({
     "accent": "#7fb0ff", "accentTint": "#1c2f4d",
     "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
     "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
-    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "error": "#ff7b80", "attention": "#e0b36a", "canvas": "#11161c", "surface": "#1a2129",
     "line": "#2b3540", "selectedBackground": "#1c2f4d",
     "focus": "#7fb0ff", "primary": "#3d78d8",
     "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
@@ -182,6 +183,57 @@ private slots:
         QCOMPARE(timer->property("interval").toInt(), 60'000);
         QVERIFY(timer->property("repeat").toBool());
         QVERIFY(timer->property("running").toBool());
+
+        // The shot of the timer moves the clock and the text follows.
+        PIN_LIST_CLOCK(BETA, 12 * MINUTE_MS);
+        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /work/beta"));
+        QVERIFY(panel->setProperty("nowMs", 0.0));
+        QVERIFY(QMetaObject::invokeMethod(timer, "triggered"));
+        QTRY_VERIFY_WITH_TIMEOUT(panel->property("nowMs").toDouble() > 0,
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(DetailOf(BETA),
+                                  QString("waiting < 1 min · /work/beta"),
+                                  TIMEOUT_MS);
+    }
+
+    // The wait starts from its stamp, not from the phase of the minute timer:
+    // a session that begins to wait moves the clock to now.
+    void ANewStampMovesTheClockToNow() {
+        FailOnWarnings();
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* panel = PanelOf(LIST);
+        QVERIFY(panel != nullptr);
+        QObject* timer = panel->findChild<QObject*>("sessionsMinuteTimer");
+        QVERIFY(timer != nullptr);
+        QVERIFY(timer->setProperty("running", false));
+        QVERIFY(panel->setProperty("nowMs", 0.0));
+        // ALPHA begins to wait: roostd stamps it.
+        QSaveFile file(AgentsPath());
+        QJsonArray rows;
+        for (const auto& [id, cwd, state] :
+             {std::tuple{ALPHA, "/work/alpha", "blocked"},
+              std::tuple{BETA, "/work/beta", "blocked"}}) {
+            rows.append(QJsonObject{{"id", id},
+                                    {"cwd", cwd},
+                                    {"kind", "background"},
+                                    {"state", state}});
+        }
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(QJsonDocument(rows).toJson()) > 0);
+        QVERIFY(file.commit());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Role(ViewRow(static_cast<int>(Ids().indexOf(ALPHA))),
+                 "waitingSince")
+                    .toLongLong() > 0,
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->property("nowMs").toDouble() > 0,
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(DetailOf(ALPHA),
+                                  QString("waiting < 1 min · /work/alpha"),
+                                  TIMEOUT_MS);
     }
 
     void TheWaitingRowIsDrawnInTheLightAndTheDarkTheme_data() {
@@ -190,9 +242,8 @@ private slots:
         QTest::newRow("dark") << true;
     }
 
-    // The three words of the line and the narrowest list, for a person to look
-    // at (ROOST_TEST_SNAPSHOTS names the directory): the text keeps clear of
-    // the signs of the row.
+    // The three words of the line, for a person to look at
+    // (ROOST_TEST_SNAPSHOTS names the directory).
     void TheWaitingRowIsDrawnInTheLightAndTheDarkTheme() {
         QFETCH(bool, dark);
         FailOnWarnings();
@@ -222,9 +273,53 @@ private slots:
             QCOMPARE(DetailOf(BETA), word);
             QVERIFY(SaveSnapshot(Window(), theme + "-" + step));
         }
+    }
 
-        // The narrowest list: the line is cut in the middle, and the unread
-        // dot and the other signs stay clear of it.
+    void TheNarrowestListCutsTheFolderNotTheTime_data() {
+        TheWaitingRowIsDrawnInTheLightAndTheDarkTheme_data();
+    }
+
+    // The narrowest list, a long folder and an unread session: the cut is in
+    // the folder, `12 min` stays whole, and the unread dot keeps clear of the
+    // line.
+    void TheNarrowestListCutsTheFolderNotTheTime() {
+        QFETCH(bool, dark);
+        FailOnWarnings();
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(UseDarkTheme(themeFile));
+        }
+        const QString cwd =
+            "/work/a-long-folder/of-the-monorepo/with/deep/nesting/beta";
+        Boot(1, FAKE_CLAUDE, false, [this, &cwd] {
+            QSaveFile agents(AgentsPath());
+            QSaveFile document(Dir_->filePath("config/sessions.json"));
+            const QJsonArray rows{QJsonObject{{"id", BETA},
+                                              {"name", "Review the PR"},
+                                              {"cwd", cwd},
+                                              {"kind", "background"},
+                                              {"state", "blocked"},
+                                              {"status", "idle"}}};
+            return QDir().mkpath(Dir_->filePath("config")) &&
+                   agents.open(QIODevice::WriteOnly) &&
+                   agents.write(QJsonDocument(rows).toJson()) > 0 &&
+                   agents.commit() && document.open(QIODevice::WriteOnly) &&
+                   document.write(
+                       QJsonDocument(
+                           QJsonObject{
+                               {"version", 1},
+                               {"unread", QJsonArray{"claude/" + BETA}}})
+                           .toJson()) > 0 &&
+                   document.commit();
+        });
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (dark) {
+            const QFuture<rpc::Result> set = Api_->Store().Set(
+                QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
         for (int i = 0; i < 30; ++i) {
             PressListCommand(Qt::Key_Comma);
         }
@@ -232,16 +327,32 @@ private slots:
                                   Slot(LIST)->property("minimumWidth").toInt(),
                                   TIMEOUT_MS);
         PIN_LIST_CLOCK(BETA, 12 * MINUTE_MS + 5'000);
-        QQuickItem* detail = RowItem(static_cast<int>(Ids().indexOf(BETA)))
-                                 ->findChild<QQuickItem*>("sessionDetail");
-        QVERIFY(detail != nullptr);
-        QVERIFY(detail->width() > 0);
-        QVERIFY(detail
-                    ->mapToItem(RowItem(static_cast<int>(Ids().indexOf(BETA))),
-                                QPointF(detail->width(), 0))
-                    .x() <=
-                RowItem(static_cast<int>(Ids().indexOf(BETA)))->width());
-        QVERIFY(SaveSnapshot(Window(), theme + "-narrow"));
+        QQuickItem* row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = RowItem(static_cast<int>(Ids().indexOf(BETA)))) != nullptr,
+            TIMEOUT_MS);
+        if (row == nullptr) {
+            return;
+        }
+        QQuickItem* detail = row->findChild<QQuickItem*>("sessionDetail");
+        QQuickItem* dot = row->findChild<QQuickItem*>("unreadDot");
+        QVERIFY(detail != nullptr && dot != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(dot->isVisible() && detail->width() > 0,
+                                 TIMEOUT_MS);
+        QVERIFY(detail->property("truncated").toBool());
+        // What the label shows: the time is in it whole.
+        const QString shown =
+            QFontMetricsF(detail->property("font").value<QFont>())
+                .elidedText(detail->property("text").toString(),
+                            static_cast<Qt::TextElideMode>(
+                                detail->property("elide").toInt()),
+                            detail->width());
+        QVERIFY2(shown.startsWith("waiting 12 min"), qPrintable(shown));
+        // The dot is to the right of the line.
+        QVERIFY(detail->mapToItem(row, QPointF(detail->width(), 0)).x() <=
+                dot->x());
+        QVERIFY(SaveSnapshot(Window(),
+                             (dark ? "dark" : "light") + QString("-narrow")));
     }
 };
 

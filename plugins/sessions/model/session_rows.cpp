@@ -57,7 +57,7 @@ QString WaitingText(qint64 sinceMs, qint64 nowMs) {
     if (sinceMs <= 0) {
         return QStringLiteral("waiting");
     }
-    const qint64 minutes = std::max<qint64>(0, nowMs - sinceMs) / 60000;
+    const qint64 minutes = (nowMs - sinceMs) / 60000;
     if (minutes < 1) {
         return QStringLiteral("waiting < 1 min");
     }

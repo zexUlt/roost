@@ -553,7 +553,8 @@ FocusScope {
     // The sessions of this list that have every word of `text` (as the search
     // of the list does), for the palette of the window: [{agent, id, title,
     // cwd, state}] as a row of the list shows them (the name the user gave,
-    // else the agent's; the state word of the second line; one line each),
+    // else the agent's; the state word, `waiting` without the time; one line
+    // each),
     // in the order of the list's source, of the archive view the list is in.
     // The palette opens one through `openSession`.
     function searchSessions(text) {
@@ -2740,6 +2741,14 @@ FocusScope {
             readonly property string pullsKey: isHeader ? "" : model.agent + "/" + model.id
             readonly property var pull: isHeader ? null : pullsFeed.summary(pullsKey)
             readonly property bool isUnread: !isHeader && model.unread
+            // A new stamp of the wait: the clock of the rows starts from it,
+            // not from the phase of the minute timer.
+            readonly property double waitingStamp: isHeader ? 0 : (model.waitingSince || 0)
+            onWaitingStampChanged: {
+                if (waitingStamp > 0) {
+                    root.nowMs = Date.now();
+                }
+            }
             // The title is being edited in this row (`e`, the pencil).
             readonly property bool isRenaming: !isHeader && root.promptKind === "rename" && root.isSame(root.promptRef, {
                 "agent": model.agent,
