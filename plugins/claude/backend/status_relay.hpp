@@ -5,6 +5,7 @@
 #include <expected>
 #include <functional>
 #include <optional>
+#include <utility>
 
 // The relay of the status line of Claude Code (ADR 017): the `statusLine`
 // command of the person is wrapped so that its input is also copied to a file,
@@ -44,7 +45,16 @@ struct RelayState {
         return On == other.On && HasCommand == other.HasCommand;
     }
 };
-using RelayResult = std::expected<RelayState, QString>;
+// Why a call failed: `Message` names the file. `InvalidJson`: settings.json
+// does not parse, the one failure that only the person's edit mends.
+struct RelayError {
+    // NOLINTNEXTLINE(google-explicit-constructor): a message is an error.
+    RelayError(QString message, bool invalidJson = false)
+        : Message(std::move(message)), InvalidJson(invalidJson) {}
+    QString Message;
+    bool InvalidJson = false;
+};
+using RelayResult = std::expected<RelayState, RelayError>;
 
 // `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`.
 QString UserSettingsPath();

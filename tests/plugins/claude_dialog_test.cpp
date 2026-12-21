@@ -1176,6 +1176,32 @@ private slots:
         QVERIFY(!unknown.contains("result"));
     }
 
+    // The reasons of a refusal that the window acts on are in `error.data`,
+    // not in the words: a file that is not JSON, and one that is not.
+    void TheLimitsRelayNamesABrokenFileInTheDataOfTheError() {
+        QVERIFY(StartBackend());
+        WriteFile(Path("config/settings.json"), "{\n  \"model\": ");
+        const QJsonObject broken = Backend_
+                                       .Run("claude.chat.limitsRelay",
+                                            QJsonObject{{"action", "status"}})
+                                       .value("error")
+                                       .toObject();
+        QCOMPARE(broken.value("data").toObject(),
+                 (QJsonObject{{"reason", "invalidJson"}}));
+        QVERIFY(broken.value("message").toString().contains("not valid JSON"));
+        WriteFile(Path("config/settings.json"),
+                  "{\"statusLine\": {\"type\": \"static\"}}");
+        const QJsonObject refused = Backend_
+                                        .Run("claude.chat.limitsRelay",
+                                             QJsonObject{{"action", "status"}})
+                                        .value("error")
+                                        .toObject();
+        QVERIFY(!refused.value("data").toObject().contains("reason"));
+        QVERIFY(refused.value("message").toString().contains(
+            "is not a command; change it by hand or remove it, then Check "
+            "Again"));
+    }
+
     // A path with a newline in it is still a JSON string that a strict parser
     // reads back whole.
     void AHookPathWithANewlineWritesValidJson() {
