@@ -25,6 +25,7 @@
 #include <QTest>
 
 #include <memory>
+#include <optional>
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
@@ -32,9 +33,12 @@
 #include "helpers/announcements.hpp"
 #include "helpers/refusing_server.hpp"
 #include "helpers/roostd_process.hpp"
+#include "helpers/scoped_env.hpp"
+#include "helpers/snapshot.hpp"
 #include "helpers/warning_filter.hpp"
 #include "helpers/window_teardown.hpp"
 #include "qml_api/roost_singleton.hpp"
+#include "qml_api/theme.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/plugin_loader.hpp"
 #include "roost/shell.hpp"
@@ -88,6 +92,27 @@ Item {
     property var second: null
 }
 )";
+
+// The dark theme for the pictures: the test theme lays these tokens over the
+// default ones.
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "promptBackground": "#1c2f4d", "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
 
 // A panel that has none of the properties its manifest declares.
 const QByteArray BARE_PANEL = "import QtQuick\nItem {}\n";
@@ -325,11 +350,32 @@ private slots:
             QVERIFY(Placeholder(type)->isVisible());
             QCOMPARE(Placeholder(type)->property("text").toString(),
                      QString("waiting for roostd"));
+            // The header keeps its place, with no title and no buttons, even
+            // with its menu open (the buttons show on that).
+            QQuickItem* const header = HeaderOf(Slot(type));
+            if (header == nullptr) {
+                QFAIL("no header");
+                return;
+            }
+            QVERIFY(header->isVisible());
+            QVERIFY(header->height() > 0);
+            QVERIFY(TitleIn(header).isEmpty());
+            QVERIFY(Slot(type)->setProperty("headerMenuOpen", true));
+            for (const char* name : {"panelClose", "panelMenuButton"}) {
+                auto* const button = header->findChild<QQuickItem*>(name);
+                if (button == nullptr) {
+                    QFAIL("no button");
+                    return;
+                }
+                QVERIFY(!button->isVisible());
+            }
         }
         auto* banner = Root()->findChild<QQuickItem*>("connectionBanner");
         QVERIFY(banner != nullptr);
         QVERIFY(banner->isVisible());
         QVERIFY(Problems().isEmpty());
+        QVERIFY(roost::testing::SaveSnapshot(
+            qobject_cast<QQuickWindow*>(Root()), "waiting"));
     }
 
     void TheListSelectionReachesTheTerminalAndSurvivesAReloadOfTheList() {
@@ -592,6 +638,143 @@ private slots:
         QCOMPARE(ErrorOf(TERMINAL), QString("no panel terminal.view"));
         QCOMPARE(Placeholder(TERMINAL)->property("text").toString(),
                  QString("no panel terminal.view"));
+    }
+
+    // The header of the slot (PanelHeader), with the title it shows.
+    static QQuickItem* HeaderOf(QQuickItem* slot) {
+        return slot == nullptr ? nullptr
+                               : slot->findChild<QQuickItem*>("panelHeader");
+    }
+
+    static QString TitleIn(QQuickItem* header) {
+        QQuickItem* const title =
+            header == nullptr
+                ? nullptr
+                : header->findChild<QQuickItem*>("panelHeaderTitle");
+        return title == nullptr ? QString()
+                                : title->property("text").toString();
+    }
+
+    // A panel with no `panelTitle` (a bare Item, no inputs declared) has the
+    // header all the same: the instance id for a title, and the close button;
+    // so has the placeholder of a panel that is not there. The body starts
+    // under it.
+    void APanelWithoutATitleHasTheHeaderWithTheInstanceId_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void APanelWithoutATitleHasTheHeaderWithTheInstanceId() {
+        QFETCH(bool, dark);
+        std::optional<roost::testing::ScopedEnv> themeFile;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        if (dark) {
+            QFile file(dir.filePath("dark-theme.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(DARK_THEME);
+            file.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              dir.filePath("dark-theme.json").toUtf8());
+        }
+        // The list is the bare panel, with no input and no output declared
+        // (no links button, no problem of a link); the terminal is absent.
+        QVERIFY(Daemon_->AddQmlPlugin("sessions", {ListEntry(QJsonObject())},
+                                      {{"list.qml", BARE_PANEL}}));
+        QVERIFY(Boot());
+        QTRY_VERIFY_WITH_TIMEOUT(Settled() && PanelOf(LIST) != nullptr,
+                                 TIMEOUT_MS);
+        if (dark) {
+            QCOMPARE(Singleton_->theme()->follow({{"theme", "test"}}),
+                     QString("test"));
+        }
+        QQuickItem* const slot = Slot(LIST);
+        const QString instance = slot->property("instanceId").toString();
+        QVERIFY(!instance.isEmpty());
+        QVERIFY(PanelOf(LIST)->property("panelTitle").toString().isEmpty());
+        QQuickItem* const header = HeaderOf(slot);
+        if (header == nullptr) {
+            QFAIL("no header");
+            return;
+        }
+        QVERIFY(header->isVisible());
+        QVERIFY(header->height() >= 76);
+        QCOMPARE(TitleIn(header), instance);
+        QVERIFY(header->findChild<QQuickItem*>("panelClose") != nullptr);
+        // No inputs declared: no links button.
+        QVERIFY(!header->findChild<QQuickItem*>("panelLinks")->isVisible());
+        QVERIFY(Problems().isEmpty());
+        QCOMPARE(PanelOf(LIST)->mapToItem(slot, QPointF(0, 0)).y(),
+                 header->height());
+        QVERIFY(roost::testing::SaveSnapshot(
+            qobject_cast<QQuickWindow*>(Root()), dark ? "dark" : "light"));
+    }
+
+    // At a large font the placeholder keeps the header whole and its text
+    // under it.
+    void ThePlaceholderAtALargeFontStaysUnderTheHeader() {
+        QVERIFY(Daemon_->AddQmlPlugin("sessions", {ListEntry()},
+                                      {{"list.qml", ListPanel()}}));
+        QVERIFY(Boot());
+        QTRY_VERIFY_WITH_TIMEOUT(Settled() && PanelOf(LIST) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* const slot = Slot(TERMINAL);
+        QQuickItem* const header = HeaderOf(slot);
+        QVERIFY(header != nullptr);
+        QQuickItem* const text = Placeholder(TERMINAL);
+        const QFont before = text->property("font").value<QFont>();
+        Singleton_->theme()->followFonts({{"uiFontSize", 26}});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            text->property("font").value<QFont>() != before, TIMEOUT_MS);
+        QCOMPARE(TitleIn(header), slot->property("instanceId").toString());
+        QVERIFY(text->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            text->mapToItem(slot, QPointF(0, 0)).y() >= header->height(),
+            TIMEOUT_MS);
+        QVERIFY(text->mapRectToItem(slot,
+                                    QRectF(0, 0, text->width(), text->height()))
+                    .bottom() <= slot->height());
+        QVERIFY(roost::testing::SaveSnapshot(
+            qobject_cast<QQuickWindow*>(Root()), "uiFontSize-26"));
+    }
+
+    // An empty `panelTitle` is no title: the instance id shows.
+    void AnEmptyPanelTitleShowsTheInstanceId() {
+        QVERIFY(BootPlugins(
+            ListEntry(), ListPanel(), TerminalEntry(QJsonObject()),
+            "import QtQuick\nItem { property string panelTitle: \"\" }\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(BothPanelsShown(), TIMEOUT_MS);
+        QQuickItem* const slot = Slot(TERMINAL);
+        const QString instance = slot->property("instanceId").toString();
+        QVERIFY(!instance.isEmpty());
+        QCOMPARE(TitleIn(HeaderOf(slot)), instance);
+    }
+
+    void ThePlaceholderHasTheHeaderWithTheInstanceId() {
+        QVERIFY(Daemon_->AddQmlPlugin("sessions", {ListEntry()},
+                                      {{"list.qml", ListPanel()}}));
+        QVERIFY(Boot());
+        QTRY_VERIFY_WITH_TIMEOUT(Settled() && PanelOf(LIST) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* const slot = Slot(TERMINAL);
+        QVERIFY(slot != nullptr && PanelOf(TERMINAL) == nullptr);
+        const QString instance = slot->property("instanceId").toString();
+        QVERIFY(!instance.isEmpty());
+        QQuickItem* const header = HeaderOf(slot);
+        QVERIFY(header != nullptr && header->isVisible());
+        QCOMPARE(TitleIn(header), instance);
+        QVERIFY(header->findChild<QQuickItem*>("panelClose") != nullptr);
+        // Not the wait for roostd: the buttons show with the menu open.
+        QVERIFY(slot->setProperty("headerMenuOpen", true));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            header->findChild<QQuickItem*>("panelClose")->isVisible(),
+            TIMEOUT_MS);
+        // The text of the placeholder is under the header.
+        QVERIFY(Placeholder(TERMINAL)->mapToItem(slot, QPointF(0, 0)).y() >=
+                header->height());
+        QVERIFY(roost::testing::SaveSnapshot(
+            qobject_cast<QQuickWindow*>(Root()), "placeholder"));
     }
 
     void ADeclaredInputTheRootLacksIsAProblemAndTheLinkIsOff() {

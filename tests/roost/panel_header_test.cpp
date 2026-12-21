@@ -1,9 +1,10 @@
-// The header of a panel (design.md §6, PanelHeader.qml), on the artifacts
-// panel, the first to have one: it is shown for a panel with a `panelTitle`
-// only, has the panel's title, the panel body under it, the menu and the close
-// buttons that show on the pointer, the keyboard or the open menu, close the
-// panel without taking the keyboard and open the same menu as a right click.
-// In the real window against a real roostd.
+// The header of a panel (design.md §6, PanelHeader.qml): every panel has one,
+// with the panel's title (the instance id when it has none, the placeholder
+// of a panel that is not there too), the panel body under it, the menu and
+// the close buttons that show on the pointer, the keyboard or the open menu,
+// close the panel without taking the keyboard (the last panel's close is off)
+// and open the same menu as a right click. In the real window against a real
+// roostd.
 //
 // With ROOST_TEST_SNAPSHOTS set to a directory, a step saves a picture of the
 // window there, for a person to look at.
@@ -48,6 +49,15 @@ const QByteArray DARK_THEME = R"({
     "primaryText": "#ffffff", "terminalBackground": "#11161c",
     "terminalForeground": "#d6dde4"
 })";
+
+// The key of terminal.toggleShell: Cmd+T on macOS (Qt's Control), Ctrl+Shift+T
+// elsewhere.
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifiers TOGGLE_MODIFIERS =
+    Qt::ControlModifier | Qt::ShiftModifier;
+#endif
 }  // namespace
 
 class PanelHeaderTest : public LayoutWindow {
@@ -68,6 +78,28 @@ private:
     static QRectF SceneRect(QQuickItem* item) {
         return item->mapRectToScene(
             QRectF(0, 0, item->width(), item->height()));
+    }
+
+    // The writes of the layout to the store.
+    static int Writes(const QSignalSpy& spy) {
+        int count = 0;
+        for (const auto& call : spy) {
+            if (call.at(0).toString() == QLatin1String("layout")) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    // The write of this layout has come: the writes before it are all in.
+    static bool Wrote(const QSignalSpy& spy, const QJsonObject& layout) {
+        for (const auto& call : spy) {
+            if (call.at(0).toString() == QLatin1String("layout") &&
+                call.at(1).toJsonObject() == layout) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static LayoutNode Leaf(const QString& instance, const QString& panel) {
@@ -175,7 +207,8 @@ private:
 
     void BootArtifacts(bool dark = false,
                        const Layout& layout = ListAndArtifacts(),
-                       const QString& title = {}) {
+                       const QString& title = {},
+                       const QString& shownInstance = "artifacts") {
         if (dark) {
             QFile theme(Dir_->filePath("dark-theme.json"));
             QVERIFY(theme.open(QIODevice::WriteOnly));
@@ -200,11 +233,14 @@ private:
             QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
         }
         Shell_->SetLayout(layout);
-        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("artifacts") != nullptr &&
-                                     SlotByInstance("terminal") == nullptr &&
-                                     PanelByInstance("artifacts") != nullptr &&
-                                     SlotByInstance("artifacts")->width() > 0,
-                                 TIMEOUT_MS);
+        // The panel is up, or the slot says why it is not (a placeholder).
+        const auto shown = [&] {
+            QQuickItem* const slot = SlotByInstance(shownInstance);
+            return slot != nullptr && slot->width() > 0 &&
+                   (PanelByInstance(shownInstance) != nullptr ||
+                    !slot->property("error").toString().isEmpty());
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(shown(), TIMEOUT_MS);
     }
 
     // `name` among the children of the header of the panel; null if none.
@@ -462,6 +498,67 @@ private:
         QCOMPARE(slot->property("minimumWidth").toReal(), minimum);
     }
 
+    // The list, a second list and a terminal that the first list feeds.
+    static Layout ListsAndTerminal() {
+        Layout layout;
+        layout.Root = Pair("list", "terminal", 240);
+        LayoutNode second;
+        second.Instance = "list-2";
+        second.Panel = LIST;
+        layout.Root.Children.insert(layout.Root.Children.begin() + 1,
+                                    std::move(second));
+        layout.Root.Sizes = {LayoutSize::Px(240), LayoutSize::Px(240),
+                             LayoutSize::Rest()};
+        return layout;
+    }
+
+    // The window on `ListsAndTerminal`, the lists up and the terminal open.
+    void BootListsAndTerminal() {
+        BootArtifacts(false, ListsAndTerminal(), {}, "list-2");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list-2") != nullptr &&
+                                     PanelByInstance("terminal") != nullptr,
+                                 TIMEOUT_MS);
+    }
+
+    // The shell area open with a prompt on screen and the keyboard in it.
+    QQuickItem* OpenShellArea() {
+        QTest::keyClick(Window(), Qt::Key_T, TOGGLE_MODIFIERS);
+        QQuickItem* const area = Root()->findChild<QQuickItem*>("shellArea");
+        if (area == nullptr) {
+            return nullptr;
+        }
+        const auto terminal = [&] {
+            return area->findChild<TerminalItem*>("shellTerminal");
+        };
+        const bool up = QTest::qWaitFor(
+            [&] {
+                TerminalItem* const item = terminal();
+                const auto* pane =
+                    item == nullptr ? nullptr : item->findChild<SessionPane*>();
+                return area->property("open").toBool() &&
+                       area->property("running").toBool() && item != nullptr &&
+                       item->hasActiveFocus() && pane != nullptr &&
+                       Screen(pane->Session()).contains("$");
+            },
+            TIMEOUT_MS);
+        return up ? area : nullptr;
+    }
+
+    // The list and a panel of a type that nobody offers: its placeholder.
+    static Layout ListAndGhost() {
+        LayoutNode split;
+        split.Kind = ELayoutNodeKind::Split;
+        split.Horizontal = true;
+        split.Children = {Leaf("list", LIST), Leaf("ghost", "ghost.view")};
+        split.Sizes = {LayoutSize::Px(320), LayoutSize::Rest()};
+        Layout layout;
+        layout.Root = std::move(split);
+        return layout;
+    }
+
 private slots:
     void init() {
         Prepare();
@@ -481,10 +578,9 @@ private slots:
         Home_.reset();
     }
 
-    // A panel with a `panelTitle` has the header, with that title, and the
-    // body of the panel starts at its lower edge; a panel with none has no
-    // header and its body is the whole slot.
-    void TheHeaderIsShownForAPanelWithATitleOnly() {
+    // A panel has the header, with its title, and the body of the panel
+    // starts at its lower edge. The corner close of the card is gone.
+    void TheHeaderIsShownWithTheTitleOfThePanelAndTheBodyUnderIt() {
         BootArtifacts();
         if (QTest::currentTestFailed()) {
             return;
@@ -503,25 +599,17 @@ private slots:
         // The slot's minimum is the panel's and the header's.
         QCOMPARE(slot->property("minimumHeight").toReal(),
                  panel->property("minimumHeight").toReal() + header->height());
-        // The list has a `panelTitle` too: the header, and the body under it.
+        // So has the list: the header, and the body under it.
         QQuickItem* const list = SlotByInstance("list");
         QQuickItem* const listHeader =
             list->findChild<QQuickItem*>("panelHeader");
         QVERIFY(listHeader != nullptr && listHeader->isVisible());
         QCOMPARE(PanelByInstance("list")->mapToItem(list, QPointF(0, 0)).y(),
                  listHeader->height());
-        QQuickItem* const corner = [&]() -> QQuickItem* {
-            for (QQuickItem* item : slot->parentItem()->childItems()) {
-                if (item->objectName() == QLatin1String("panelClose")) {
-                    return item;
-                }
-            }
-            return nullptr;
-        }();
-        // The corner close of the card is not there where the header has one.
-        QVERIFY(corner != nullptr);
         QVERIFY(HoverOn("artifacts"));
-        QVERIFY(!corner->isVisible());
+        for (QQuickItem* item : slot->parentItem()->childItems()) {
+            QVERIFY(item->objectName() != QLatin1String("panelClose"));
+        }
     }
 
     // The header of the list: its title, the lists toggle before it and the
@@ -1215,6 +1303,232 @@ private slots:
         QVERIFY(
             SceneRect(InHeader("artifacts", "panelHeaderSubtitle")).bottom() <=
             SceneRect(header).bottom());
+    }
+
+    // The close of the header makes one write; the barrier edit after it is
+    // the second and the last.
+    void TheCloseMakesOneWrite() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(HoverOn("artifacts"));
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        Click(InHeader("artifacts", "panelClose"), Window());
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("artifacts") == nullptr,
+                                 TIMEOUT_MS);
+        const QVariantMap args{{"panel", LIST}};
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "edit", Q_ARG(QVariant, QStringLiteral("splitRight")),
+            Q_ARG(QVariant, args), Q_ARG(QVariant, QStringLiteral("list"))));
+        QTRY_COMPARE_WITH_TIMEOUT(SlotCount(), 3, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Wrote(spy, LayoutToJson(Shell_->CurrentLayout())), TIMEOUT_MS);
+        QCOMPARE(Writes(spy), 2);
+    }
+
+    void ACloseOfAPanelWithoutTheKeyboardLeavesTheKeyboardWhereItIs() {
+        BootListsAndTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenIn("list", "terminal", 0);
+        TerminalItem* const terminal = TerminalOf("terminal");
+        QVERIFY(terminal != nullptr);
+        terminal->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(HoverOn("list-2"));
+        Click(InHeader("list-2", "panelClose"), Window());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("pendingFocus").toString().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(!SlotByInstance("list")->hasActiveFocus());
+        // A key goes to the terminal, as it did before the click.
+        QTest::keyClick(Window(), 'w');
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ScreenOf("terminal").contains(QStringLiteral("total=1")),
+            TIMEOUT_MS);
+    }
+
+    void ACloseWithTheKeyboardInTheShellAreaLeavesItThere() {
+        BootListsAndTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenIn("list", "terminal", 0);
+        QQuickItem* const area = OpenShellArea();
+        QVERIFY(area != nullptr);
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QVERIFY(view->property("bottomFocused").toBool());
+        const QString last = view->property("lastFocused").toString();
+        QVERIFY(HoverOn("list-2"));
+        Click(InHeader("list-2", "panelClose"), Window());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("pendingFocus").toString().isEmpty(), TIMEOUT_MS);
+        TerminalItem* const shell =
+            area->findChild<TerminalItem*>("shellTerminal");
+        QVERIFY(shell != nullptr);
+        QVERIFY(shell->hasActiveFocus());
+        QVERIFY(view->property("bottomFocused").toBool());
+        QCOMPARE(view->property("lastFocused").toString(), last);
+        QTest::keyClick(Window(), 'z');
+        QTest::keyClick(Window(), 'q');
+        const auto* pane = shell->findChild<SessionPane*>();
+        QVERIFY(pane != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Screen(pane->Session()).contains("$ zq"),
+                                 TIMEOUT_MS);
+        QVERIFY(shell->hasActiveFocus());
+    }
+
+    void ACloseWithTheKeyboardOnTheTopBarLeavesItThere() {
+        BootListsAndTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list-2")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QQuickItem* const center =
+            Root()->findChild<QQuickItem*>("commandCenter");
+        QVERIFY(center != nullptr);
+        center->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(center->hasActiveFocus(), TIMEOUT_MS);
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QCOMPARE(view->property("lastFocused").toString(), QString("list-2"));
+        QVERIFY(HoverOn("list-2"));
+        Click(InHeader("list-2", "panelClose"), Window());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("pendingFocus").toString().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SlotByInstance(view->property("lastFocused").toString()) != nullptr,
+            TIMEOUT_MS);
+        QVERIFY(center->hasActiveFocus());
+        int rings = 0;
+        for (const QQuickItem* ring :
+             Root()->findChildren<QQuickItem*>("panelCardRing")) {
+            rings += ring->isVisible() ? 1 : 0;
+        }
+        QCOMPARE(rings, 1);
+    }
+
+    void ACloseOfThePanelWithTheKeyboardMovesItToTheNeighbour() {
+        BootListsAndTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SlotByInstance("list-2")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QVERIFY(HoverOn("list-2"));
+        Click(InHeader("list-2", "panelClose"), Window());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list-2") == nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("list")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+
+    // The close of the last panel is off, and a click on it changes nothing.
+    void OnTheLastPanelTheCloseIsOffAndAClickChangesNothing() {
+        BootArtifacts(false, ListAndArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(HoverOn("artifacts"));
+        QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
+        Click(InHeader("artifacts", "panelClose"), Window());
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("artifacts") == nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(HoverOn("list"));
+        QQuickItem* const button = InHeader("list", "panelClose");
+        QVERIFY(button != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!button->isEnabled(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Center(button).x() < Window()->width(),
+                                 TIMEOUT_MS);
+        Click(button, Window());
+        const QVariantMap args{{"panel", LIST}};
+        QObject* const view = Root()->findChild<QObject*>("layoutView");
+        QVERIFY(view != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "edit", Q_ARG(QVariant, QStringLiteral("splitRight")),
+            Q_ARG(QVariant, args), Q_ARG(QVariant, QStringLiteral("list"))));
+        QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 2, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(SlotCount(), 2, TIMEOUT_MS);
+        QVERIFY(SlotByInstance("list") != nullptr);
+    }
+
+    // A press on the close takes no keyboard from the panel that has it.
+    void ThePressOnTheCloseTakesNoKeyboard() {
+        BootArtifacts();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const list = SlotByInstance("list");
+        list->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(list->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(HoverOn("artifacts"));
+        QQuickItem* const button = InHeader("artifacts", "panelClose");
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier,
+                          Center(button));
+        QTRY_VERIFY_WITH_TIMEOUT(button->property("down").toBool(), TIMEOUT_MS);
+        QVERIFY(list->hasActiveFocus());
+        QVERIFY(!button->hasActiveFocus());
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier,
+                            Center(button));
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("artifacts") == nullptr,
+                                 TIMEOUT_MS);
+    }
+
+    // A panel that is not there has the header all the same: the instance id
+    // for a title, the buttons, the body (the placeholder's text) under it.
+    void ThePlaceholderHasTheHeaderWithTheInstanceId_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void ThePlaceholderHasTheHeaderWithTheInstanceId() {
+        QFETCH(bool, dark);
+        BootArtifacts(dark, ListAndGhost(), {}, "ghost");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const slot = SlotByInstance("ghost");
+        QVERIFY(slot != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(slot->width() > 0, TIMEOUT_MS);
+        QVERIFY(slot->property("panel").value<QQuickItem*>() == nullptr);
+        QQuickItem* const title = InHeader("ghost", "panelHeaderTitle");
+        QVERIFY(title != nullptr && title->isVisible());
+        QCOMPARE(title->property("text").toString(), QString("ghost"));
+        QVERIFY(HoverOn("ghost"));
+        QVERIFY(InHeaderShown("ghost", "panelClose"));
+        QVERIFY(InHeaderShown("ghost", "panelMenuButton"));
+        QQuickItem* const text =
+            slot->findChild<QQuickItem*>("placeholderText");
+        QVERIFY(text != nullptr && text->isVisible());
+        QVERIFY(
+            SceneRect(text).top() >=
+            SceneRect(slot->findChild<QQuickItem*>("panelHeader")).bottom());
+        QVERIFY(SaveSnapshot(Window(), dark ? "dark" : "light"));
+        // The close works on the placeholder too.
+        Click(InHeader("ghost", "panelClose"), Window());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("ghost") == nullptr,
+                                 TIMEOUT_MS);
     }
 
     // The pictures for the pull request: light and dark, the pointer on the

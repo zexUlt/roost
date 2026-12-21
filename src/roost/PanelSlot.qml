@@ -35,6 +35,9 @@ FocusScope {
     property var chatAgents: []
     // Why there is no panel; empty when there is one.
     property string error
+    // The slot waits for roostd (`error` says so): the header has no title and
+    // no buttons. The text is the one Shell::ErrorFor writes.
+    readonly property bool waiting: root.panel === null && root.error === "waiting for roostd"
     // The property of the panel that a link writes to, and the one it reads
     // from; empty when the panel has none, so the link is off.
     property string linkInput
@@ -54,11 +57,9 @@ FocusScope {
     // The split of the layout keeps the slot at least this big; the size in
     // the document changes only when a drag of a divider writes the shown sizes.
     // The header (PanelHeader) is over the panel: its width and height count.
-    readonly property real minimumWidth: Math.max(root.declared("minimumWidth"), root.headerShown ? header.minimumWidth : 0)
-    readonly property real minimumHeight: root.declared("minimumHeight") + (root.headerShown ? header.height : 0)
+    readonly property real minimumWidth: Math.max(root.declared("minimumWidth"), header.minimumWidth)
+    readonly property real minimumHeight: root.declared("minimumHeight") + header.height
 
-    // The header is shown for a panel that has a `panelTitle` (a string).
-    readonly property bool headerShown: root.shownPanel !== null && typeof root.shownPanel["panelTitle"] === "string"
     // The pointer is on the slot (passive: a terminal keeps its mouse).
     readonly property bool hovered: hover.hovered
     // Written by the layout node: the panel may be closed, it takes inputs, and the menu of this
@@ -318,8 +319,6 @@ FocusScope {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        visible: root.headerShown
-        height: root.headerShown ? implicitHeight : 0
     }
 
     // The place of the panels: the slot under the header.
@@ -334,15 +333,28 @@ FocusScope {
 
     Label {
         objectName: "placeholderText"
-        anchors.fill: parent
-        anchors.margins: 12
+        anchors.fill: body
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        // Small, so that a line fits the body at its least height (40).
+        anchors.topMargin: Roost.theme.spaceSmall
+        anchors.bottomMargin: Roost.theme.spaceSmall
         visible: root.panel === null
         textFormat: Text.PlainText
         text: root.error !== "" ? root.error : root.panelType
         font: Roost.theme.metaFont
         color: Roost.theme.textMuted
         wrapMode: Text.Wrap
+        // A long reason in a low slot shows as many lines as fit (the text
+        // elides by its height), the rest elided; the whole reason is in the tip.
+        elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
+        ToolTip.visible: placeholderHover.hovered && truncated
+        ToolTip.text: text
+
+        HoverHandler {
+            id: placeholderHover
+        }
     }
 }

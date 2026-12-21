@@ -221,36 +221,6 @@ Item {
                     }
                 }
             }
-
-            // The close of the panel menu, in the corner of the panel: the same
-            // `edit("close")` (the last panel cannot be closed: the button is off).
-            // Shown while the pointer is on the panel or the keyboard is in it, so
-            // that it does not lie on a terminal that nobody touches. No focus.
-            // A panel with a header (PanelHeader) has the close there instead.
-            RoostIconButton {
-                objectName: "panelClose"
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.margins: Roost.theme.space
-                visible: !slot.headerShown && (slot.hovered || slot.activeFocus)
-                enabled: root.view.describe(slot.instanceId).canClose
-                focusPolicy: Qt.NoFocus
-                iconSize: 12
-                tip: "Close panel"
-                key: {
-                    Roost.keymapRevision;
-                    return Roost.keyOf("layout.close");
-                }
-                // Tabler Icons, icons/outline/x.svg (THIRD_PARTY_LICENSES).
-                paths: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'
-                // A panel that does not hold the keyboard is closed without
-                // moving it: `keepKeyboard` is the panel of the keyboard that
-                // the rebuilt layout gives it back to, "-" if the keyboard is
-                // in no panel (the shell area, the top bar): it stays there.
-                onClicked: root.view.edit("close", {
-                    keepKeyboard: root.view.keepKeyboardFor(slot)
-                }, slot.instanceId)
-            }
         }
     }
 }
