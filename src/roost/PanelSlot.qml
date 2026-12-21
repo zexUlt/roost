@@ -54,11 +54,9 @@ FocusScope {
     // The split of the layout keeps the slot at least this big; the size in
     // the document changes only when a drag of a divider writes the shown sizes.
     // The header (PanelHeader) is over the panel: its width and height count.
-    readonly property real minimumWidth: Math.max(root.declared("minimumWidth"), root.headerShown ? header.minimumWidth : 0)
-    readonly property real minimumHeight: root.declared("minimumHeight") + (root.headerShown ? header.height : 0)
+    readonly property real minimumWidth: Math.max(root.declared("minimumWidth"), header.minimumWidth)
+    readonly property real minimumHeight: root.declared("minimumHeight") + header.height
 
-    // The header is shown for a panel that has a `panelTitle` (a string).
-    readonly property bool headerShown: root.shownPanel !== null && typeof root.shownPanel["panelTitle"] === "string"
     // The pointer is on the slot (passive: a terminal keeps its mouse).
     readonly property bool hovered: hover.hovered
     // Written by the layout node: the panel may be closed, it takes inputs, and the menu of this
@@ -318,8 +316,6 @@ FocusScope {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        visible: root.headerShown
-        height: root.headerShown ? implicitHeight : 0
     }
 
     // The place of the panels: the slot under the header.
@@ -334,7 +330,7 @@ FocusScope {
 
     Label {
         objectName: "placeholderText"
-        anchors.fill: parent
+        anchors.fill: body
         anchors.margins: 12
         visible: root.panel === null
         textFormat: Text.PlainText

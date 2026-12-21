@@ -354,7 +354,8 @@ private slots:
 
     // No panel of a layout is without a minimum (the log is a bottom panel,
     // not a leaf), so the slot of a type that does not exist stands for it: it
-    // has no panel to ask, and goes down to 40.
+    // has no panel to ask, so the body goes down to 40, under the header that
+    // every slot has: the slot is as narrow as the header and 40 higher.
     void APanelWithoutAMinimumGoesDownTo40() {
         BootList(320);
         if (QTest::currentTestFailed()) {
@@ -369,11 +370,15 @@ private slots:
                                      SlotByInstance("none")->isVisible(),
                                  TIMEOUT_MS);
         QCOMPARE(PanelByInstance("none"), nullptr);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("none"), DEFAULT_MINIMUM, TIMEOUT_MS);
-        QCOMPARE(SlotByInstance("none")->property("minimumWidth").toDouble(),
-                 DEFAULT_MINIMUM);
-        QCOMPARE(SlotByInstance("none")->property("minimumHeight").toDouble(),
-                 DEFAULT_MINIMUM);
+        QQuickItem* const slot = SlotByInstance("none");
+        QQuickItem* const header = slot->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr);
+        const double narrowest = header->property("minimumWidth").toDouble();
+        QVERIFY(narrowest > DEFAULT_MINIMUM);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("none"), narrowest, TIMEOUT_MS);
+        QCOMPARE(slot->property("minimumWidth").toDouble(), narrowest);
+        QCOMPARE(slot->property("minimumHeight").toDouble(),
+                 DEFAULT_MINIMUM + header->height());
     }
 
     // The terminal declares its minimum (the head and its empty state, #688):

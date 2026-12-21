@@ -7,8 +7,8 @@ import Roost.Api
 // that the slot shows, a second line under it, and the buttons of the layout,
 // the panel menu and the close. It is drawn on the card of the slot, with no
 // fill and no line, and read from the shown panel's optional properties
-// (`panelTitle`, `panelSubtitle`); the slot shows it only for a panel that has
-// a `panelTitle`. The panel may also give `panelControls`, an Item (with an implicit
+// (`panelTitle`, `panelSubtitle`); the slot shows it for every panel, with
+// the instance id for a title when the panel has no `panelTitle`. The panel may also give `panelControls`, an Item (with an implicit
 // size) with its own controls: the header takes it as a visual child between the title and
 // the buttons of the layout, and lets it go when another panel is shown. The
 // QObject parent stays the panel, so `findChild` and `id` work as before. The
@@ -28,7 +28,9 @@ Item {
     required property var slot
 
     readonly property Item panel: root.slot.shownPanel
-    readonly property string title: root.read("panelTitle")
+    // The title of the panel, or the id of the slot when the panel has none
+    // (and for the placeholder of a panel that is not there).
+    readonly property string title: root.panel !== null && typeof root.panel["panelTitle"] === "string" ? root.read("panelTitle") : root.slot.instanceId
     readonly property string subtitle: root.read("panelSubtitle")
     readonly property bool active: root.slot.hovered || root.slot.activeFocus || root.slot.headerMenuOpen
 

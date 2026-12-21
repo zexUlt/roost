@@ -32,6 +32,7 @@
 #include "helpers/announcements.hpp"
 #include "helpers/refusing_server.hpp"
 #include "helpers/roostd_process.hpp"
+#include "helpers/snapshot.hpp"
 #include "helpers/warning_filter.hpp"
 #include "helpers/window_teardown.hpp"
 #include "qml_api/roost_singleton.hpp"
@@ -592,6 +593,65 @@ private slots:
         QCOMPARE(ErrorOf(TERMINAL), QString("no panel terminal.view"));
         QCOMPARE(Placeholder(TERMINAL)->property("text").toString(),
                  QString("no panel terminal.view"));
+    }
+
+    // The header of the slot (PanelHeader), with the title it shows.
+    static QQuickItem* HeaderOf(QQuickItem* slot) {
+        return slot == nullptr ? nullptr
+                               : slot->findChild<QQuickItem*>("panelHeader");
+    }
+
+    static QString TitleIn(QQuickItem* header) {
+        QQuickItem* const title =
+            header == nullptr
+                ? nullptr
+                : header->findChild<QQuickItem*>("panelHeaderTitle");
+        return title == nullptr ? QString()
+                                : title->property("text").toString();
+    }
+
+    // A panel with no `panelTitle` (a bare Item) has the header all the same:
+    // the instance id for a title, and the close button; so has the
+    // placeholder of a panel that is not there. The body starts under it.
+    void APanelWithoutATitleHasTheHeaderWithTheInstanceId() {
+        QVERIFY(BootPlugins(ListEntry(), ListPanel(),
+                            TerminalEntry({{"session", "SessionRef"}}),
+                            BARE_PANEL));
+        QTRY_VERIFY_WITH_TIMEOUT(BothPanelsShown(), TIMEOUT_MS);
+        QQuickItem* const slot = Slot(TERMINAL);
+        const QString instance = slot->property("instanceId").toString();
+        QVERIFY(!instance.isEmpty());
+        QVERIFY(PanelOf(TERMINAL)->property("panelTitle").toString().isEmpty());
+        QQuickItem* const header = HeaderOf(slot);
+        QVERIFY(header != nullptr && header->isVisible());
+        QVERIFY(header->height() >= 76);
+        QCOMPARE(TitleIn(header), instance);
+        QVERIFY(header->findChild<QQuickItem*>("panelClose") != nullptr);
+        QCOMPARE(PanelOf(TERMINAL)->mapToItem(slot, QPointF(0, 0)).y(),
+                 header->height());
+        QVERIFY(roost::testing::SaveSnapshot(
+            qobject_cast<QQuickWindow*>(Root()), "bare-panel"));
+    }
+
+    void ThePlaceholderHasTheHeaderWithTheInstanceId() {
+        QVERIFY(Daemon_->AddQmlPlugin("sessions", {ListEntry()},
+                                      {{"list.qml", ListPanel()}}));
+        QVERIFY(Boot());
+        QTRY_VERIFY_WITH_TIMEOUT(Settled() && PanelOf(LIST) != nullptr,
+                                 TIMEOUT_MS);
+        QQuickItem* const slot = Slot(TERMINAL);
+        QVERIFY(slot != nullptr && PanelOf(TERMINAL) == nullptr);
+        const QString instance = slot->property("instanceId").toString();
+        QVERIFY(!instance.isEmpty());
+        QQuickItem* const header = HeaderOf(slot);
+        QVERIFY(header != nullptr && header->isVisible());
+        QCOMPARE(TitleIn(header), instance);
+        QVERIFY(header->findChild<QQuickItem*>("panelClose") != nullptr);
+        // The text of the placeholder is under the header.
+        QVERIFY(Placeholder(TERMINAL)->mapToItem(slot, QPointF(0, 0)).y() >=
+                header->height());
+        QVERIFY(roost::testing::SaveSnapshot(
+            qobject_cast<QQuickWindow*>(Root()), "placeholder"));
     }
 
     void ADeclaredInputTheRootLacksIsAProblemAndTheLinkIsOff() {
