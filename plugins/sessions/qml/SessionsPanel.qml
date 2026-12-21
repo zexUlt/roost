@@ -45,7 +45,7 @@ FocusScope {
     // The narrowest the window may make the list: the width its rows and chips
     // are laid out for (the shell reads it, and `<` stops at it too). The
     // header of the layout counts its own width (the toggle, the title, the
-    // button, the menu and the close) on top of this.
+    // sort button, "New session", the menu and the close) on top of this.
     readonly property real minimumWidth: 200
 
     // The lowest it may be: the chips whole with room below them, so that
@@ -54,14 +54,14 @@ FocusScope {
 
     // The header of the layout (PanelHeader.qml) shows these: the title, the
     // button that hides the lists before it (the arrow back to the list while
-    // the form is open), and "New session" at the right end (not while the
-    // form is open). Both places count their width always, so that the least
-    // width of the panel does not depend on the view.
+    // the form is open), and the sort button with "New session" at the right
+    // end (not while the form is open). Both places count their width always,
+    // so that the least width of the panel does not depend on the view.
     readonly property string panelTitle: root.newOpen ? "New session" : sessionsList.viewArchive ? "Archive" : "Sessions"
 
     // The order of a flat list, as the second line of the header says it; the
     // list by category says nothing, and nor does the form.
-    readonly property string panelSubtitle: root.newOpen ? "" : sessionsList.sortMode === "waiting" ? "Waiting longest" : sessionsList.sortMode === "recent" ? "Recent activity" : ""
+    readonly property string panelSubtitle: root.newOpen || sessionsList.sortMode === "category" ? "" : root.sortName
 
     // The widest of the titles in the font of the header, so that none is
     // elided at the least width and the least width does not depend on the view.
