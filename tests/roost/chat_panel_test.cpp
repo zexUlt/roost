@@ -11,7 +11,6 @@
 
 #include <QAccessible>
 #include <QClipboard>
-#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
@@ -68,6 +67,9 @@ const QString TWO = QStringLiteral("fc-2");
 const QString FB = QStringLiteral("fb-1");
 const QString FP = QStringLiteral("fp-1");
 const QString PREFIX = QStringLiteral("fixchat.chat.");
+// The time of the footer's work (Boot sets the clock), 2026-09-21: past, so
+// a footer on the machine's clock would have dropped every finished entry.
+constexpr qint64 NOW_MS = 1'790'000'000'000;
 
 QJsonArray ItemsOf(const QString& file) {
     return QJsonDocument::fromJson(
@@ -624,6 +626,18 @@ private:
             TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(
             Panel()->width() > 200 && Panel()->height() > 200, TIMEOUT_MS);
+        SetWorkClock(NOW_MS);
+    }
+
+    // The clock of the footer's work (ChatWork.clock), ms since the epoch: the
+    // stay of a finished entry runs on it, not on the machine's.
+    void SetWorkClock(qint64 ms) {
+        QQuickItem* work = In("chatWork");
+        QVERIFY(work != nullptr);
+        const QJSValue clock =
+            qmlEngine(work)->evaluate(QString("(() => %1)").arg(ms));
+        QVERIFY(clock.isCallable());
+        QVERIFY(work->setProperty("clock", QVariant::fromValue(clock)));
     }
 
     // The list opens the session, as the click of a notification does: the
@@ -731,7 +745,7 @@ private:
     // Their calls are the
     // tools at seq 60, 0, 120 and 100 of the feed, `t<seq>`.
     static QJsonArray BackgroundWork() {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 now = NOW_MS;
         return {QJsonObject{{"id", "t60"},
                             {"kind", "agent"},
                             {"background", false},
@@ -5549,7 +5563,7 @@ private slots:
 
     static QJsonObject EndedShell(const QString& id, qint64 endedAgo,
                                   const QString& outcome, bool failed) {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 now = NOW_MS;
         return QJsonObject{{"id", id},
                            {"kind", "shell"},
                            {"background", true},
@@ -5593,14 +5607,10 @@ private slots:
         }
         Open();
         OpenWorkList("chatFooterTasks");
-        // Published with the list open: 1.5 s of its stay are left.
-        Publish(ONE + ".status",
-                {{"rev", 2},
-                 {"state", "working"},
-                 {"work", QJsonArray{EndedShell("a", 28'500, "ended", false),
-                                     EndedShell("b", 1'000, "ended", false)}}});
         QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 2,
                                   TIMEOUT_MS);
+        // 2 s later: the stay of "a" (1.5 s of it were left) is over.
+        SetWorkClock(NOW_MS + 2'000);
         QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatWorkRow").size(), 1,
                                   TIMEOUT_MS);
         QVERIFY(WorkOpen());

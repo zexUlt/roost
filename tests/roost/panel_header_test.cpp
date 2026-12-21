@@ -18,6 +18,7 @@
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWindow>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -271,7 +272,7 @@ private:
                 QTest::mouseMove(Window(),
                                  slot->mapToScene(QPointF(2, 2)).toPoint());
                 QTest::mouseMove(Window(), Center(slot));
-                return InHeaderShown(instance, "panelClose");
+                return slot->property("hovered").toBool();
             },
             TIMEOUT_MS);
     }
@@ -435,12 +436,14 @@ private:
                 create->property("focusPolicy").toInt() == Qt::NoFocus);
         QVERIFY(create != nullptr &&
                 create->property("tip").toString() == "New session");
-        // The toggle, the title, the button, the buttons of the layout.
+        // The toggle, the title, the button, the buttons of the layout. The
+        // title starts after the square of the toggle: its hover background
+        // does not lie under the text.
         const auto at = [&](QQuickItem* item) {
             return item->mapToItem(header, QPointF(0, 0)).x();
         };
         QTRY_VERIFY_WITH_TIMEOUT(
-            at(toggle) < at(title) &&
+            at(toggle) + toggle->width() < at(title) &&
                 at(title) + title->width() <= at(create) &&
                 at(create) + create->width() <=
                     at(InHeader("list", "panelMenuButton")),
@@ -672,6 +675,7 @@ private slots:
         };
         const qreal minimum = slot->property("minimumWidth").toReal();
         whole("Sessions");
+        QVERIFY(SaveSnapshot(Window(), fontSize > 0 ? "least-large" : "least"));
         QVERIFY(model->setProperty("viewArchive", true));
         whole("Archive");
         QVERIFY(model->setProperty("viewArchive", false));
@@ -709,9 +713,9 @@ private slots:
             panel->hasActiveFocus() && !toggle->hasActiveFocus(), TIMEOUT_MS);
     }
 
-    // The buttons of the header are shown under the pointer, with the keyboard
-    // in the panel and under its open menu; hidden otherwise, the title stays.
-    void TheButtonsAreShownOnThePointerTheKeyboardAndTheMenu() {
+    // The buttons of the header are always shown: with no pointer on the
+    // panel, no keyboard in it, and with the window inactive.
+    void TheButtonsAreShownWithNoPointerNoKeyboardAndAnInactiveWindow() {
         BootArtifacts();
         if (QTest::currentTestFailed()) {
             return;
@@ -720,42 +724,25 @@ private slots:
         list->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(list->hasActiveFocus(), TIMEOUT_MS);
         QVERIFY(HoverAway());
-        QVERIFY(InHeader("artifacts", "panelClose") != nullptr);
-        QVERIFY(InHeader("artifacts", "panelMenuButton") != nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            !InHeaderShown("artifacts", "panelClose") &&
-                !InHeaderShown("artifacts", "panelMenuButton"),
-            TIMEOUT_MS);
-        QVERIFY(InHeaderShown("artifacts", "panelHeaderTitle"));
-        // The pointer.
-        QVERIFY(HoverOn("artifacts"));
-        QVERIFY(InHeaderShown("artifacts", "panelMenuButton"));
-        QVERIFY(SaveSnapshot(Window(), "hover"));
-        // The keyboard.
-        QVERIFY(HoverAway());
-        QTRY_VERIFY_WITH_TIMEOUT(!InHeaderShown("artifacts", "panelClose"),
-                                 TIMEOUT_MS);
-        SlotByInstance("artifacts")->forceActiveFocus();
-        QTRY_VERIFY_WITH_TIMEOUT(
-            InHeaderShown("artifacts", "panelClose") &&
-                InHeaderShown("artifacts", "panelMenuButton"),
-            TIMEOUT_MS);
-        // The menu opened from the header holds them with no pointer.
-        list->forceActiveFocus();
-        QVERIFY(HoverOn("artifacts"));
-        Click(InHeader("artifacts", "panelMenuButton"), Window());
-        QObject* const menu = Root()->findChild<QObject*>("panelMenu");
-        QVERIFY(menu != nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(),
-                                 TIMEOUT_MS);
-        QVERIFY(HoverAway());
-        QVERIFY(menu->property("visible").toBool());
-        QVERIFY(InHeaderShown("artifacts", "panelClose"));
-        QTest::keyClick(Window(), Qt::Key_Escape);
-        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("visible").toBool(),
-                                 TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!InHeaderShown("artifacts", "panelClose"),
-                                 TIMEOUT_MS);
+        const auto allShown = [&] {
+            for (const char* name : {"panelHeaderTitle", "panelSplit",
+                                     "panelMenuButton", "panelClose"}) {
+                if (!InHeaderShown("artifacts", name)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        QVERIFY(allShown());
+        QVERIFY(SaveSnapshot(Window(), "idle"));
+        QWindow other;
+        other.resize(100, 100);
+        other.show();
+        other.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&other));
+        QTRY_VERIFY_WITH_TIMEOUT(!list->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(allShown());
+        QVERIFY(InHeaderShown("list", "panelMenuButton"));
     }
 
     // The close of the header closes its panel with one write, and the
@@ -925,13 +912,10 @@ private slots:
         }
         SlotByInstance("list")->forceActiveFocus();
         QVERIFY(HoverAway());
-        QTRY_VERIFY_WITH_TIMEOUT(!InHeaderShown("artifacts", "panelClose"),
-                                 TIMEOUT_MS);
         QQuickItem* const button = InHeader("artifacts", "panelLinks");
         QVERIFY(button != nullptr);
         QVERIFY(button->isVisible());
         QVERIFY(button->isEnabled());
-        QVERIFY(!InHeaderShown("artifacts", "panelSplit"));
         QVERIFY(LinkShown(false));
         QCOMPARE(button->property("focusPolicy").toInt(),
                  static_cast<int>(Qt::NoFocus));
@@ -1546,8 +1530,6 @@ private slots:
             return;
         }
         QVERIFY(HoverAway());
-        QTRY_VERIFY_WITH_TIMEOUT(!InHeaderShown("artifacts", "panelClose"),
-                                 TIMEOUT_MS);
         QVERIFY(SaveSnapshot(Window(), dark ? "dark-idle" : "light-idle"));
         QVERIFY(HoverOn("artifacts"));
         QVERIFY(SaveSnapshot(Window(), dark ? "dark-hover" : "light-hover"));
