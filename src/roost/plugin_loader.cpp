@@ -828,8 +828,10 @@ void PluginLoader::LoadPanel(Plugin& plugin, const QJsonValue& entry) {
         return;
     }
     if (const QJsonValue title = panel.value("title");
-        !title.isUndefined() && !title.isString()) {
-        AddProblem(plugin.Id, id, QStringLiteral("\"title\" must be a string"));
+        !title.isUndefined() &&
+        (!title.isString() || title.toString().isEmpty())) {
+        AddProblem(plugin.Id, id,
+                   QStringLiteral("\"title\" must be a non-empty string"));
         return;
     }
     const QString path = InsidePlugin(plugin.Directory, qml.toString());

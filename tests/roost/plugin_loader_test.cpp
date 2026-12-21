@@ -510,6 +510,12 @@ private slots:
         row("companion-not-a-boolean",
             QJsonObject{{"id", "p"}, {"qml", "good.qml"}, {"companion", "yes"}},
             "a-bad.p", "\"companion\" must be a boolean");
+        row("title-not-a-string",
+            QJsonObject{{"id", "p"}, {"qml", "good.qml"}, {"title", 5}},
+            "a-bad.p", "\"title\" must be a non-empty string");
+        row("title-empty",
+            QJsonObject{{"id", "p"}, {"qml", "good.qml"}, {"title", ""}},
+            "a-bad.p", "\"title\" must be a non-empty string");
         row("file-missing", Panel("p", "missing.qml"), "a-bad.p",
             "does not exist");
         row("syntax-error", Panel("p", "syntax.qml"), "a-bad.p", "syntax.qml");
