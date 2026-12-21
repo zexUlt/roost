@@ -1203,7 +1203,8 @@ void Adapter::AddActivity(Listing& listing) {
             continue;
         }
         QString path = Transcripts_.value(id);
-        if (path.isEmpty() || !QFile::exists(path)) {
+        QFileInfo info(path);
+        if (path.isEmpty() || !info.exists()) {
             // shortcut: a transcript that appears outside its cwd's folder
             // after the one scan is not found until the session takes
             // another transcript.
@@ -1213,9 +1214,10 @@ void Adapter::AddActivity(Listing& listing) {
                 scanned.insert(id);
                 continue;
             }
+            info.setFile(path);
         }
         transcripts.insert(id, path);
-        const QDateTime modified = QFileInfo(path).lastModified();
+        const QDateTime modified = info.lastModified();
         if (modified.isValid()) {
             session.ActiveAt = modified.toMSecsSinceEpoch();
         }

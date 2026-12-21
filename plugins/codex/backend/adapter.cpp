@@ -66,6 +66,9 @@ QJsonObject Session(const QJsonObject& thread, const QString& id) {
     const qint64 seconds = thread.value("createdAt").toInteger();
     if (seconds > 0 && seconds <= std::numeric_limits<qint64>::max() / 1000) {
         row.insert("startedAt", seconds * 1000);
+        // The thread has no recorded update time: createdAt until it does.
+        row.insert("activeAt", seconds * 1000);
+        // The thread has no recorded update time: createdAt until it does.
     }
     return row;
 }

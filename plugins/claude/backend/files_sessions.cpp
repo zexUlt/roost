@@ -93,27 +93,7 @@ void FilesSessions::FindTranscript(Entry& entry) const {
     if (!entry.Path.isEmpty() && QFile::exists(entry.Path)) {
         return;
     }
-    entry.Path.clear();
-    if (!IsTranscriptId(entry.TranscriptId)) {
-        return;
-    }
-    const QString name = entry.TranscriptId + QStringLiteral(".jsonl");
-    const QString projects = ConfigDirectory() + QStringLiteral("/projects");
-    const QString guess =
-        projects + u'/' + MungedDirectory(entry.Cwd) + u'/' + name;
-    if (QFile::exists(guess)) {
-        entry.Path = guess;
-        return;
-    }
-    const QDir directory(projects);
-    for (const QString& folder :
-         directory.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        const QString candidate = directory.filePath(folder) + u'/' + name;
-        if (QFile::exists(candidate)) {
-            entry.Path = candidate;
-            return;
-        }
-    }
+    entry.Path = FindTranscriptFile(entry.Cwd, entry.TranscriptId, true);
 }
 
 void FilesSessions::Refresh(Entry& entry, bool publish) {
