@@ -1,6 +1,8 @@
 #include "claude/backend/adapter.hpp"
 
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,6 +19,7 @@
 
 #include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/claude_run.hpp"
+#include "claude/backend/session_files.hpp"
 #include "claude/backend/status_relay.hpp"
 #include "common/backend_process.hpp"
 
@@ -1098,6 +1101,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
             }
         }
         AddDetails(*listing);
+        AddActivity(*listing);
         for (Session& session : listing->Sessions) {
             if (std::optional<QStringList> prs =
                     ReadPrs(Options_.JobsDir, session.Id)) {
@@ -1188,6 +1192,36 @@ void Adapter::AddDetails(Listing& listing) {
         }
     }
     Details_ = std::move(details);
+}
+
+void Adapter::AddActivity(Listing& listing) {
+    QHash<QString, QString> transcripts;
+    QSet<QString> scanned;
+    for (Session& session : listing.Sessions) {
+        const QString& id = session.TranscriptId;
+        if (!IsTranscriptId(id)) {
+            continue;
+        }
+        QString path = Transcripts_.value(id);
+        if (path.isEmpty() || !QFile::exists(path)) {
+            // shortcut: a transcript that appears outside its cwd's folder
+            // after the one scan is not found until the session takes
+            // another transcript.
+            const bool scan = !Scanned_.contains(id);
+            path = FindTranscriptFile(session.WorkingDirectory, id, scan);
+            if (path.isEmpty()) {
+                scanned.insert(id);
+                continue;
+            }
+        }
+        transcripts.insert(id, path);
+        const QDateTime modified = QFileInfo(path).lastModified();
+        if (modified.isValid()) {
+            session.ActiveAt = modified.toMSecsSinceEpoch();
+        }
+    }
+    Transcripts_ = std::move(transcripts);
+    Scanned_ = std::move(scanned);
 }
 
 void Adapter::Notify(const QString& method, const QJsonObject& params) {

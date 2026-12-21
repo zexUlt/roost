@@ -72,7 +72,7 @@ struct AdapterOptions {
 // at a time, and answers roostd from the last run:
 //
 //   agent.listSessions {agent: "claude"} -> [{id, state, title, cwd,
-//     startedAt?, detail?}]
+//     startedAt?, activeAt?, detail?}]
 //   agent.attachCommand {agent: "claude", session} -> {program, args} that
 //     runs `<Program> attach <session>`, or null for a session it does not
 //     list; for a pending id (see newSession) -> {program, args, cwd} of the
@@ -234,6 +234,11 @@ private:
     // failed: read from state.json when the session came into that state, kept
     // from the last listing while it stays.
     void AddDetails(Listing& listing);
+    // Sets ActiveAt of the sessions of a listing that have a transcript to its
+    // mtime (one stat each, no read); the others keep StartedAt. A transcript
+    // is looked for by the guess of its cwd's folder on every run until it is
+    // there, and by a scan of projects/ once per transcript id.
+    void AddActivity(Listing& listing);
     // Sends one JSON-RPC notification to roostd.
     void Notify(const QString& method, const QJsonObject& params);
     // The answer now if a run has finished, else once the first one does.
@@ -295,6 +300,10 @@ private:
     // The state a detail was read in and the detail, by session id, for the
     // sessions of the last successful run that are blocked, done or failed.
     QHash<QString, std::pair<QString, QString>> Details_;
+    // The transcript path by transcript id for the sessions of the last run
+    // that have one, and the ids whose scan of projects/ found none.
+    QHash<QString, QString> Transcripts_;
+    QSet<QString> Scanned_;
     // Warnings already logged: the same one comes with every run.
     QSet<QString> Warned_;
 };

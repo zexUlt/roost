@@ -311,6 +311,30 @@ private slots:
         QVERIFY(!ToJson(unknownStart).contains("startedAt"));
     }
 
+    void AnActiveAtGoesToJsonAndBackAndNotWithoutOne() {
+        AgentSession session{.Agent = "claude",
+                             .Id = "s1",
+                             .Title = "",
+                             .WorkingDirectory = "",
+                             .State = EAgentState::Working,
+                             .StartedAt = 5,
+                             .ActiveAt = 9,
+                             .Detail = "",
+                             .Prs = {}};
+        QCOMPARE(ToJson(session).value("activeAt"), QJsonValue(9));
+        QCOMPARE(SessionFromJson("claude", ToJson(session)).value(), session);
+        session.ActiveAt = 0;
+        QVERIFY(!ToJson(session).contains("activeAt"));
+        QVERIFY(!SessionFromJson("claude", Session("s1", "idle"))->ActiveAt);
+        for (const QJsonValue& bad : {QJsonValue(0), QJsonValue(-3),
+                                      QJsonValue("now"), QJsonValue(1.5)}) {
+            QJsonObject object = Session("s1", "idle");
+            object.insert("activeAt", bad);
+            QVERIFY2(!SessionFromJson("claude", object),
+                     qPrintable(QJsonDocument(QJsonArray{bad}).toJson()));
+        }
+    }
+
     void ADetailGoesToJsonAndBackAndNotWithoutOne() {
         AgentSession session{.Agent = "claude",
                              .Id = "s1",

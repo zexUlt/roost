@@ -262,6 +262,25 @@ private slots:
         QVERIFY(!sessions.Rows()[2].contains("waitingSince"));
     }
 
+    // The time of the last activity that an adapter tells reaches the row, in
+    // the list and in a state change, and is a role key.
+    void AnActiveAtReachesTheRow() {
+        QVERIFY(StartDaemon());
+        QVERIFY(ConnectApi());
+        const auto& sessions = Api_->Sessions();
+        QVERIFY(!sessions.Rows()[0].contains("activeAt"));
+        QVERIFY(QStringList(api::SessionService::FIELDS).contains("activeAt"));
+        QJsonObject row = Row("s3", "working", "new");
+        row.insert("activeAt", qint64{1700000100000});
+        QVERIFY(Notify({StateChanged(row)}));
+        QTRY_COMPARE_WITH_TIMEOUT(sessions.IndexOf(AGENT, "s3"), 2, TIMEOUT_MS);
+        if (sessions.Rows().size() < 3) {
+            return;
+        }
+        QCOMPARE(sessions.Rows()[2].value("activeAt").toInteger(),
+                 qint64{1700000100000});
+    }
+
     void AnUnknownSessionIsAppended() {
         QVERIFY(StartDaemon());
         QVERIFY(ConnectApi());

@@ -104,6 +104,33 @@ bool IsTranscriptId(const QString& text) {
     return PATTERN.match(text).hasMatch();
 }
 
+QString FindTranscriptFile(const QString& cwd, const QString& id, bool scan) {
+    if (!IsTranscriptId(id)) {
+        return {};
+    }
+    const QString configured = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    const QString projects =
+        (configured.isEmpty() ? QDir::homePath() + QStringLiteral("/.claude")
+                              : configured) +
+        QStringLiteral("/projects");
+    const QString name = id + QStringLiteral(".jsonl");
+    const QString guess = projects + u'/' + MungedDirectory(cwd) + u'/' + name;
+    if (QFile::exists(guess)) {
+        return guess;
+    }
+    if (scan) {
+        const QDir directory(projects);
+        for (const QString& folder :
+             directory.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QString candidate = directory.filePath(folder) + u'/' + name;
+            if (QFile::exists(candidate)) {
+                return candidate;
+            }
+        }
+    }
+    return {};
+}
+
 void SessionFiles::Clear() {
     Names_.clear();
     Ignored_.clear();
