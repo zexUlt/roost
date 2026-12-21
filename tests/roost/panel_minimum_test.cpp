@@ -16,6 +16,7 @@
 
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
+#include "helpers/snapshot.hpp"
 
 using namespace roost;
 using namespace roost::testing;
@@ -379,6 +380,57 @@ private slots:
         QCOMPARE(slot->property("minimumWidth").toDouble(), narrowest);
         QCOMPARE(slot->property("minimumHeight").toDouble(),
                  DEFAULT_MINIMUM + header->height());
+    }
+
+    // A long reason in the slot at its least size stays under the header and
+    // inside the slot: the lines that fit, the rest elided. The reason is the
+    // real one of a plugin that the settings disable.
+    void ALongReasonOfAPlaceholderStaysInsideTheLowSlot() {
+        QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+        QSaveFile settings(Dir_->filePath("config/settings.json"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write(R"({"plugins": {"disabled": ["artifacts"]}})");
+        QVERIFY(settings.commit());
+        BootList(320);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Layout layout;
+        layout.Root = Split(true,
+                            {Leaf("list", LIST),
+                             Split(false,
+                                   {Leaf("other", "nobody.other"),
+                                    Leaf("none", "artifacts.view")},
+                                   {LayoutSize::Rest(), LayoutSize::Px(10)})},
+                            {LayoutSize::Rest(), LayoutSize::Px(10)});
+        Shell_->SetLayout(layout);
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance("none") != nullptr &&
+                                     SlotByInstance("none")->isVisible(),
+                                 TIMEOUT_MS);
+        QQuickItem* const slot = SlotByInstance("none");
+        QQuickItem* const header = slot->findChild<QQuickItem*>("panelHeader");
+        QQuickItem* const text =
+            slot->findChild<QQuickItem*>("placeholderText");
+        QVERIFY(header != nullptr && text != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            slot->property("error").toString(),
+            QString("no panel artifacts.view: plugin artifacts is disabled "
+                    "(settings plugins.disabled; see README "
+                    "\"Configuration\")"),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            slot->height() > 0 &&
+                slot->height() <= header->height() + DEFAULT_MINIMUM + 1,
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(text->property("truncated").toBool(),
+                                 TIMEOUT_MS);
+        const QRectF rect = text->mapRectToItem(
+            slot, QRectF(0, 0, text->width(), text->height()));
+        QVERIFY(rect.top() >= header->height());
+        QVERIFY(rect.bottom() <= slot->height());
+        QVERIFY(text->property("contentHeight").toDouble() <=
+                text->height() + 0.5);
+        QVERIFY(SaveSnapshot(Window(), "low-slot-long-reason"));
     }
 
     // The terminal declares its minimum (the head and its empty state, #688):

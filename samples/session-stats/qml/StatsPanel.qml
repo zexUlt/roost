@@ -12,6 +12,8 @@ Item {
 
     // The window writes the id of the plugin here before the panel is shown.
     property string pluginId
+    // The title of the panel in the header of the window.
+    readonly property string panelTitle: "Session stats"
     property alias total: stats.total
     property alias counts: stats.counts
     property alias loaded: stats.loaded
@@ -34,7 +36,7 @@ Item {
         Text {
             objectName: "totalText"
             text: stats.loaded ? "Sessions: " + stats.total : "Sessions: unknown"
-            font: Roost.theme.titleFont
+            font: Roost.theme.rowFont
             color: Roost.theme.textStrong
         }
 

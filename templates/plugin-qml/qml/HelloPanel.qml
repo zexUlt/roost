@@ -10,6 +10,9 @@ Item {
     // The window writes the id of the plugin here before the panel is shown,
     // so the panel never names its plugin itself.
     property string pluginId
+    // The title of the panel in the header of the window; without it the
+    // header shows the id of the panel.
+    readonly property string panelTitle: "Hello"
 
     Column {
         anchors.centerIn: parent

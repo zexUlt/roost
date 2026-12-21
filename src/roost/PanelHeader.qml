@@ -28,11 +28,14 @@ Item {
     required property var slot
 
     readonly property Item panel: root.slot.shownPanel
-    // The title of the panel, or the id of the slot when the panel has none
-    // (and for the placeholder of a panel that is not there).
-    readonly property string title: root.panel !== null && typeof root.panel["panelTitle"] === "string" ? root.read("panelTitle") : root.slot.instanceId
+    // roostd has not answered yet: the header keeps its place (the layout does
+    // not jump in height when the panels come) but has no title and no buttons.
+    readonly property bool waiting: root.slot.waiting
+    // The title of the panel, or the id of the slot when the panel has none or
+    // an empty one (and for the placeholder of a panel that is not there).
+    readonly property string title: root.waiting ? "" : (root.read("panelTitle") || root.slot.instanceId)
     readonly property string subtitle: root.read("panelSubtitle")
-    readonly property bool active: root.slot.hovered || root.slot.activeFocus || root.slot.headerMenuOpen
+    readonly property bool active: !root.waiting && (root.slot.hovered || root.slot.activeFocus || root.slot.headerMenuOpen)
 
     // The control before the title (`panelLeading`), or null. It stands on
     // `panelPadding`; the title starts 6 after its icon (not after the square
@@ -268,7 +271,7 @@ Item {
                 RoostIconButton {
                     objectName: "panelLinks"
                     x: 0
-                    visible: !root.narrow && root.hasInputs
+                    visible: !root.narrow && root.hasInputs && !root.waiting
                     focusPolicy: Qt.NoFocus
                     tip: root.linksTip
                     tint: root.broken ? Roost.theme.warning : null

@@ -35,6 +35,9 @@ FocusScope {
     property var chatAgents: []
     // Why there is no panel; empty when there is one.
     property string error
+    // The slot waits for roostd (`error` says so): the header has no title and
+    // no buttons. The text is the one Shell::ErrorFor writes.
+    readonly property bool waiting: root.panel === null && root.error === "waiting for roostd"
     // The property of the panel that a link writes to, and the one it reads
     // from; empty when the panel has none, so the link is off.
     property string linkInput
@@ -331,14 +334,27 @@ FocusScope {
     Label {
         objectName: "placeholderText"
         anchors.fill: body
-        anchors.margins: 12
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        // Small, so that a line fits the body at its least height (40).
+        anchors.topMargin: Roost.theme.spaceSmall
+        anchors.bottomMargin: Roost.theme.spaceSmall
         visible: root.panel === null
         textFormat: Text.PlainText
         text: root.error !== "" ? root.error : root.panelType
         font: Roost.theme.metaFont
         color: Roost.theme.textMuted
         wrapMode: Text.Wrap
+        // A long reason in a low slot shows as many lines as fit (the text
+        // elides by its height), the rest elided; the whole reason is in the tip.
+        elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
+        ToolTip.visible: placeholderHover.hovered && truncated
+        ToolTip.text: text
+
+        HoverHandler {
+            id: placeholderHover
+        }
     }
 }
