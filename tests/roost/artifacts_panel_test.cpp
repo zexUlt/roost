@@ -680,7 +680,8 @@ private slots:
     // never reaches the bug: the case is run with the RHI renderer by
     // artifacts_panel_test_rhi (tests/CMakeLists.txt).
     void AMarkdownTableSurvivesADragOfTheDivider() {
-        if (qVersion() == QLatin1String("6.12.0")) {
+        if (qVersion() == QLatin1String("6.12.0") &&
+            qEnvironmentVariable("QT_QUICK_BACKEND") == QLatin1String("rhi")) {
             QSKIP("QTBUG-151670: Qt 6.12.0 crashes here, fixed in 6.12.1");
         }
         QVERIFY(WriteFile(Work("plan.md"), MARKDOWN_TABLE));
