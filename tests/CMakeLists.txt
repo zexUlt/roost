@@ -2249,14 +2249,14 @@ set_tests_properties(logs_reader_test logs_model_test PROPERTIES LABELS threads)
 # The colours of the code blocks of the chat: Prism in a QJSEngine, a
 # QTextDocument of real markdown, no QML engine.
 roost_add_qt_test(chat_highlight_test plugins/chat_highlight_test.cpp
-    chat_highlight_lib)
+    roost_plugin_markdown)
 # The engine runs in a QThread of its own and the watchdog interrupts it from
 # another; the jobs and spans cross by queued calls. `threads`, not
 # `threads_std`: the exchange goes through QJSEngine, which is Qt.
 set_tests_properties(chat_highlight_test PROPERTIES LABELS threads)
 
 # The quote of a range of a message: QTextDocument of real markdown and html.
-roost_add_qt_test(chat_quote_test plugins/chat_quote_test.cpp chat_quote_lib)
+roost_add_qt_test(chat_quote_test plugins/chat_quote_test.cpp roost_plugin_markdown)
 
 # The HTML of a message as the panel gets it: the built module RoostChat loaded
 # from the plugin directory.

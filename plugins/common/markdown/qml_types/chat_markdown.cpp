@@ -1,4 +1,4 @@
-#include "chat/qml_types/chat_markdown.hpp"
+#include "common/markdown/qml_types/chat_markdown.hpp"
 
 #include <QAbstractTextDocumentLayout>
 #include <QFontInfo>
@@ -10,7 +10,7 @@
 #include <QTextFragment>
 #include <QTextLayout>
 
-#include "chat/qml_types/chat_quote.hpp"
+#include "common/markdown/qml_types/chat_quote.hpp"
 
 #include <utility>
 #include <vector>

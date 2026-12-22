@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QtQml/qqmlregistration.h>
 #include <QFont>
 #include <QObject>
 #include <QQuickTextDocument>
@@ -8,18 +7,17 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-#include "chat/highlight/code_highlighter.hpp"
+#include "common/markdown/highlight/code_highlighter.hpp"
 
 namespace roost::chat {
 
 // The markdown of the assistant as HTML for Text.RichText, with no way to a
 // fetch: the parser takes no raw HTML (MarkdownNoHTML) and every picture, in
 // any form of markdown, is cut out of the document. The window would otherwise
-// load the address of a picture that an agent wrote.
+// load the address of a picture that an agent wrote. A QML module registers it
+// with QML_FOREIGN.
 class ChatMarkdown : public QObject {
     Q_OBJECT
-    QML_ELEMENT
-    QML_SINGLETON
     // Grows once when the queue of the colours of code has run empty and
     // there is news (a block was coloured, or a job was dropped for room). A
     // binding that calls `html` reads it, and is run again.

@@ -1,4 +1,4 @@
-#include "chat/highlight/code_highlighter.hpp"
+#include "common/markdown/highlight/code_highlighter.hpp"
 
 #include <QFile>
 #include <QLoggingCategory>
