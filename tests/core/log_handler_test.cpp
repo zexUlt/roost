@@ -11,6 +11,7 @@
 #include <QUrl>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -37,11 +38,16 @@ void CollectingHandler(QtMsgType, const QMessageLogContext&,
     PREVIOUS_MESSAGES.append(message);
 }
 
-// How many descriptors the process has open.
-int OpenDescriptors() {
+// How many descriptors of the process are open on `file`: Qt, the sanitizer and
+// the system open and close others at any time.
+int DescriptorsOf(const struct stat& file) {
     int open = 0;
     for (int fd = 0; fd < 4096; ++fd) {
-        open += ::fcntl(fd, F_GETFD) != -1 ? 1 : 0;
+        struct stat other{};
+        open += ::fstat(fd, &other) == 0 && other.st_dev == file.st_dev &&
+                        other.st_ino == file.st_ino
+                    ? 1
+                    : 0;
     }
     return open;
 }
@@ -275,6 +281,9 @@ private slots:
         const QString path = dir.filePath("roostd.log");
         const int fd = OpenLog(path);
         QVERIFY(fd >= 0);
+        struct stat file{};
+        QCOMPARE(::fstat(fd, &file), 0);
+        QCOMPARE(DescriptorsOf(file), 1);
         InstallLogCounting();
         const quint64 warnings = InstalledLogCounts().Warnings();
         // Bounded: the replaced sinks stay open until UninstallLogHandler.
@@ -299,7 +308,6 @@ private slots:
                 std::this_thread::yield();
             }
         };
-        const int descriptors = OpenDescriptors();
         bool sinkOpened = true;
         for (int round = 0; round < switches; ++round) {
             InstallLogCounting();
@@ -319,8 +327,7 @@ private slots:
         ::close(fd);
         // The sinks of the pairs that were replaced are closed with the last.
         UninstallLogHandler();
-        // One less than before the rounds: fd itself is closed.
-        QCOMPARE(OpenDescriptors(), descriptors - 1);
+        QCOMPARE(DescriptorsOf(file), 0);
 
         QVERIFY(sinkOpened);
         const int total = logged.load();
