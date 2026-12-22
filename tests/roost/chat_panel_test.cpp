@@ -7438,6 +7438,173 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "thinking"));
     }
 
+    // A thought is folded at first; a click, Enter and Space unfold it to the
+    // whole text in the muted markdown, and fold it again.
+    void AThoughtUnfoldsToItsWholeText() {
+        const QString thought =
+            QString("A long thought that goes on. ").repeated(12) +
+            "It ends with **the answer**.";
+        Boot({{"open", Result(Snapshot({Message(0, "user", "go"),
+                                        Message(1, "thinking", thought)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* line = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (line = Named("chatThought")) != nullptr && Shown(line),
+            TIMEOUT_MS);
+        if (line == nullptr) {
+            return;
+        }
+        QVERIFY(Named("chatThoughtText") == nullptr);
+        QVERIFY(Shown(Named("chatThoughtChevron")));
+        QAccessibleInterface* access = AccessibleOf(line);
+        QVERIFY(access != nullptr);
+        QCOMPARE(access->role(), QAccessible::Button);
+        QVERIFY(access->state().expandable);
+        QVERIFY(!access->state().expanded);
+        const auto unfolded = [this] {
+            QQuickItem* text = Named("chatThoughtText");
+            return text != nullptr && Shown(text) &&
+                   DocumentOf(text)->toPlainText().endsWith(
+                       "It ends with the answer.");
+        };
+        Click(line);
+        QTRY_VERIFY_WITH_TIMEOUT(unfolded(), TIMEOUT_MS);
+        QVERIFY(access->state().expanded);
+        QQuickItem* text = Named("chatThoughtText");
+        QVERIFY(text->property("lineCount").toInt() > 1);
+        QVERIFY(text->property("selectByMouse").toBool());
+        QCOMPARE(text->property("color").value<QColor>(),
+                 Theme()->property("textSecondary").value<QColor>());
+        // A selection of the thought is quoted as one of an answer is, and
+        // goes with the text when it is folded.
+        QVERIFY(QMetaObject::invokeMethod(text, "selectAll"));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatQuoteButton")), TIMEOUT_MS);
+        Click(line);
+        QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") == nullptr,
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatQuoteButton")->isVisible(),
+                                 TIMEOUT_MS);
+        // The keyboard that was in the text is on the line.
+        QVERIFY(line->hasActiveFocus());
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(Window(), "thought_focused"));
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Space}) {
+            QTest::keyClick(Window(), key);
+            QTRY_VERIFY_WITH_TIMEOUT(unfolded(), TIMEOUT_MS);
+            QTest::keyClick(Window(), key);
+            QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") == nullptr,
+                                     TIMEOUT_MS);
+        }
+    }
+
+    // A thought without a text is no button, and Tab passes it by on its way
+    // through the pills and the thoughts in the order of the rows.
+    void AnEmptyThoughtDoesNotUnfoldAndTakesNoTab() {
+        Boot({{"open", Result(Snapshot({Message(0, "user", "go"), FoldedRead(1),
+                                        Message(2, "thinking", ""),
+                                        Message(3, "thinking", "A thought."),
+                                        FoldedRead(4)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatThought").size(), 2,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(4)), TIMEOUT_MS);
+        QQuickItem* empty = RowItem(2)->findChild<QQuickItem*>("chatThought");
+        QQuickItem* full = RowItem(3)->findChild<QQuickItem*>("chatThought");
+        QVERIFY(empty != nullptr && full != nullptr);
+        QVERIFY(!RowItem(2)
+                     ->findChild<QQuickItem*>("chatThoughtChevron")
+                     ->isVisible());
+        QCOMPARE(AccessibleOf(empty)->role(), QAccessible::StaticText);
+        const qreal height = RowItem(2)->height();
+        Click(empty);
+        QVERIFY(Named("chatThoughtText") == nullptr);
+        QCOMPARE(RowItem(2)->height(), height);
+        Feed()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(FocusedPill(), 1, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_VERIFY_WITH_TIMEOUT(full->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(FocusedPill(), 4, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(full->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // Unfolding at the end of the feed keeps the line where it is, and what
+    // comes later does not scroll the thought away.
+    void AnUnfoldedThoughtKeepsTheReadingPlace() {
+        QJsonArray items = Messages(0, 40);
+        items.append(Message(40, "thinking",
+                             QString("A thought to read. ").repeated(20)));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* line = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((line = Named("chatThought")) != nullptr &&
+                                     Shown(line) && FeedAtEnd(),
+                                 TIMEOUT_MS);
+        if (line == nullptr) {
+            return;
+        }
+        const qreal at = line->mapToScene(QPointF()).y();
+        Click(line);
+        QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") != nullptr,
+                                 TIMEOUT_MS);
+        Publish(ONE + ".items",
+                {{"rev", 2},
+                 {"items",
+                  QJsonArray{Message(41, "assistant", "A later answer.")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 42, TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(line->mapToScene(QPointF()).y(), at);
+    }
+
+    // A thought that went out of view comes back folded.
+    void APooledThoughtIsFoldedAgain() {
+        QJsonArray items{Message(0, "thinking", "A thought.")};
+        for (int seq = 1; seq < 60; ++seq) {
+            items.append(FoldedRead(seq));
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 60, TIMEOUT_MS);
+        Feed()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QQuickItem* line = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (line = Named("chatThought")) != nullptr && Shown(line),
+            TIMEOUT_MS);
+        if (line == nullptr) {
+            return;
+        }
+        Click(line);
+        QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") != nullptr,
+                                 TIMEOUT_MS);
+        Feed()->forceActiveFocus(Qt::OtherFocusReason);
+        QTest::keyClick(Window(), Qt::Key_End);
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") == nullptr,
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(RowItem(0) != nullptr && Shown(RowItem(0)),
+                                 TIMEOUT_MS);
+        NextFrame();
+        QVERIFY(Named("chatThoughtText") == nullptr);
+    }
+
     void TheFeedIsDrawnInTheLightAndTheDarkTheme_data() {
         QTest::addColumn<bool>("dark");
         QTest::addColumn<QString>("scene");
@@ -7460,7 +7627,10 @@ private slots:
                                   "inputrunning",
                                   "inputbigidle",
                                   "inputbigrunning",
-                                  "inputfooter"}) {
+                                  "inputfooter",
+                                  "thoughtfolded",
+                                  "thoughtopen",
+                                  "thoughtnarrow"}) {
             QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(scene)))
                 << false << QString(scene);
             QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(scene)))
@@ -7608,6 +7778,17 @@ private slots:
                                    "line 1\nline 2\nline 3\nline 4");
             cut["truncated"] = true;
             items = {Message(0, "user", "Run it"), cut};
+        } else if (scene.startsWith("thought")) {
+            items = {
+                Message(0, "user", "Why does it fail?"),
+                Message(1, "assistant", "Let me look at the include."),
+                Message(2, "thinking",
+                        "**Checking the header.** `pty.h` is Linux-only; "
+                        "macOS declares `openpty` in `util.h`, so the include "
+                        "needs a guard by platform before anything else in "
+                        "`pty.cpp` is touched."),
+                tool(3, "completed", "Read", "Read src/core/pty.cpp",
+                     "#include <pty.h>")};
         } else if (scene == "thinking") {
             items = {Message(0, "user", "Why does it fail?"),
                      Message(1, "thinking",
@@ -7662,7 +7843,10 @@ private slots:
         }
         Open();
         const int count = static_cast<int>(items.size());
-        if (scene == "narrow") {
+        if (scene == "thoughtnarrow") {
+            Window()->resize(640, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 450, TIMEOUT_MS);
+        } else if (scene == "narrow") {
             Window()->resize(480, Window()->height());
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
         } else if (scene == "bigfont" || scene == "bigbubble" ||
@@ -7687,6 +7871,10 @@ private slots:
                                                 : Named("chatToolPill");
             Click(pill);
             QTRY_VERIFY_WITH_TIMEOUT(Shown(Named("chatToolBody")), TIMEOUT_MS);
+        } else if (scene == "thoughtopen" || scene == "thoughtnarrow") {
+            Click(Named("chatThought"));
+            QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") != nullptr,
+                                     TIMEOUT_MS);
         } else if (scene == "focused") {
             QQuickItem* pill = PillOf("src/core/pty.cpp");
             Feed()->forceActiveFocus(Qt::TabFocusReason);

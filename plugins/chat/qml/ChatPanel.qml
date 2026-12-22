@@ -1219,7 +1219,18 @@ FocusScope {
                     }
                 }
 
-                // The folded pills take Tab from here, in the order of the rows: left
+                // Keeps the pill or the thought that has the keyboard (Tab) in view.
+                function reveal(item) {
+                    const top = item.mapToItem(feed, 0, 0).y - 4 - (pinnedPrompt.visible ? pinnedPrompt.height : 0);
+                    const bottom = item.mapToItem(feed, 0, item.height).y + 4;
+                    if (top < 0) {
+                        scrollBy(top);
+                    } else if (bottom > height) {
+                        scrollBy(bottom - height);
+                    }
+                }
+
+                // The folded pills and the thoughts take Tab from here, in the order of the rows: left
                 // to the focus chain they would be ordered by the delegates' creation,
                 // which is not the order of the feed once rows are reused or history
                 // comes in above. After the last one Tab goes on to the input.
@@ -1236,7 +1247,7 @@ FocusScope {
                     // A key handler accepts by default: what is not taken here goes on to the focus chain.
                     event.accepted = false;
                     const current = Window.activeFocusItem;
-                    const row = current === feed ? (step > 0 ? topRow - 1 : -1) : current?.objectName === "chatToolPill" ? current.parent.parent.index : -2;
+                    const row = current === feed ? (step > 0 ? topRow - 1 : -1) : current?.foldRow ?? -2;
                     if (row === -2) {
                         return;
                     }
@@ -1717,160 +1728,22 @@ FocusScope {
                                 border.color: Roost.theme.focus
                             }
 
-                            // Selectable, so a part of the answer can be
-                            // copied or quoted (chat.quote); the colour of a
-                            // link is baked into the HTML (safeMarkdown), as
-                            // TextEdit has no linkColor of its own.
-                            TextEdit {
+                            ChatMarkdownText {
                                 id: assistantText
 
-                                // The HTML of this message. `text` follows it
-                                // only when it differs from the last one: a
-                                // bump of ChatMarkdown.revision (code coloured
-                                // in any message) that leaves this HTML as it
-                                // was would make TextEdit compare it with its
-                                // re-serialised document, find a difference,
-                                // rebuild the document and drop the selection.
-                                property string html: root.safeMarkdown(assistantRow.text, ChatMarkdown.revision)
-                                // A selection that the new HTML still has at the same place is put
-                                // back (a streaming message sets its text again at every delta),
-                                // and does not take the keyboard for it.
-                                property bool restoring: false
-                                function setHtml() {
-                                    const from = selectionStart;
-                                    const to = selectionEnd;
-                                    const selected = selectedText;
-                                    text = html;
-                                    if (selected !== "" && getText(from, to) === selected) {
-                                        restoring = true;
-                                        select(from, to);
-                                        restoring = false;
-                                    }
-                                }
-                                onHtmlChanged: setHtml()
-                                Component.onCompleted: setHtml()
-
                                 objectName: "chatRowText"
+                                panel: root
+                                field: input
+                                markdown: assistantRow.text
                                 x: feed.columnLeft + 8
                                 y: 4
                                 width: feed.column - 16
-                                textFormat: TextEdit.RichText
-                                wrapMode: TextEdit.Wrap
-                                font: Roost.theme.rowFont
-                                color: Roost.theme.text
-                                readOnly: true
-                                selectByMouse: true
-                                selectByKeyboard: true
-                                // A plain click does not take the keyboard
-                                // from the input (as the Text this was); a
-                                // selection does, so the keys of the
-                                // selection (chat.quote, Copy) reach it. The
-                                // selection stays when the keyboard leaves
-                                // (the palette, the button): the panel keeps
-                                // the one message that has it (noteSelection).
-                                activeFocusOnPress: false
-                                persistentSelection: true
-                                cursorVisible: false
-                                selectionColor: Roost.theme.selection
-                                selectedTextColor: Roost.theme.textStrong
-                                // A link of the answer opens in the
-                                // browser; the scheme of the text is not the
-                                // text's to choose, so only these three open.
-                                onLinkActivated: link => {
-                                    if (/^(https?|mailto):/i.test(link)) {
-                                        Qt.openUrlExternally(link);
-                                    } else {
-                                        console.info("chat: a link is not opened: " + link);
-                                    }
-                                }
-
-                                // The cards of the blocks of code: the plate behind
-                                // the text, the language and Copy over it.
-                                readonly property var codeBlocks: ChatMarkdown.codeBlocks(assistantText.textDocument, assistantText.text, assistantText.width, assistantText.contentWidth, assistantText.contentHeight, root.codePadding, root.codeLabelHeight)
-                                // A layout drops the margin of the first block and the last one: the
-                                // card that reaches out of the document gets the room as padding.
-                                topPadding: codeBlocks.reduce((most, block) => Math.max(most, -block.y), 0)
-                                bottomPadding: codeBlocks.reduce((most, block) => Math.max(most, block.y + block.height - contentHeight), 0)
-
-                                ChatCodeBlocks {
-                                    padding: root.codePadding
-                                    labelHeight: root.codeLabelHeight
-                                    originY: assistantText.topPadding
-                                    blocks: assistantText.codeBlocks
-                                    z: -1
-                                }
-
-                                ChatCodeBlocks {
-                                    padding: root.codePadding
-                                    labelHeight: root.codeLabelHeight
-                                    originY: assistantText.topPadding
-                                    blocks: assistantText.codeBlocks
-                                    chrome: true
-                                    z: 1
-                                }
-
-                                HoverHandler {
-                                    cursorShape: assistantText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
-                                }
-
-                                onSelectedTextChanged: {
-                                    root.noteSelection(assistantText);
-                                    if (selectedText !== "" && !restoring) {
-                                        forceActiveFocus();
-                                    }
-                                }
-
-                                // The message cannot take text: a printable key
-                                // goes to the input, which takes the keyboard
-                                // and the text.
-                                Keys.onPressed: event => {
-                                    if (event.text !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && !/[\x00-\x1f\x7f]/.test(event.text)) {
-                                        input.forceActiveFocus();
-                                        input.insert(input.cursorPosition, event.text);
-                                        event.accepted = true;
-                                    }
-                                }
-
-                                // The context menu of the message: it only
-                                // takes the right button, so the left one
-                                // still selects text as TextEdit does on its
-                                // own.
-                                MouseArea {
-                                    anchors.fill: parent
-                                    acceptedButtons: Qt.RightButton
-                                    onClicked: assistantMenu.popup()
-                                }
-
-                                RoostMenu {
-                                    id: assistantMenu
-
-                                    objectName: "chatRowMenu"
-
-                                    MenuRow {
-                                        objectName: "chatCopyMenuItem"
-                                        text: "Copy"
-                                        // No command of the keymap stands behind this Copy: the standard key of the platform.
-                                        key: Roost.copyKey
-                                        enabled: assistantText.selectedText !== ""
-                                        onTriggered: assistantText.copy()
-                                    }
-
-                                    MenuRow {
-                                        objectName: "chatQuoteMenuItem"
-                                        text: "Quote in Reply"
-                                        key: {
-                                            Roost.keymapRevision;
-                                            return Roost.keyOf("chat.quote");
-                                        }
-                                        enabled: assistantText.selectedText !== ""
-                                        onTriggered: root.quoteSelection(assistantText)
-                                    }
-                                }
                             }
                         }
                     }
 
-                    // One muted line with the bulb.
+                    // One muted line with the bulb; with a text it folds and unfolds
+                    // as a tool pill does, to the whole thought under the line.
                     DelegateChoice {
                         roleValue: "thinking"
 
@@ -1878,39 +1751,187 @@ FocusScope {
                             id: thinkingRow
 
                             required property string text
+                            required property int index
+
+                            readonly property Item pillItem: thought
+                            readonly property bool foldable: text !== ""
+                            // The person unfolded it.
+                            property bool unfolded: false
 
                             width: ListView.view.width
-                            implicitHeight: thinkingLine.implicitHeight + 8
+                            implicitHeight: thought.height + 8 + (thoughtBody.active ? Roost.theme.spaceSmall + thoughtBody.height : 0)
 
-                            RowLayout {
-                                id: thinkingLine
+                            // A pooled row is reused for another thought: it is folded again.
+                            ListView.onPooled: {
+                                leaveTheKeyboard();
+                                unfolded = false;
+                            }
+                            ListView.onReused: leaveTheKeyboard()
 
+                            function leaveTheKeyboard() {
+                                if (thought.focus || thoughtBody.item?.activeFocus) {
+                                    thought.focus = false;
+                                    feed.forceActiveFocus();
+                                }
+                            }
+
+                            function toggle() {
+                                if (!foldable) {
+                                    return;
+                                }
+                                // The text that goes keeps neither the keyboard nor a selection.
+                                if (thoughtBody.item?.activeFocus) {
+                                    thought.forceActiveFocus(Qt.OtherFocusReason);
+                                }
+                                thoughtBody.item?.deselect();
+                                // The person reads here: the growth must not pin the view
+                                // to the end, nor must what comes later.
+                                root.following = false;
+                                unfolded = !unfolded;
+                                feed.forceLayout();
+                                root.following = feed.isAtEnd();
+                            }
+
+                            Item {
+                                id: thought
+
+                                readonly property int foldRow: thinkingRow.index
+                                readonly property real chevronRoom: thinkingRow.foldable ? Roost.theme.space + Math.round(codeLabelMetrics.height) : 0
+
+                                objectName: "chatThought"
                                 x: feed.columnLeft + 8
                                 y: 4
-                                width: feed.column - 16
-                                spacing: Roost.theme.space
+                                width: thinkingLine.width + chevronRoom
+                                height: thinkingLine.implicitHeight
+                                Accessible.role: thinkingRow.foldable ? Accessible.Button : Accessible.StaticText
+                                Accessible.name: thinkingText.text
+                                Accessible.focusable: thinkingRow.foldable
+                                Accessible.expandable: thinkingRow.foldable
+                                Accessible.expanded: thinkingRow.unfolded
+                                // As the pill: the press action only while it can unfold.
+                                property bool pressConnected: false
+                                function syncPress() {
+                                    if (thinkingRow.foldable && !pressConnected) {
+                                        Accessible.pressAction.connect(thinkingRow.toggle);
+                                        pressConnected = true;
+                                    } else if (!thinkingRow.foldable && pressConnected) {
+                                        Accessible.pressAction.disconnect(thinkingRow.toggle);
+                                        pressConnected = false;
+                                    }
+                                }
+                                Component.onCompleted: syncPress()
+                                Connections {
+                                    target: thinkingRow
+
+                                    function onFoldableChanged() {
+                                        thought.syncPress();
+                                    }
+                                }
+                                Keys.onPressed: event => {
+                                    if (thinkingRow.foldable && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier) {
+                                        thinkingRow.toggle();
+                                        event.accepted = true;
+                                    }
+                                }
+                                onActiveFocusChanged: {
+                                    if (activeFocus) {
+                                        feed.reveal(thought);
+                                    }
+                                }
+
+                                HoverHandler {
+                                    id: thoughtHover
+                                }
+
+                                RowLayout {
+                                    id: thinkingLine
+
+                                    width: Math.min(implicitWidth, feed.column - 16 - thought.chevronRoom)
+                                    spacing: Roost.theme.space
+
+                                    Icon {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        size: Math.round(codeLabelMetrics.height)
+                                        color: Roost.theme.textMuted
+                                        // Tabler Icons, icons/outline/bulb.svg (THIRD_PARTY_LICENSES).
+                                        paths: '<path d="M3 12h1m8 -9v1m8 8h1m-15.4 -6.4l.7 .7m12.1 -.7l-.7 .7"/><path d="M9 16a5 5 0 1 1 6 0a3.5 3.5 0 0 0 -1 3a2 2 0 0 1 -4 0a3.5 3.5 0 0 0 -1 -3"/><path d="M9.7 17l4.6 0"/>'
+                                    }
+
+                                    Text {
+                                        id: thinkingText
+
+                                        objectName: "chatRowText"
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        // Unfolded, the text is below: the line does not say it twice.
+                                        text: !thinkingRow.foldable ? "Thinking…" : thinkingRow.unfolded ? "Thought" : "Thought: " + root.oneLine(root.clip(thinkingRow.text))
+                                        textFormat: Text.PlainText
+                                        maximumLineCount: 1
+                                        elide: Text.ElideRight
+                                        font: Roost.theme.metaFont
+                                        color: Roost.theme.textMuted
+                                    }
+                                }
 
                                 Icon {
-                                    Layout.alignment: Qt.AlignVCenter
+                                    objectName: "chatThoughtChevron"
+                                    x: thinkingLine.width + Roost.theme.space
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: thinkingRow.foldable
                                     size: Math.round(codeLabelMetrics.height)
-                                    color: Roost.theme.textMuted
-                                    // Tabler Icons, icons/outline/bulb.svg (THIRD_PARTY_LICENSES).
-                                    paths: '<path d="M3 12h1m8 -9v1m8 8h1m-15.4 -6.4l.7 .7m12.1 -.7l-.7 .7"/><path d="M9 16a5 5 0 1 1 6 0a3.5 3.5 0 0 0 -1 3a2 2 0 0 1 -4 0a3.5 3.5 0 0 0 -1 -3"/><path d="M9.7 17l4.6 0"/>'
+                                    color: thoughtHover.hovered ? Roost.theme.text : Roost.theme.textMuted
+                                    rotation: thinkingRow.unfolded ? 90 : 0
+                                    // Tabler Icons, icons/outline/chevron-right.svg (THIRD_PARTY_LICENSES).
+                                    paths: '<path d="M9 6l6 6l-6 6"/>'
                                 }
 
-                                Text {
-                                    id: thinkingText
-
-                                    objectName: "chatRowText"
-                                    Layout.fillWidth: true
-                                    Layout.alignment: Qt.AlignVCenter
-                                    text: thinkingRow.text !== "" ? "Thought: " + root.oneLine(root.clip(thinkingRow.text)) : "Thinking…"
-                                    textFormat: Text.PlainText
-                                    maximumLineCount: 1
-                                    elide: Text.ElideRight
-                                    font: Roost.theme.metaFont
-                                    color: Roost.theme.textMuted
+                                Rectangle {
+                                    objectName: "chatThoughtRing"
+                                    anchors.fill: parent
+                                    anchors.margins: -2 - Roost.theme.cursorRingWidth
+                                    anchors.leftMargin: -Roost.theme.space
+                                    anchors.rightMargin: -Roost.theme.space
+                                    visible: thought.activeFocus
+                                    radius: height / 2
+                                    color: "transparent"
+                                    border.width: Roost.theme.cursorRingWidth
+                                    border.color: Roost.theme.focus
                                 }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: thinkingRow.foldable
+                                    onClicked: thinkingRow.toggle()
+                                }
+                            }
+
+                            Loader {
+                                id: thoughtBody
+
+                                x: feed.columnLeft + 8
+                                y: thought.y + thought.height + Roost.theme.spaceSmall
+                                width: feed.column - 16
+                                active: thinkingRow.unfolded && thinkingRow.foldable
+                                sourceComponent: ChatMarkdownText {
+                                    objectName: "chatThoughtText"
+                                    panel: root
+                                    field: input
+                                    markdown: thinkingRow.text
+                                    color: Roost.theme.textSecondary
+                                }
+                            }
+
+                            // The ring of the text that has the keyboard (a selection).
+                            Rectangle {
+                                x: feed.columnLeft + 2
+                                y: thoughtBody.y
+                                width: thoughtBody.width + 12
+                                height: thoughtBody.height
+                                visible: thoughtBody.item?.activeFocus ?? false
+                                radius: Roost.theme.radiusControl
+                                color: "transparent"
+                                border.width: Roost.theme.cursorRingWidth
+                                border.color: Roost.theme.focus
                             }
                         }
                     }
@@ -2108,17 +2129,6 @@ FocusScope {
                                 }
                             }
 
-                            // Keeps the pill that has the keyboard (Tab) in the feed's view.
-                            function reveal() {
-                                const top = pill.mapToItem(feed, 0, 0).y - 4 - (pinnedPrompt.visible ? pinnedPrompt.height : 0);
-                                const bottom = pill.mapToItem(feed, 0, pill.height).y + 4;
-                                if (top < 0) {
-                                    feed.scrollBy(top);
-                                } else if (bottom > feed.height) {
-                                    feed.scrollBy(bottom - feed.height);
-                                }
-                            }
-
                             width: ListView.view.width
                             implicitHeight: toolColumn.implicitHeight + 8
 
@@ -2136,6 +2146,7 @@ FocusScope {
                                     // The widest the pill gets: the column.
                                     readonly property real widest: feed.column - 16
 
+                                    readonly property int foldRow: toolRow.index
                                     objectName: "chatToolPill"
                                     x: feed.columnLeft
                                     width: Math.min(pillRow.implicitWidth + 2 * toolRow.padX, widest)
@@ -2179,7 +2190,7 @@ FocusScope {
                                     }
                                     onActiveFocusChanged: {
                                         if (activeFocus) {
-                                            toolRow.reveal();
+                                            feed.reveal(pill);
                                         }
                                     }
                                     ToolTip.visible: pillHover.hovered
