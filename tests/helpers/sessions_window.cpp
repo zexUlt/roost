@@ -619,6 +619,12 @@ QString SessionsWindow::RowText(int row, const QString& objectName) {
     return text == nullptr ? QString{} : text->property("text").toString();
 }
 
+QString SessionsWindow::RowDetail(int row) {
+    const QString path = RowText(row, "sessionDetailPath");
+    return RowText(row, "sessionDetail") +
+           (path.isEmpty() ? QString{} : " · " + path);
+}
+
 TerminalItem* SessionsWindow::Terminal() {
     return PanelOf(TERMINAL)->findChild<TerminalItem*>("terminal");
 }

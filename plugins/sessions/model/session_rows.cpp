@@ -1,6 +1,7 @@
 #include "sessions/model/session_rows.hpp"
 
 #include <QRegularExpression>
+#include <QStringList>
 
 #include <algorithm>
 #include <map>
@@ -63,6 +64,37 @@ QString WaitingText(qint64 sinceMs, qint64 nowMs) {
     }
     return minutes < 60 ? QStringLiteral("waiting %1 min").arg(minutes)
                         : QStringLiteral("waiting %1 h").arg(minutes / 60);
+}
+
+QString ShortPath(const QString& path, const QString& home) {
+    QString rest = path;
+    QString result;
+    if (!home.isEmpty() && home != QLatin1String("/") &&
+        (path == home || path.startsWith(home + QLatin1Char('/')))) {
+        result = QStringLiteral("~");
+        rest = path.mid(home.size());
+    } else if (path.startsWith(QLatin1Char('/'))) {
+        result = QStringLiteral("/");
+        rest = path.mid(1);
+    }
+    const QStringList parts = rest.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        const QString& part = parts[i];
+        if (!result.isEmpty() && !result.endsWith(QLatin1Char('/'))) {
+            result += QLatin1Char('/');
+        }
+        if (i + 1 == parts.size()) {
+            result += part;
+            break;
+        }
+        // The first character, a hidden folder keeps its dot with it.
+        qsizetype keep = part.startsWith(QLatin1Char('.')) ? 2 : 1;
+        if (keep <= part.size() && part[keep - 1].isHighSurrogate()) {
+            ++keep;
+        }
+        result += part.left(keep);
+    }
+    return result;
 }
 
 const SessionEntry* OldestWaiting(const std::vector<SessionEntry>& sessions,

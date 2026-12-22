@@ -10,7 +10,6 @@
 
 #include <QDir>
 #include <QFile>
-#include <QFontMetricsF>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -65,7 +64,7 @@ class SessionsWaitingTest : public SessionsWindow {
 
 private:
     QString DetailOf(const QString& id) {
-        return RowText(static_cast<int>(Ids().indexOf(id)), "sessionDetail");
+        return RowDetail(static_cast<int>(Ids().indexOf(id)));
     }
 
     // The name a screen reader gets for the row.
@@ -163,21 +162,21 @@ private slots:
             return;
         }
         PIN_LIST_CLOCK(BETA, 12 * MINUTE_MS + 5'000);
-        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /w/beta"));
         // The same words go to a screen reader.
         QCOMPARE(AccessibleNameOf(BETA).split(", ").mid(1, 2),
                  (QStringList{"waiting 12 min", "/work/beta"}));
         // Other states keep their word.
-        QCOMPARE(DetailOf(ALPHA), QString("working · /work/alpha"));
-        QCOMPARE(DetailOf(GAMMA), QString("done · /work/gamma"));
+        QCOMPARE(DetailOf(ALPHA), QString("working · /w/alpha"));
+        QCOMPARE(DetailOf(GAMMA), QString("done · /w/gamma"));
 
         PIN_LIST_CLOCK(BETA, 30'000);
-        QCOMPARE(DetailOf(BETA), QString("waiting < 1 min · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting < 1 min · /w/beta"));
         PIN_LIST_CLOCK(BETA, 125 * MINUTE_MS);
-        QCOMPARE(DetailOf(BETA), QString("waiting 2 h · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting 2 h · /w/beta"));
         // A clock behind the stamp is under a minute, not negative.
         PIN_LIST_CLOCK(BETA, -5'000);
-        QCOMPARE(DetailOf(BETA), QString("waiting < 1 min · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting < 1 min · /w/beta"));
     }
 
     void TheWaitSurvivesAWindowRestart() {
@@ -190,7 +189,7 @@ private slots:
         const qint64 since =
             Role(ViewRow(static_cast<int>(Ids().indexOf(BETA))), "waitingSince")
                 .toLongLong();
-        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /w/beta"));
 
         CloseWindow();
         OpenWindow();
@@ -203,7 +202,7 @@ private slots:
             Role(ViewRow(static_cast<int>(Ids().indexOf(BETA))), "waitingSince")
                 .toLongLong(),
             since);
-        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /w/beta"));
     }
 
     // A session that asked a question in the terminal, with no hook installed:
@@ -228,7 +227,7 @@ private slots:
             return;
         }
         PIN_LIST_CLOCK(BETA, 3 * MINUTE_MS);
-        QCOMPARE(DetailOf(BETA), QString("waiting 3 min · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting 3 min · /w/beta"));
     }
 
     // From the list, with ALPHA open: the key opens DELTA, which waits
@@ -444,14 +443,13 @@ private slots:
 
         // The shot of the timer moves the clock and the text follows.
         PIN_LIST_CLOCK(BETA, 12 * MINUTE_MS);
-        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /work/beta"));
+        QCOMPARE(DetailOf(BETA), QString("waiting 12 min · /w/beta"));
         QVERIFY(panel->setProperty("nowMs", 0.0));
         QVERIFY(QMetaObject::invokeMethod(timer, "triggered"));
         QTRY_VERIFY_WITH_TIMEOUT(panel->property("nowMs").toDouble() > 0,
                                  TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(DetailOf(BETA),
-                                  QString("waiting < 1 min · /work/beta"),
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            DetailOf(BETA), QString("waiting < 1 min · /w/beta"), TIMEOUT_MS);
     }
 
     // The wait starts from its stamp, not from the phase of the minute timer:
@@ -489,9 +487,8 @@ private slots:
             TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(panel->property("nowMs").toDouble() > 0,
                                  TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(DetailOf(ALPHA),
-                                  QString("waiting < 1 min · /work/alpha"),
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            DetailOf(ALPHA), QString("waiting < 1 min · /w/alpha"), TIMEOUT_MS);
     }
 
     void TheWaitingRowIsDrawnInTheLightAndTheDarkTheme_data() {
@@ -520,12 +517,12 @@ private slots:
         }
         const QString theme = dark ? "dark" : "light";
         for (const auto& [afterMs, word, step] :
-             {std::tuple{30'000LL, QString("waiting < 1 min · /work/beta"),
+             {std::tuple{30'000LL, QString("waiting < 1 min · /w/beta"),
                          QString("under-a-minute")},
               std::tuple{12 * MINUTE_MS + 5'000,
-                         QString("waiting 12 min · /work/beta"),
+                         QString("waiting 12 min · /w/beta"),
                          QString("minutes")},
-              std::tuple{125 * MINUTE_MS, QString("waiting 2 h · /work/beta"),
+              std::tuple{125 * MINUTE_MS, QString("waiting 2 h · /w/beta"),
                          QString("hours")}}) {
             PIN_LIST_CLOCK(BETA, afterMs);
             QCOMPARE(DetailOf(BETA), word);
@@ -537,9 +534,9 @@ private slots:
         TheWaitingRowIsDrawnInTheLightAndTheDarkTheme_data();
     }
 
-    // The narrowest list, a long folder and an unread session: the cut is in
-    // the folder, `12 min` stays whole, and the unread dot keeps clear of the
-    // line.
+    // The narrowest list, a long folder and an unread session: the time stays
+    // whole, the folder is shortened (and cut in the middle if still too long),
+    // and the unread dot keeps clear of the line.
     void TheNarrowestListCutsTheFolderNotTheTime() {
         QFETCH(bool, dark);
         FailOnWarnings();
@@ -549,7 +546,7 @@ private slots:
         }
         const QString cwd =
             "/work/a-long-folder/of-the-monorepo/with/deep/nesting/beta";
-        Boot(1, FAKE_CLAUDE, false, [this, &cwd] {
+        Boot(2, FAKE_CLAUDE, false, [this, &cwd] {
             QSaveFile agents(AgentsPath());
             QSaveFile document(Dir_->filePath("config/sessions.json"));
             const QJsonArray rows{QJsonObject{{"id", BETA},
@@ -557,7 +554,13 @@ private slots:
                                               {"cwd", cwd},
                                               {"kind", "background"},
                                               {"state", "blocked"},
-                                              {"status", "idle"}}};
+                                              {"status", "idle"}},
+                                  QJsonObject{{"id", ALPHA},
+                                              {"name", "Fix the flaky test"},
+                                              {"cwd", cwd},
+                                              {"kind", "background"},
+                                              {"state", "working"},
+                                              {"status", "busy"}}};
             return QDir().mkpath(Dir_->filePath("config")) &&
                    agents.open(QIODevice::WriteOnly) &&
                    agents.write(QJsonDocument(rows).toJson()) > 0 &&
@@ -578,13 +581,17 @@ private slots:
                 QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
             QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
         }
+        PIN_LIST_CLOCK(BETA, 12 * MINUTE_MS + 5'000);
+        QTRY_VERIFY_WITH_TIMEOUT(RowItem(0) != nullptr && RowItem(1) != nullptr,
+                                 TIMEOUT_MS);
+        QVERIFY(SaveSnapshot(Window(),
+                             (dark ? "dark" : "light") + QString("-normal")));
         for (int i = 0; i < 30; ++i) {
             PressListCommand(Qt::Key_Comma);
         }
         QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(Slot(LIST)->width()),
                                   Slot(LIST)->property("minimumWidth").toInt(),
                                   TIMEOUT_MS);
-        PIN_LIST_CLOCK(BETA, 12 * MINUTE_MS + 5'000);
         QQuickItem* row = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
             (row = RowItem(static_cast<int>(Ids().indexOf(BETA)))) != nullptr,
@@ -597,17 +604,18 @@ private slots:
         QVERIFY(detail != nullptr && dot != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(dot->isVisible() && detail->width() > 0,
                                  TIMEOUT_MS);
-        QVERIFY(detail->property("truncated").toBool());
-        // What the label shows: the time is in it whole.
-        const QString shown =
-            QFontMetricsF(detail->property("font").value<QFont>())
-                .elidedText(detail->property("text").toString(),
-                            static_cast<Qt::TextElideMode>(
-                                detail->property("elide").toInt()),
-                            detail->width());
-        QVERIFY2(shown.startsWith("waiting 12 min"), qPrintable(shown));
+        // The time is whole: its label is not cut, and the folder is the
+        // short one.
+        QVERIFY(!detail->property("truncated").toBool());
+        QVERIFY(detail->width() >= detail->property("implicitWidth").toReal());
+        QCOMPARE(detail->property("text").toString(),
+                 QString("waiting 12 min"));
+        QQuickItem* path = row->findChild<QQuickItem*>("sessionDetailPath");
+        QVERIFY(path != nullptr);
+        QCOMPARE(path->property("text").toString(),
+                 QString("/w/a/o/w/d/n/beta"));
         // The dot is to the right of the line.
-        QVERIFY(detail->mapToItem(row, QPointF(detail->width(), 0)).x() <=
+        QVERIFY(path->mapToItem(row, QPointF(path->width(), 0)).x() <=
                 dot->x());
         QVERIFY(SaveSnapshot(Window(),
                              (dark ? "dark" : "light") + QString("-narrow")));

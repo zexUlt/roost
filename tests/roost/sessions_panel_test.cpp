@@ -104,10 +104,11 @@ private slots:
         }
         // The waiting row says for how long, at the instant the clock is set.
         PIN_LIST_CLOCK(BETA, 0);
-        QCOMPARE(RowText(0, "sessionDetail"), QString("working · /work/alpha"));
-        QCOMPARE(RowText(1, "sessionDetail"),
-                 QString("waiting < 1 min · /work/beta"));
-        QCOMPARE(RowText(2, "sessionDetail"), QString("done · /work/gamma"));
+        // The markup is text; the folder is cut at each slash, even the one of
+        // `</b>`.
+        QCOMPARE(RowDetail(0), QString("working · /w/alpha"));
+        QCOMPARE(RowDetail(1), QString("waiting < 1 min · /w/beta"));
+        QCOMPARE(RowDetail(2), QString("done · /w/gamma"));
         QVERIFY(ListStatusNow().isEmpty());
         QVERIFY(!ListStatus()->isVisible());
     }
@@ -133,8 +134,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(RowItem(0) != nullptr, TIMEOUT_MS);
 
         QCOMPARE(RowText(0, "sessionTitle"), title);
-        QCOMPARE(RowText(0, "sessionDetail"), QString("working · ") + cwd);
-        for (const char* name : {"sessionTitle", "sessionDetail"}) {
+        QCOMPARE(RowDetail(0), QString("working · /w/</b>"));
+        for (const char* name :
+             {"sessionTitle", "sessionDetail", "sessionDetailPath"}) {
             const QObject* label = RowItem(0)->findChild<QObject*>(name);
             QVERIFY(label != nullptr);
             QCOMPARE(label->property("textFormat").toInt(),
@@ -178,9 +180,9 @@ private slots:
 
         QCOMPARE(RowText(1, "sessionTitle"),
                  QString("line1 line2 tabbed cr ls del"));
-        QCOMPARE(RowText(1, "sessionDetail"),
-                 QString("working · /work/al pha"));
-        for (const char* name : {"sessionTitle", "sessionDetail"}) {
+        QCOMPARE(RowDetail(1), QString("working · /w/al pha"));
+        for (const char* name :
+             {"sessionTitle", "sessionDetail", "sessionDetailPath"}) {
             const QObject* plain = RowItem(0)->findChild<QObject*>(name);
             const QObject* odd = RowItem(1)->findChild<QObject*>(name);
             QVERIFY(plain != nullptr && odd != nullptr);

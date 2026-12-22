@@ -325,6 +325,10 @@ public:
 
     QString RowText(int row, const QString& objectName);
 
+    // The second line of the row as it reads: the word, then the shortened
+    // folder after " · " (none without a folder).
+    QString RowDetail(int row);
+
     // The minute clock of the list panel stopped at `afterMs` after the
     // session began to wait (the `waitingSince` roostd gave it; waits for it):
     // the row says what it says at that instant, whatever the machine clock

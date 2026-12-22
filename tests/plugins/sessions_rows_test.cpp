@@ -84,6 +84,7 @@ private slots:
     void AnOpenedArchivedSessionIsHiddenOutsideTheArchive();
     void OnlyTheFirstUnpinnedHeaderAfterAPinnedOneStartsUnpinned();
     void TheWaitingTextFloorsTheMinutesThenTheHours();
+    void ShortPathCutsEveryFolderButTheLastToItsFirstCharacter();
     void TheWaitingRowCarriesTheStamp();
     void WaitingLongestPutsTheOldestWaitFirstThenRankedThenTheRest();
     void RecentActivityPutsTheLatestFirstAndFallsBackToStartedAt();
@@ -405,6 +406,37 @@ void SessionsRowsTest::TheWaitingTextFloorsTheMinutesThenTheHours() {
     QCOMPARE(text(-5'000), QStringLiteral("waiting < 1 min"));
     // No stamp: the bare word, as before.
     QCOMPARE(WaitingText(0, since), QStringLiteral("waiting"));
+}
+
+void SessionsRowsTest::ShortPathCutsEveryFolderButTheLastToItsFirstCharacter() {
+    const QString home = QStringLiteral("/Users/alice");
+    const auto shorten = [&](const char* path) {
+        return ShortPath(QString::fromUtf8(path), home);
+    };
+    QCOMPARE(shorten("/Users/alice"), QStringLiteral("~"));
+    QCOMPARE(shorten("/Users/alice/roost"), QStringLiteral("~/roost"));
+    QCOMPARE(shorten("/Users/alice/my/long/path"),
+             QStringLiteral("~/m/l/path"));
+    QCOMPARE(shorten("/Users/alice/.config/roost/x"),
+             QStringLiteral("~/.c/r/x"));
+    QCOMPARE(shorten("/Users/alice/work/.hidden"),
+             QStringLiteral("~/w/.hidden"));
+    QCOMPARE(shorten("/usr/local/bin"), QStringLiteral("/u/l/bin"));
+    QCOMPARE(shorten("/work/a-long-folder/beta"), QStringLiteral("/w/a/beta"));
+    QCOMPARE(shorten("/"), QStringLiteral("/"));
+    QCOMPARE(shorten(""), QString());
+    // Only starts like the home: not under it.
+    QCOMPARE(shorten("/Users/alice2/x"), QStringLiteral("/U/a/x"));
+    QCOMPARE(shorten("/Users/alice2"), QStringLiteral("/U/alice2"));
+    // A trailing slash and a wide first character.
+    QCOMPARE(shorten("/usr/local/"), QStringLiteral("/u/local"));
+    QCOMPARE(ShortPath(QStringLiteral("/\U0001F600dir/x"), home),
+             QStringLiteral("/\U0001F600/x"));
+    // No home to compare with: nothing becomes "~".
+    QCOMPARE(ShortPath(QStringLiteral("/Users/alice/x"), QString()),
+             QStringLiteral("/U/a/x"));
+    QCOMPARE(ShortPath(QStringLiteral("/a/b"), QStringLiteral("/")),
+             QStringLiteral("/a/b"));
 }
 
 void SessionsRowsTest::TheWaitingRowCarriesTheStamp() {
