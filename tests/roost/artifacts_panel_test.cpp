@@ -1496,6 +1496,9 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // The slot of the list is at least its minimum, which grows with the
+        // font: the window is wide enough for the words at any of them.
+        Window()->resize(1040, Window()->height());
         Open();
         QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
         // A picture: `Fit` and `100%` are in the head too.

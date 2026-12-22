@@ -390,15 +390,22 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(ran.isFinished(), TIMEOUT_MS);
         };
         QCOMPARE(SlotByInstance("list")->width(), 320.0);
+        // From 400, not 320: a step from 320 can land under the least width
+        // of the list, which grows with the font.
+        Layout start;
+        start.Root = Pair("list", "terminal", 400);
+        Shell_->SetLayout(start);
+        QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 400.0,
+                                  TIMEOUT_MS);
         step();
-        QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 300.0,
+        QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 380.0,
                                   TIMEOUT_MS);
 
         // A layout that is set after a step still sets the width.
         Layout wider;
-        wider.Root = Pair("list", "terminal", 400);
+        wider.Root = Pair("list", "terminal", 450);
         Shell_->SetLayout(wider);
-        QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 400.0,
+        QTRY_COMPARE_WITH_TIMEOUT(SlotByInstance("list")->width(), 450.0,
                                   TIMEOUT_MS);
 
         // A saved width over the limit is not pulled to it by a step to the
