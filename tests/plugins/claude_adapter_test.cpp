@@ -40,7 +40,9 @@ QByteArray Agents(const QJsonArray& entries) {
 }
 
 QJsonObject Entry(const QString& id, const QString& state) {
-    return {{"id", id}, {"kind", "background"}, {"state", state}};
+    // With a pid: the listing of a live session names its process.
+    return {
+        {"id", id}, {"kind", "background"}, {"state", state}, {"pid", 4242}};
 }
 
 QJsonObject Request(qint64 id, const QString& method,
@@ -347,6 +349,7 @@ private slots:
              .StartedAt = 1790150200000,
              .ActiveAt = 1790150200000,
              .Detail = "",
+             .Ended = true,
              .Prs = {},
              .TranscriptId = {},
              .WaitingFor = {},
@@ -390,6 +393,29 @@ private slots:
         QVERIFY(found != listing->Sessions.end());
         QCOMPARE(found->State, QStringLiteral("blocked"));
         QCOMPARE(found->WaitingFor, QStringLiteral("permission prompt"));
+    }
+
+    // claude_agents.json: gamma alone has no `pid`, its process is gone. A
+    // process that ends or comes back is in the next listing.
+    void ASessionWithNoPidIsEnded() {
+        const QString gamma = "bg-2c3d4e5f";
+        const QString beta = "bg-1b2c3d4e";
+        Put("agents.json", ReadFixture());
+        StartAdapter();
+        QVERIFY(ListSessions().isArray());
+        QCOMPARE(Row(gamma).value("ended"), QJsonValue(true));
+        QVERIFY(!Row(beta).contains("ended"));
+
+        QJsonArray entries = QJsonDocument::fromJson(ReadFixture()).array();
+        QJsonObject gone = entries[1].toObject();
+        gone.remove("pid");
+        gone.remove("status");
+        entries[1] = gone;
+        Put("agents.json", Agents(entries));
+        QTRY_COMPARE_WITH_TIMEOUT(Row(beta).value("ended"), QJsonValue(true),
+                                  TIMEOUT_MS);
+        Put("agents.json", ReadFixture());
+        QTRY_VERIFY_WITH_TIMEOUT(!Row(beta).contains("ended"), TIMEOUT_MS);
     }
 
     void StatesAreMapped_data() {

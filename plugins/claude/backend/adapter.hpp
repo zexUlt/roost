@@ -72,7 +72,7 @@ struct AdapterOptions {
 // at a time, and answers roostd from the last run:
 //
 //   agent.listSessions {agent: "claude"} -> [{id, state, title, cwd,
-//     startedAt?, activeAt?, detail?}]
+//     startedAt?, activeAt?, ended?, detail?}]
 //   agent.attachCommand {agent: "claude", session} -> {program, args} that
 //     runs `<Program> attach <session>`, or null for a session it does not
 //     list; for a pending id (see newSession) -> {program, args, cwd} of the

@@ -28,6 +28,8 @@ struct Session {
     // What a blocked, done or failed session waits for or did, from its
     // state.json (see ReadDetail); empty if unknown.
     QString Detail;
+    // The listing names no process (no `pid`): the session has ended.
+    bool Ended = false;
     // https URLs of the pull requests in `children` of its state.json.
     QStringList Prs;
     // For the chat only (design.md §7, "Chat Claude"), never sent to roostd:
@@ -43,11 +45,11 @@ struct Session {
                WorkingDirectory == other.WorkingDirectory &&
                State == other.State && StartedAt == other.StartedAt &&
                ActiveAt == other.ActiveAt && Detail == other.Detail &&
-               Prs == other.Prs;
+               Ended == other.Ended && Prs == other.Prs;
     }
 };
 
-// {id, state, title, cwd, startedAt?, activeAt?, detail?, prs?}, as
+// {id, state, title, cwd, startedAt?, activeAt?, ended?, detail?, prs?}, as
 // agent.listSessions answers.
 QJsonObject ToJson(const Session& session);
 

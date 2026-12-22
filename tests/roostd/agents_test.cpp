@@ -340,6 +340,23 @@ private slots:
         }
     }
 
+    void AnEndedGoesToJsonAndBackAndNotWithoutOne() {
+        QJsonObject object = Session("s1", "blocked");
+        QVERIFY(!SessionFromJson("claude", object)->Ended);
+        object.insert("ended", true);
+        const auto session = SessionFromJson("claude", object);
+        QVERIFY(session && session->Ended);
+        QCOMPARE(ToJson(*session).value("ended"), QJsonValue(true));
+        object.insert("ended", false);
+        QVERIFY(!ToJson(*SessionFromJson("claude", object)).contains("ended"));
+        for (const QJsonValue& bad : {QJsonValue(0), QJsonValue("true"),
+                                      QJsonValue(QJsonValue::Null)}) {
+            object.insert("ended", bad);
+            QVERIFY2(!SessionFromJson("claude", object),
+                     qPrintable(QJsonDocument(QJsonArray{bad}).toJson()));
+        }
+    }
+
     void ADetailGoesToJsonAndBackAndNotWithoutOne() {
         AgentSession session{.Agent = "claude",
                              .Id = "s1",
@@ -944,6 +961,35 @@ private slots:
                                       {"session", Session("s1", "blocked")}})});
         QCOMPARE(events.size(), 1);
         QCOMPARE(events[0].value("waitingSince").toInteger(), qint64{3000});
+    }
+
+    // The process of a waiting session ends and comes back between two
+    // listings: the wait goes on.
+    void TheWaitGoesOnWhenTheSessionEndsAndComesBack() {
+        AddPlugin("one", {"claude"});
+        QVERIFY(Start());
+        QVERIFY(WaitForAgentCalls("one", 1));
+        const auto list = [this](bool ended) {
+            QJsonObject session = Session("s1", "blocked");
+            if (ended) {
+                session.insert("ended", true);
+            }
+            SetAnswers(
+                "one",
+                {{"agent.listSessions",
+                  QJsonObject{{"claude", Result(QJsonArray{session})}}}});
+            return ListedById().value("s1");
+        };
+        NowMs_ = 1000;
+        QCOMPARE(list(false).value("waitingSince").toInteger(), qint64{1000});
+        NowMs_ = 2000;
+        const QJsonObject ended = list(true);
+        QCOMPARE(ended.value("ended"), QJsonValue(true));
+        QCOMPARE(ended.value("waitingSince").toInteger(), qint64{1000});
+        NowMs_ = 3000;
+        const QJsonObject alive = list(false);
+        QVERIFY(!alive.contains("ended"));
+        QCOMPARE(alive.value("waitingSince").toInteger(), qint64{1000});
     }
 
     void TheWaitIsTheSameForANewConnection() {

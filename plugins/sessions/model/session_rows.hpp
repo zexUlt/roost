@@ -30,6 +30,8 @@ struct SessionEntry {
     // When the session was last active, ms since the epoch; 0 if the listing
     // did not say. Orders the Recent mode, never shown.
     qint64 ActiveAt = 0;
+    // The adapter says the process is gone; it waits behind the live ones.
+    bool Ended = false;
     // "" is uncategorized.
     QString Category;
     // Shown as unread: already not working and not opened. Drives the Unread
@@ -47,7 +49,8 @@ enum class ETab { All, Active, Unread };
 
 // How the list orders the sessions. Category groups them under headers; the
 // other two are flat (session rows only): Waiting puts the sessions that
-// wait first, the longest wait on top; Recent the latest activity first.
+// wait first, the longest wait on top (the
+// ended ones below the live); Recent the latest activity first.
 enum class ESort { Category, Waiting, Recent };
 
 struct ViewState {
@@ -135,7 +138,8 @@ QString WaitingText(qint64 sinceMs, qint64 nowMs);
 QString ShortPath(const QString& path, const QString& home);
 
 // The session that has waited longest: the smallest `WaitingSince` above 0
-// among those not archived, the first in `sessions` on a tie; nullptr when
+// among those not archived, the live ones before the Ended ones, the first in
+// `sessions` on a tie; nullptr when
 // none waits (or none says since when). With the key of the session that is
 // open: the one that waits next after it, the oldest again after the newest,
 // so that the key goes round the queue; the open session itself when it is
@@ -168,7 +172,8 @@ QString SessionKey(const QString& agent, const QString& id);
 //
 // A flat Sort (Waiting, Recent) has no groups, headers, pins or folds: the
 // filters above apply as they do, and the sessions that pass them are
-// ordered. Waiting: those with a WaitingSince first, the oldest first; then
+// ordered. Waiting: those with a WaitingSince first, in the order of
+// OldestWaiting; then
 // the Ranked, then the rest, in the order of `sessions`. Recent: by ActiveAt
 // (StartedAt where there is none), the latest first. Ties keep the order of
 // `sessions`.

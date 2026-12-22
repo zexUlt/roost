@@ -41,7 +41,7 @@ namespace roost::sessions {
 class SessionsList : public QAbstractListModel {
     Q_OBJECT
     // Any item model with the roles agent, id, title, cwd, state, startedAt,
-    // waitingSince, activeAt.
+    // waitingSince, activeAt, ended.
     Q_PROPERTY(QAbstractItemModel* source READ source WRITE setSource NOTIFY
                    sourceChanged)
     // Whether the first list of the connection is in: the rows of a reset

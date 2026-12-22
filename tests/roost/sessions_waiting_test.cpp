@@ -100,7 +100,9 @@ private:
     // (the row of BETA: state blocked, status idle) and the rest as the
     // fixture has them, but BETA, which works when it is not among them. The
     // file is replaced whole.
-    bool ListBlocked(const QStringList& blocked) const {
+    // Those of `ended` have no process: no `pid` and no `status`.
+    bool ListBlocked(const QStringList& blocked,
+                     const QStringList& ended = {}) const {
         QJsonArray rows;
         for (const QJsonValue& value :
              QJsonDocument::fromJson(
@@ -113,6 +115,10 @@ private:
             } else if (row.value("state") == "blocked") {
                 row["state"] = "working";
                 row["status"] = "busy";
+            }
+            if (ended.contains(row.value("id").toString())) {
+                row.remove("pid");
+                row.remove("status");
             }
             rows.append(row);
         }
@@ -275,6 +281,35 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(ScreenNow().contains(Greeting(expected)),
                                      TIMEOUT_MS);
             QVERIFY(NoticeNow().isEmpty());
+        }
+    }
+
+    // The process of DELTA, which waits longest, ends between two polls: the
+    // live BETA goes first, DELTA after it, and its wait is not started anew.
+    void NextWaitingGoesToTheEndedSessionAfterTheLiveOnes() {
+        FailOnWarnings();
+        BootWithDeltaWaitingFirst();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const qint64 since = StampOf(DELTA);
+        QObject* model = PanelOf(LIST)->findChild<QObject*>("sessionsModel");
+        QVERIFY(model != nullptr);
+        const auto first = [model] {
+            QVariant ref;
+            QMetaObject::invokeMethod(model, "oldestWaiting",
+                                      Q_RETURN_ARG(QVariant, ref),
+                                      Q_ARG(QVariant, QVariant()));
+            return ref.toMap().value("id").toString();
+        };
+        QCOMPARE(first(), DELTA);
+        QVERIFY(ListBlocked({DELTA, BETA}, {DELTA}));
+        QTRY_COMPARE_WITH_TIMEOUT(first(), BETA, TIMEOUT_MS);
+        QCOMPARE(StampOf(DELTA), since);
+        for (const QString& expected : {BETA, DELTA}) {
+            PressNextWaiting();
+            QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), expected, TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
         }
     }
 

@@ -24,8 +24,8 @@ namespace roost::api {
 
 // The sessions of all agents (sessions.list, design.md §4), kept as rows: one
 // QJsonObject per session with the fields roostd gives it, {agent, id, title,
-// cwd, state, startedAt?, agentTitle, waitingSince?, activeAt?}. The model
-// roles of Roost.sessions are these keys (FIELDS). A row is identified by
+// cwd, state, startedAt?, agentTitle, waitingSince?, activeAt?, ended?}. The
+// model roles of Roost.sessions are these keys (FIELDS). A row is identified by
 // (agent, id); the rows keep the order of roostd's answer, and a session that
 // is new is appended.
 //
@@ -61,17 +61,18 @@ class SessionService : public QObject {
     Q_OBJECT
 
 public:
-    // The keys of a row, startedAt, waitingSince (when roostd saw the
-    // session start to wait, ms since the epoch, only while it is blocked) and
-    // activeAt (when the session was last active, ms since the epoch) being the
-    // ones that may be absent. `title` is the name the user gave the
-    // session, else the agent's title, which `agentTitle` always is.
+    // The keys of a row, ended (the process of the session is gone), startedAt,
+    // waitingSince (when roostd saw the session start to wait, ms since the
+    // epoch, only while it is blocked) and activeAt (when the session was last
+    // active, ms since the epoch) being the ones that may be absent. `title` is
+    // the name the user gave the session, else the agent's title, which
+    // `agentTitle` always is.
     static inline const QStringList FIELDS = {
         QStringLiteral("agent"),      QStringLiteral("id"),
         QStringLiteral("title"),      QStringLiteral("cwd"),
         QStringLiteral("state"),      QStringLiteral("startedAt"),
         QStringLiteral("agentTitle"), QStringLiteral("waitingSince"),
-        QStringLiteral("activeAt")};
+        QStringLiteral("activeAt"),   QStringLiteral("ended")};
 
     // The delays are those of the retry above (ApiOptions).
     SessionService(IoThread& io, BusService& bus,

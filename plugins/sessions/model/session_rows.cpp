@@ -43,6 +43,13 @@ struct Group {
     int Ranked = 0;
 };
 
+// The order of the waiting queue: the live ones first, then by the start of
+// the wait.
+bool WaitsBefore(const SessionEntry* a, const SessionEntry* b) {
+    return std::tie(a->Ended, a->WaitingSince) <
+           std::tie(b->Ended, b->WaitingSince);
+}
+
 }  // namespace
 
 QString TitleOf(const SessionEntry& session) {
@@ -107,7 +114,7 @@ const SessionEntry* OldestWaiting(const std::vector<SessionEntry>& sessions,
         }
     }
     // Stable: a tie stays in the order of the source.
-    std::ranges::stable_sort(waiting, {}, &SessionEntry::WaitingSince);
+    std::ranges::stable_sort(waiting, WaitsBefore);
     const auto opened = std::ranges::find_if(waiting, [&](const auto* session) {
         return SessionKey(session->Agent, session->Id) == openedKey;
     });
@@ -192,8 +199,7 @@ RowsResult BuildRows(const std::vector<SessionEntry>& sessions,
                 const bool aWaits = a->WaitingSince > 0;
                 const bool bWaits = b->WaitingSince > 0;
                 if (aWaits || bWaits) {
-                    return aWaits &&
-                           (!bWaits || a->WaitingSince < b->WaitingSince);
+                    return aWaits && (!bWaits || WaitsBefore(a, b));
                 }
                 return a->Ranked && !b->Ranked;
             });
