@@ -815,11 +815,11 @@ private slots:
         QCOMPARE(InRow(ViewRowOf(BETA), "sessionDetail")
                      ->property("text")
                      .toString(),
-                 QString("waiting < 1 min · /work/beta"));
+                 QString("waiting < 1 min"));
         QCOMPARE(InRow(ViewRowOf(ALPHA), "sessionDetail")
                      ->property("text")
                      .toString(),
-                 QString("working · /work/alpha"));
+                 QString("working"));
     }
 
     void ACategoryHeaderHasABarAndATintAndAFoldedOneCountsItsUnread() {

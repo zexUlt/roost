@@ -126,6 +126,14 @@ QString StateWord(const QString& state);
 // `sinceMs` of 0 (unknown) is the bare "waiting".
 QString WaitingText(qint64 sinceMs, qint64 nowMs);
 
+// The working directory as the second line of a row shows it, the way fish
+// shortens it (prompt_pwd): `home` and what is under it become `~`, every
+// component but the last is cut to its first character (a hidden one keeps the
+// dot: `.c`), the last stays whole. `/usr/local/bin` is `/u/l/bin`,
+// `/Users/me/my/long/path` with that home is `~/m/l/path`. A `path` that only
+// starts like `home` (`/Users/me2/x`) is not under it. Empty gives empty.
+QString ShortPath(const QString& path, const QString& home);
+
 // The session that has waited longest: the smallest `WaitingSince` above 0
 // among those not archived, the first in `sessions` on a tie; nullptr when
 // none waits (or none says since when). With the key of the session that is

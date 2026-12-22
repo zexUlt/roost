@@ -532,6 +532,10 @@ QString SessionsList::waitingText(qint64 since, qint64 now) const {
     return WaitingText(since, now);
 }
 
+QString SessionsList::shortPath(const QString& path) const {
+    return ShortPath(path, QDir::homePath());
+}
+
 QVariant SessionsList::sessionOf(const QVariant& ref) const {
     const QString key = keyOf(ref);
     if (key.isEmpty()) {

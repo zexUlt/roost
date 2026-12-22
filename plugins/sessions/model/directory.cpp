@@ -6,14 +6,12 @@
 
 namespace roost::sessions {
 
-namespace {
-
-// `home` itself or a path under it, as a prefix of `path` that ends at a
-// separator or at the end of the path.
 bool IsUnder(const QString& path, const QString& home) {
     return path.startsWith(home) &&
            (path.size() == home.size() || path.at(home.size()) == u'/');
 }
+
+namespace {
 
 QString Expanded(const QString& path) {
     if (path == u'~' || path.startsWith(QStringLiteral("~/"))) {

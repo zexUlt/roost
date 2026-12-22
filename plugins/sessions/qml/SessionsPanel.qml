@@ -741,7 +741,8 @@ FocusScope {
             "id": item.model.id
         };
         dragTitle = oneLine(item.model.title);
-        dragDetail = oneLine(detailWord(item.model) + " · " + item.model.cwd);
+        const dragCwd = sessionsList.shortPath(oneLine(item.model.cwd));
+        dragDetail = oneLine(detailWord(item.model)) + (dragCwd === "" ? "" : " · " + dragCwd);
         dragAgent = item.model.agent;
         dragCategory = item.model.category;
         dragSize = Qt.size(item.width, item.height);
@@ -3131,17 +3132,58 @@ FocusScope {
                     opacity: row.isRenaming ? 0 : 1
                 }
 
-                Label {
-                    id: detailText
-
-                    objectName: "sessionDetail"
-                    textFormat: Text.PlainText
+                // The second line: the state word (or the waiting time) is never
+                // cut, the folder (shortened, see SessionsList.shortPath) takes the
+                // rest of the width and is cut in the middle.
+                Row {
                     width: parent.width
-                    visible: row.showsDetail
-                    elide: Text.ElideMiddle
-                    color: row.isWaiting ? Roost.theme.attention : Roost.theme.textSecondary
-                    font: Roost.theme.smallFont
-                    text: row.isHeader ? "" : root.oneLine(root.detailWord(row.model) + " · " + row.model.cwd)
+
+                    Label {
+                        id: detailText
+
+                        objectName: "sessionDetail"
+                        textFormat: Text.PlainText
+                        visible: row.showsDetail
+                        // Whole unless the word alone is wider than the line.
+                        width: Math.min(implicitWidth, parent.width)
+                        elide: Text.ElideRight
+                        color: row.isWaiting ? Roost.theme.attention : Roost.theme.textSecondary
+                        font: Roost.theme.smallFont
+                        text: row.isHeader ? "" : root.oneLine(root.detailWord(row.model))
+                    }
+
+                    Label {
+                        id: detailSeparator
+
+                        objectName: "sessionDetailSeparator"
+                        textFormat: Text.PlainText
+                        visible: row.showsDetail && detailPath.text !== "" && detailText.width + implicitWidth < parent.width
+                        color: detailText.color
+                        font: Roost.theme.smallFont
+                        text: " · "
+                    }
+
+                    Label {
+                        id: detailPath
+
+                        objectName: "sessionDetailPath"
+                        textFormat: Text.PlainText
+                        width: Math.max(0, parent.width - detailText.width - detailSeparator.implicitWidth)
+                        visible: row.showsDetail && text !== ""
+                        elide: Text.ElideMiddle
+                        color: detailText.color
+                        font: Roost.theme.smallFont
+                        text: row.isHeader ? "" : sessionsList.shortPath(root.oneLine(row.model.cwd))
+
+                        // The short form is not unique: the full folder is the tip.
+                        HoverHandler {
+                            id: pathHover
+                        }
+
+                        ToolTip.visible: pathHover.hovered && text !== ""
+                        ToolTip.delay: 600
+                        ToolTip.text: row.isHeader ? "" : root.oneLine(row.model.cwd)
+                    }
                 }
             }
 
