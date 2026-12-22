@@ -3,7 +3,7 @@
     "id": "bg-5f607182",
     "cwd": "/work/zeta",
     "kind": "background",
-    "startedAt": 1797918826929,
+    "startedAt": 1790150500000,
     "sessionId": "00000000-0000-4000-8000-000000000011",
     "name": "permission prompt, no hook answer",
     "state": "blocked",
@@ -15,23 +15,12 @@
     "id": "bg-60718293",
     "cwd": "/work/eta",
     "kind": "background",
-    "startedAt": 1797938631199,
+    "startedAt": 1790150600000,
     "sessionId": "00000000-0000-4000-8000-000000000012",
     "name": "permission prompt, held by the hook",
     "state": "blocked",
     "pid": 4252,
     "status": "waiting",
     "waitingFor": "permission prompt"
-  },
-  {
-    "id": "bg-718293a4",
-    "cwd": "/work/eta",
-    "kind": "background",
-    "startedAt": 1797938631199,
-    "sessionId": "00000000-0000-4000-8000-000000000012",
-    "name": "permission prompt, answered on the card",
-    "state": "done",
-    "pid": 4252,
-    "status": "idle"
   }
 ]

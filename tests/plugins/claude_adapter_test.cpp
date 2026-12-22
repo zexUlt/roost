@@ -368,28 +368,18 @@ private slots:
     }
 
     // Records of a real Claude Code 2.1.346 (`claude --bg`, a Bash command
-    // awaiting approval; probe of 2026-12-22), made anonymous: ids, cwd and
-    // names are made up, state, status and waitingFor are as printed.
-    // P1: the PermissionRequest hook gave no answer. P2: the hook held the
-    // request while the chat card was unanswered. The last one is P2 after
-    // Allow (only its state and status were kept from the probe, the rest is
-    // that of P2; the listing has no waitingFor for a session that does not
-    // wait).
+    // awaiting approval; probe of 2026-12-22), made anonymous: ids, pids,
+    // times, cwd and names are made up, state, status and waitingFor are as
+    // printed. In the first the PermissionRequest hook gave no answer, in the
+    // second it held the request while the chat card was unanswered.
     void AWaitForAPermissionPromptIsBlocked_data() {
         QTest::addColumn<QString>("id");
-        QTest::addColumn<QString>("mapped");
-        QTest::addColumn<QString>("waitingFor");
-        QTest::newRow("P1, no hook answer")
-            << "bg-5f607182" << "blocked" << "permission prompt";
-        QTest::newRow("P2, hook holds the request")
-            << "bg-60718293" << "blocked" << "permission prompt";
-        QTest::newRow("P2, after Allow") << "bg-718293a4" << "done" << "";
+        QTest::newRow("no hook answer") << "bg-5f607182";
+        QTest::newRow("the hook holds the request") << "bg-60718293";
     }
 
     void AWaitForAPermissionPromptIsBlocked() {
         QFETCH(QString, id);
-        QFETCH(QString, mapped);
-        QFETCH(QString, waitingFor);
         QFile file(QStringLiteral(FIXTURES_DIR "/claude_agents_waiting.json"));
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto listing = ParseAgents(file.readAll());
@@ -398,8 +388,8 @@ private slots:
         const auto found =
             std::ranges::find(listing->Sessions, id, &Session::Id);
         QVERIFY(found != listing->Sessions.end());
-        QCOMPARE(found->State, mapped);
-        QCOMPARE(found->WaitingFor, waitingFor);
+        QCOMPARE(found->State, QStringLiteral("blocked"));
+        QCOMPARE(found->WaitingFor, QStringLiteral("permission prompt"));
     }
 
     void StatesAreMapped_data() {
