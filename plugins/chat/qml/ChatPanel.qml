@@ -2132,8 +2132,9 @@ FocusScope {
                             // The keyboard of a pill that left the view goes to the feed, not
                             // nowhere (nor to the row that took the pill over).
                             function leaveTheKeyboard() {
-                                if (pill.focus) {
-                                    pill.focus = false;
+                                const had = pill.activeFocus;
+                                pill.focus = false;
+                                if (had) {
                                     feed.forceActiveFocus();
                                 }
                             }

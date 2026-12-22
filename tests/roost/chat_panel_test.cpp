@@ -7724,6 +7724,7 @@ private slots:
     void APooledRowDoesNotTakeTheKeyboardFromAnotherPanel_data() {
         QTest::addColumn<QString>("name");
         QTest::newRow("thought") << "chatThought";
+        QTest::newRow("tool") << "chatToolPill";
     }
 
     void APooledRowDoesNotTakeTheKeyboardFromAnotherPanel() {
