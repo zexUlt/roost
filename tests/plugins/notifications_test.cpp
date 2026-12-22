@@ -3,6 +3,7 @@
 // commands of the user are small bash lines that write what they got into files
 // of the test's own directory.
 
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -980,8 +981,15 @@ private slots:
         // The sound is no command of the user: it leaves no result and is no
         // entry of the settings. The barrier of one more event starts after
         // the sound of w and its result.
+        // The result of this run is the one stamped after its report: the
+        // earlier runs ended before their sounds were logged.
+        const qint64 reported = QDateTime::currentMSecsSinceEpoch();
         Reports({Report("x", "working"), Report("x", "blocked")});
-        QTRY_COMPARE_WITH_TIMEOUT(Lines("barrier.log").size(), 3, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Results().value("barrier").toObject().value("at").toDouble() >=
+                static_cast<double>(reported),
+            TIMEOUT_MS);
+        QCOMPARE(Lines("barrier.log").size(), 3);
         QCOMPARE(Results().keys(), QStringList{"barrier"});
         QCOMPARE(Document()
                      .value("settings")
@@ -1022,13 +1030,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Lines("player.log").size() >= 2, TIMEOUT_MS);
         QCOMPARE(Results().keys(), QStringList{"c"});
         // The missing player is one warning of the backend, not one for each
-        // event: three events have run it by now.
-        QCOMPARE(Stderr().count("the sound player ("), 1);
-        QVERIFY(Stderr().contains("player: command not found"));
+        // event: three events have run it by now. It comes through roostd's
+        // pipe, so it may lag behind the logs of the commands.
         // A warning of the plugin in roostd.log, with no prefix left in it.
-        QVERIFY(Stderr().contains(QRegularExpression(
-            R"( W roost\.plugin\.notifications: notifications: the sound )"
-            R"(player \()")));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Stderr().contains(QRegularExpression(
+                R"( W roost\.plugin\.notifications: notifications: the sound )"
+                R"(player \()")),
+            TIMEOUT_MS);
+        QCOMPARE(Stderr().count("the sound player ("), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(Stderr().contains("player: command not found"),
+                                 TIMEOUT_MS);
         QVERIFY(!Stderr().contains("<4>"));
     }
 

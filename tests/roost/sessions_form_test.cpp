@@ -28,6 +28,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <optional>
 
 #include "api/api.hpp"
@@ -672,9 +673,18 @@ private:
         Snap("1-failed");
     }
 
+    // The problem of the form names `other` and one of the reasons (its start).
+    bool ProblemIsOneOf(const QStringList& reasons) {
+        const QString problem = Problem();
+        return std::ranges::any_of(reasons, [&](const QString& reason) {
+            return problem.startsWith("other is unavailable: " + reason);
+        });
+    }
+
     // The agent that cannot list stays in the list, marked; chosen, it gives
-    // its reason under Create, Create is off, and nothing starts.
-    void VerifyUnavailableAgentIsMarkedAndRefused(const QString& reason) {
+    // its reason under Create, Create is off, and nothing starts. More than
+    // one reason where roostd has more than one true answer.
+    void VerifyUnavailableAgentIsMarkedAndRefused(const QStringList& reasons) {
         QTRY_VERIFY_WITH_TIMEOUT(UnavailableNow().startsWith("other: "),
                                  TIMEOUT_MS);
         OPEN_FORM();
@@ -690,8 +700,8 @@ private:
 
         PickWithKeys(AgentBox(), 1);
 
-        QTRY_COMPARE_WITH_TIMEOUT(Problem(), "other is unavailable: " + reason,
-                                  TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(ProblemIsOneOf(reasons),
+                                  qPrintable(Problem()), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!CreateButton()->property("enabled").toBool(),
                                  TIMEOUT_MS);
         Snap("1-unavailable-agent");
@@ -3074,7 +3084,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        VerifyUnavailableAgentIsMarkedAndRefused("other is broken");
+        VerifyUnavailableAgentIsMarkedAndRefused({"other is broken"});
     }
 
     void AnAgentWithoutItsAdapterBinaryIsMarkedAndRefused() {
@@ -3084,8 +3094,11 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // A list asked while roostd is still starting the missing program
+        // gets the reason of the failed start.
         VerifyUnavailableAgentIsMarkedAndRefused(
-            "the backend of other is not running");
+            {"the backend of other is not running",
+             "the backend of other failed to start: "});
     }
 
     void AnAgentWhoseBackendIsNotRunningIsMarkedAndRefused() {
@@ -3095,8 +3108,11 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // roostd restarts the backend: between the runs a list is refused at
+        // once, and one asked during a run is answered by how the run ended.
         VerifyUnavailableAgentIsMarkedAndRefused(
-            "the backend of other is not running");
+            {"the backend of other is not running",
+             "the backend of other exited with code 3"});
     }
 
     void TheAgentOfTheCursorStaysChosenWhileAnotherListFailsAndRecovers() {
