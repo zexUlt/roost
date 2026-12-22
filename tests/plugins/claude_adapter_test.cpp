@@ -372,8 +372,9 @@ private slots:
     // names are made up, state, status and waitingFor are as printed.
     // P1: the PermissionRequest hook gave no answer. P2: the hook held the
     // request while the chat card was unanswered. The last one is P2 after
-    // Allow (the printed fields were state, status and waitingFor only; the
-    // rest is that of P2).
+    // Allow (only its state and status were kept from the probe, the rest is
+    // that of P2; the listing has no waitingFor for a session that does not
+    // wait).
     void AWaitForAPermissionPromptIsBlocked_data() {
         QTest::addColumn<QString>("id");
         QTest::addColumn<QString>("mapped");

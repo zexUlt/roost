@@ -17,7 +17,7 @@
     "kind": "background",
     "startedAt": 1797938631199,
     "sessionId": "00000000-0000-4000-8000-000000000012",
-    "name": "",
+    "name": "permission prompt, held by the hook",
     "state": "blocked",
     "pid": 4252,
     "status": "waiting",
@@ -29,10 +29,9 @@
     "kind": "background",
     "startedAt": 1797938631199,
     "sessionId": "00000000-0000-4000-8000-000000000012",
-    "name": "",
+    "name": "permission prompt, answered on the card",
     "state": "done",
     "pid": 4252,
-    "status": "idle",
-    "waitingFor": null
+    "status": "idle"
   }
 ]
