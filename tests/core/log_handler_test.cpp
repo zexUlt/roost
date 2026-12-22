@@ -282,7 +282,7 @@ private slots:
         const int fd = OpenLog(path);
         QVERIFY(fd >= 0);
         struct stat file{};
-        QCOMPARE(::fstat(fd, &file), 0);
+        QCOMPARE(::stat(QFile::encodeName(path).constData(), &file), 0);
         QCOMPARE(DescriptorsOf(file), 1);
         InstallLogCounting();
         const quint64 warnings = InstalledLogCounts().Warnings();
