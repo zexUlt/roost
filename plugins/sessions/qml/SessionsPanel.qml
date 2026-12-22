@@ -45,7 +45,7 @@ FocusScope {
     // The narrowest the window may make the list: the width its rows and chips
     // are laid out for (the shell reads it, and `<` stops at it too). The
     // header of the layout counts its own width (the toggle, the title, the
-    // button, the menu and the close) on top of this.
+    // sort button, "New session", the menu and the close) on top of this.
     readonly property real minimumWidth: 200
 
     // The lowest it may be: the chips whole with room below them, so that
@@ -54,14 +54,14 @@ FocusScope {
 
     // The header of the layout (PanelHeader.qml) shows these: the title, the
     // button that hides the lists before it (the arrow back to the list while
-    // the form is open), and "New session" at the right end (not while the
-    // form is open). Both places count their width always, so that the least
-    // width of the panel does not depend on the view.
+    // the form is open), and the sort button with "New session" at the right
+    // end (not while the form is open). Both places count their width always,
+    // so that the least width of the panel does not depend on the view.
     readonly property string panelTitle: root.newOpen ? "New session" : sessionsList.viewArchive ? "Archive" : "Sessions"
 
     // The order of a flat list, as the second line of the header says it; the
     // list by category says nothing, and nor does the form.
-    readonly property string panelSubtitle: root.newOpen ? "" : sessionsList.sortMode === "waiting" ? "Waiting longest" : sessionsList.sortMode === "recent" ? "Recent activity" : ""
+    readonly property string panelSubtitle: root.newOpen || sessionsList.sortMode === "category" ? "" : root.sortName
 
     // The widest of the titles in the font of the header, so that none is
     // elided at the least width and the least width does not depend on the view.
@@ -120,14 +120,38 @@ FocusScope {
         }
     }
 
+    // The name of the order of the list, for the name of the sort button.
+    readonly property string sortName: sessionsList.sortMode === "waiting" ? "Waiting longest" : sessionsList.sortMode === "recent" ? "Recent activity" : "By category"
+
+    // The sort button and `+`: both stay at the narrow header (the controls
+    // are counted in its least width) and both go while the form is open.
     property Item panelControls: Item {
-        implicitWidth: newButton.implicitWidth
-        implicitHeight: newButton.implicitHeight
+        implicitWidth: sortButton.implicitWidth + Roost.theme.spaceSmall + newButton.implicitWidth
+        implicitHeight: Math.max(sortButton.implicitHeight, newButton.implicitHeight)
+
+        // The same as `sessions.nextSort`: the next order, round.
+        RoostIconButton {
+            id: sortButton
+
+            objectName: "sessionsSortButton"
+            visible: !root.newOpen
+            focusPolicy: Qt.NoFocus
+            tip: "Sort"
+            key: {
+                Roost.keymapRevision;
+                return Roost.keyOf("sessions.nextSort");
+            }
+            Accessible.name: "Sort: " + root.sortName
+            // Tabler Icons, icons/outline/arrows-sort.svg (THIRD_PARTY_LICENSES).
+            paths: '<path d="M3 9l4 -4l4 4m-4 -4v14"/><path d="M21 15l-4 4l-4 -4m4 4v-14"/>'
+            onClicked: sessionsList.nextSort()
+        }
 
         RoostIconButton {
             id: newButton
 
             objectName: "sessionsNewButton"
+            x: sortButton.width + Roost.theme.spaceSmall
             visible: !root.newOpen
             variant: "primary"
             focusPolicy: Qt.NoFocus

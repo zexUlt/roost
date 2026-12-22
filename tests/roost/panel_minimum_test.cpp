@@ -12,6 +12,7 @@
 #include <QQmlExtensionPlugin>
 #include <QSaveFile>
 #include <QTest>
+#include <algorithm>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -546,7 +547,16 @@ private slots:
         }
         // The fixed children take 800 px, more than the window leaves for the
         // list that takes the rest: it keeps its minimum, and the children
-        // before the last are as the layout says.
+        // before the last are as the layout says. The window is as wide as the
+        // list's minimum, the three dividers, the four fixed sizes and half
+        // way between the second list's minimum and its 400 px: whatever the
+        // font, the second list gives up part of its size, not all of it.
+        const double listMinimum = ListMinimum();
+        const int windowWidth = 3 + 400 + static_cast<int>(listMinimum) +
+                                (static_cast<int>(listMinimum) + 400) / 2;
+        const double secondList = windowWidth - 3 - 400 - listMinimum;
+        QVERIFY(secondList > listMinimum && secondList < 400);
+        Window()->resize(windowWidth, 600);
         Layout layout;
         layout.Root = Split(true,
                             {Leaf("list", LIST), LinkedTerminal("terminal"),
@@ -558,11 +568,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), ListMinimum(), TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 200.0, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 200.0, TIMEOUT_MS);
-        // The window is 960 px wide, the three dividers take
-        // 3: the room for the list is 92, short of its minimum, and the last
-        // child gives up the rest.
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), 557.0 - ListMinimum(),
-                                  TIMEOUT_MS);
+        // The room for the first list is short of its minimum, and the last
+        // child gives up the rest, above its own minimum (the second list has
+        // the same one as the first).
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("list2"), secondList, TIMEOUT_MS);
     }
 
     // Every slot lies inside the window.

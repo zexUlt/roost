@@ -620,10 +620,12 @@ private slots:
         }
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
 
-        PressListCommand(Qt::Key_Comma);
-        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH - WIDTH_STEP,
-                                  TIMEOUT_MS);
+        // Wider first: a step down from LIST_WIDTH can land under the least
+        // width of the list, which grows with the font.
         PressListCommand(Qt::Key_Period);
+        QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH + WIDTH_STEP,
+                                  TIMEOUT_MS);
+        PressListCommand(Qt::Key_Comma);
         QTRY_COMPARE_WITH_TIMEOUT(ListWidth(), LIST_WIDTH, TIMEOUT_MS);
 
         // The bounds.

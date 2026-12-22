@@ -404,6 +404,17 @@ FocusScope {
         onTriggered: root.reopenWanted = false
     }
 
+    // The placeholder title in the font of the header: the header keeps it
+    // whole at the least width (a title with a session's name is elided).
+    readonly property real panelTitleMinimum: titleNoSession.advanceWidth
+
+    TextMetrics {
+        id: titleNoSession
+
+        font: Roost.theme.headingFont
+        text: "No session"
+    }
+
     FontMetrics {
         id: statusMetrics
 

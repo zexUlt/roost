@@ -267,12 +267,12 @@ private:
         return settled ? least : -1;
     }
 
-    // A layout of terminals only, side by side.
-    static Layout TerminalsOnly() {
+    // A layout of terminals only, side by side (`count` of them, 1 or 2).
+    static Layout TerminalsOnly(int count = 2) {
         Layout layout;
         layout.Root.Kind = ELayoutNodeKind::Split;
         layout.Root.Horizontal = true;
-        for (const QString& instance : {QString("t1"), QString("t2")}) {
+        for (const QString& instance : QStringList{"t1", "t2"}.mid(0, count)) {
             LayoutNode leaf;
             leaf.Instance = instance;
             leaf.Panel = TERMINAL;
@@ -628,10 +628,23 @@ private slots:
         }
         auto* const bar = Root()->findChild<TitleBar*>("titleBar");
         QVERIFY(bar != nullptr);
-        // The least width of the window (a binding to the layout's minimum):
-        // the window refuses anything narrower.
-        QVERIFY2(SettleLeastWidth() > 0,
-                 "the window does not hold its least width");
+        // The window is 400 wide in a layout of one terminal, whose least
+        // width is below that whatever the panels of a list need: the strip
+        // is then narrower than the least card (320), and the card (as wide
+        // as the window lets it) reaches right of the strip.
+        Shell_->SetLayout(TerminalsOnly(1));
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("t1") != nullptr, TIMEOUT_MS);
+        if (PanelByInstance("t1") == nullptr) {
+            return;
+        }
+        constexpr int narrow = 400;
+        QTRY_VERIFY_WITH_TIMEOUT(Window()->minimumWidth() <= narrow,
+                                 TIMEOUT_MS);
+        ResizeTo(narrow);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(SceneRect(Strip()).width() < 320, TIMEOUT_MS);
         OpenWith("");
         if (QTest::currentTestFailed()) {
             return;

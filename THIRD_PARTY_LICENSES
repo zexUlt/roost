@@ -126,6 +126,11 @@ icons/outline/layout-columns.svg are in src/roost/PanelHeader.qml, the menu,
 close, links and "Split with…" buttons of the header of a panel. Compiled into
 roost as QML.
 
+Version 3.55.0: the paths of icons/outline/arrows-sort.svg, icons/outline/plus.svg
+and icons/outline/arrow-left.svg are in plugins/sessions/qml/SessionsPanel.qml,
+the sort, new-session and back buttons of the header of the sessions list.
+Installed with the sessions plugin as QML.
+
     MIT License
 
     Copyright (c) 2020-2026 Paweł Kuna
