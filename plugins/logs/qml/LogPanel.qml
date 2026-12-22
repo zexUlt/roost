@@ -23,6 +23,10 @@ import RoostLogs
 // The model holds the newest lines of the files up to its ring and the list
 // never asks it for older ones.
 //
+// "Wrap lines" (off by default) breaks a long line into rows; off, a line is
+// one row and the list scrolls sideways. The choice is `view.wrap` of the
+// document `logs` of the store, written only after the document has been read.
+//
 // Opening the panel marks what the status bar counts as seen
 // (Roost.logs.markSeen(), design.md §5); the lines that come while it
 // is open are counted again from zero.
@@ -30,8 +34,9 @@ import RoostLogs
 // Keyboard: the panel is a focus scope that holds the first filter, so that
 // takeKeyboard() (the command logs.togglePanel calls it when it opens the
 // panel) and the focus commands of the layout land in the filter. Tab goes on
-// through the filters to the list, which scrolls by Up, Down, PageUp,
-// PageDown, Home and End and has the focus ring.
+// through the filters and the switch to the list, which scrolls by Up, Down,
+// PageUp, PageDown, Home and End (Left and Right too while lines are not
+// wrapped) and has the focus ring.
 FocusScope {
     id: root
 
@@ -45,6 +50,83 @@ FocusScope {
     property bool following: true
 
     readonly property alias logModel: logModel
+
+    // Long lines break into rows; off, the list scrolls sideways.
+    property bool wrap: false
+    // The document of the store has been read over this connection.
+    property bool storeRead: false
+    // The choice was made here and is not in the store yet.
+    property bool wrapUnsaved: false
+
+    // Switches the mode and keeps the place: the end while following, else
+    // the row at the top.
+    function applyWrap(value) {
+        wrapSwitch.checked = value;
+        if (wrap === value) {
+            return;
+        }
+        const top = following ? -1 : list.indexAt(1, list.contentY + 1);
+        list.cancelFlick();
+        wrap = value;
+        list.contentX = list.originX;
+        list.forceLayout();
+        if (following) {
+            list.queuePin();
+        } else if (top >= 0) {
+            list.positionViewAtIndex(top, ListView.Beginning);
+            following = list.isAtEnd();
+        }
+    }
+
+    function saveWrap() {
+        if (!storeRead) {
+            return;
+        }
+        wrapUnsaved = false;
+        Roost.store.patch(pluginId, {
+            "view": {
+                "wrap": wrap
+            }
+        }, error => {
+            if (error) {
+                root.wrapUnsaved = true;
+                console.warn("logs: the choice of wrapping was not saved:", error.message);
+            }
+        });
+    }
+
+    // A choice made before the document came wins over it, and is written now.
+    function readStore() {
+        if (Roost.store === null || !Roost.connected) {
+            return;
+        }
+        Roost.store.get(pluginId, (error, result) => {
+            // An answer that comes after the connection went is of the old one.
+            if (error || !Roost.connected) {
+                return;
+            }
+            root.storeRead = true;
+            if (root.wrapUnsaved) {
+                root.saveWrap();
+            } else {
+                root.applyWrap(result?.document?.view?.wrap === true);
+            }
+        });
+    }
+
+    Component.onCompleted: readStore()
+
+    Connections {
+        target: Roost
+
+        function onConnectedChanged() {
+            if (Roost.connected) {
+                root.readStore();
+            } else {
+                root.storeRead = false;
+            }
+        }
+    }
 
     // Gives the keyboard to the panel: its first filter.
     function takeKeyboard() {
@@ -136,8 +218,8 @@ FocusScope {
     // The most characters of one line's text the delegate lays out
     // (design.md §9): a line of megabytes (the raw stderr of a
     // backend) would otherwise cost the GUI thread a layout of all of it, for
-    // a row that shows one line of the width of the panel. A cut text ends
-    // with an ellipsis.
+    // a row of at most a few screens. A cut text ends with an ellipsis, in
+    // both modes.
     readonly property int maxLineChars: 2000
 
     function shownText(text) {
@@ -182,14 +264,14 @@ FocusScope {
             void filterMetrics.font;
             return Math.ceil(filterMetrics.advanceWidth(textFilter.placeholderText)) + textFilter.leftPadding + textFilter.rightPadding;
         }
-        readonly property bool oneRow: levelFilter.Layout.preferredWidth + sourceFilter.Layout.preferredWidth + categoryFilter.Layout.preferredWidth + textLeast + 3 * columnSpacing <= width
+        readonly property bool oneRow: levelFilter.Layout.preferredWidth + sourceFilter.Layout.preferredWidth + categoryFilter.Layout.preferredWidth + textLeast + wrapSwitch.implicitWidth + 4 * columnSpacing <= width
 
         objectName: "logFilters"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: Roost.theme.space
-        columns: oneRow ? 4 : 3
+        columns: oneRow ? 5 : 3
         columnSpacing: Roost.theme.space
         rowSpacing: Roost.theme.space
 
@@ -253,11 +335,27 @@ FocusScope {
 
             objectName: "logTextFilter"
             Layout.fillWidth: true
-            Layout.columnSpan: filters.oneRow ? 1 : 3
+            Layout.columnSpan: filters.oneRow ? 1 : 2
             placeholderText: "Filter by text"
             text: logModel.text
             Accessible.name: "Text"
             onTextEdited: logModel.text = text
+        }
+
+        RoostSwitch {
+            id: wrapSwitch
+
+            objectName: "logWrapSwitch"
+            minHeight: Roost.theme.iconButtonSize
+            text: "Wrap lines"
+            ToolTip.text: "Break long lines instead of scrolling sideways"
+            ToolTip.visible: hovered || visualFocus
+            ToolTip.delay: 600
+            onToggled: {
+                root.wrapUnsaved = true;
+                root.applyWrap(checked);
+                root.saveWrap();
+            }
         }
     }
 
@@ -269,6 +367,8 @@ FocusScope {
         anchors.right: parent.right
         anchors.top: filters.bottom
         anchors.bottom: parent.bottom
+        // The room of the bar below, so that it does not lie on the last line.
+        anchors.bottomMargin: sideways ? sidewaysBar.height + Roost.theme.cursorRingWidth : 0
         anchors.topMargin: Roost.theme.space
         anchors.leftMargin: Roost.theme.space
         anchors.rightMargin: Roost.theme.space
@@ -282,6 +382,20 @@ FocusScope {
         // Text: it is made in the frame that shows it.
         cacheBuffer: 0
         model: logModel
+
+        // The widest line the list has made since the last reset. The model is
+        // not walked for the width: a line that is on screen has been made, so
+        // its end is always reachable; the range grows as longer lines come
+        // into view.
+        // shortcut: a line that left the ring keeps its width until a reset.
+        property real longestSeen: 0
+        readonly property bool sideways: !root.wrap && contentWidth > width
+        function noteWidth(width) {
+            longestSeen = Math.max(longestSeen, Math.ceil(width));
+        }
+        // The always-on vertical bar lies over the right edge.
+        contentWidth: root.wrap ? width : Math.max(width, longestSeen + ScrollBar.vertical.width)
+        flickableDirection: root.wrap ? Flickable.VerticalFlick : Flickable.HorizontalAndVerticalFlick
         activeFocusOnTab: true
         keyNavigationEnabled: false
         Accessible.role: Accessible.List
@@ -298,6 +412,23 @@ FocusScope {
             root.following = isAtEnd();
         }
 
+        function scrollSideways(dx) {
+            contentX = Math.max(originX, Math.min(originX + contentWidth - width, contentX + dx));
+        }
+
+        // Shift turns the wheel sideways; macOS has done it already (the delta
+        // comes in x), the other platforms have not.
+        WheelHandler {
+            enabled: !root.wrap
+            acceptedModifiers: Qt.ShiftModifier
+            target: null
+            onWheel: event => {
+                const pixels = event.pixelDelta.y || event.pixelDelta.x;
+                const angle = event.angleDelta.y || event.angleDelta.x;
+                list.scrollSideways(-(pixels || angle / 120 * 3 * lineMetrics.lineSpacing));
+            }
+        }
+
         Keys.onPressed: event => {
             // macOS adds the keypad modifier to the arrows, Home and End.
             if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) {
@@ -309,6 +440,13 @@ FocusScope {
                 break;
             case Qt.Key_Down:
                 scrollBy(lineMetrics.lineSpacing);
+                break;
+            case Qt.Key_Left:
+            case Qt.Key_Right:
+                if (root.wrap) {
+                    return;
+                }
+                scrollSideways((event.key === Qt.Key_Left ? -3 : 3) * lineMetrics.lineSpacing);
                 break;
             case Qt.Key_PageUp:
                 scrollBy(-height);
@@ -355,7 +493,7 @@ FocusScope {
             pinQueued = false;
             // The user is moving the view, or has left the end (a key scroll
             // after the pin was queued): it is not taken from them.
-            if (root.following && !moving && !ScrollBar.vertical.pressed) {
+            if (root.following && !movingVertically && !ScrollBar.vertical.pressed) {
                 positionViewAtEnd();
             }
         }
@@ -367,7 +505,18 @@ FocusScope {
             }
         }
 
-        onMovementEnded: root.following = isAtEnd()
+        // A sideways movement says nothing about the end.
+        onMovingVerticallyChanged: {
+            if (!movingVertically) {
+                root.following = isAtEnd();
+            }
+        }
+        // Wrapped rows get taller as the list gets narrower: the end moves.
+        onContentHeightChanged: {
+            if (root.following && root.wrap) {
+                queuePin();
+            }
+        }
         // The list got shorter (the divider dragged down, the window made
         // smaller) while following: the end moved away from the view, and the
         // newest lines would stay hidden until the next line came.
@@ -386,12 +535,28 @@ FocusScope {
             }
         }
 
+        // Outside the list (see its bottom margin).
+        ScrollBar.horizontal: ScrollBar {
+            id: sidewaysBar
+
+            objectName: "logSidewaysBar"
+            parent: root
+            anchors.left: list.left
+            anchors.right: list.right
+            anchors.bottom: parent.bottom
+            // Clear of the ring of the panel along its edge.
+            anchors.bottomMargin: Roost.theme.cursorRingWidth
+            visible: list.sideways
+        }
+
         Connections {
             target: logModel
 
             // A reset is a new filter (or a restart of the ring): the newest
             // lines again.
             function onModelReset() {
+                list.longestSeen = 0;
+                list.contentX = list.originX;
                 root.following = true;
                 list.queuePin();
             }
@@ -414,18 +579,22 @@ FocusScope {
             required property string text
 
             width: ListView.view.width
-            height: line.implicitHeight
+            height: line.height
+
+            ListView.onReused: list.noteWidth(line.implicitWidth)
 
             Text {
                 id: line
 
                 objectName: "logLine"
-                // The always-on bar lies over the list: the line stops before it.
-                width: parent.width - (list.contentHeight > list.height ? list.ScrollBar.vertical.width : 0)
+                // Wrapped, the line stops before the vertical bar (the room is
+                // kept when there is no bar, or the height would depend on it).
+                width: root.wrap ? parent.width - list.ScrollBar.vertical.width : implicitWidth
+                wrapMode: root.wrap ? Text.Wrap : Text.NoWrap
+                onImplicitWidthChanged: list.noteWidth(implicitWidth)
+                Component.onCompleted: list.noteWidth(implicitWidth)
                 font: Roost.theme.terminalFont
                 color: root.levelColor(row.level)
-                elide: Text.ElideRight
-                maximumLineCount: 1
                 textFormat: Text.PlainText
                 text: (row.time ? Qt.formatDateTime(row.time, "MM-dd HH:mm:ss.zzz") + " " : "") + (row.level !== "" ? row.level + " " : "") + row.source + " " + (row.category !== "" ? row.category + ": " : "") + root.shownText(row.text)
             }

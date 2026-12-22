@@ -26,9 +26,11 @@
 #include <QStringListModel>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWheelEvent>
 
 #include <map>
 #include <memory>
+#include <optional>
 
 #include "api/api.hpp"
 #include "api/api_test_support.hpp"
@@ -60,6 +62,27 @@ Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
 namespace {
 
 const QString PANEL = QStringLiteral("logs.log");
+
+// The tokens of a dark theme, for the pictures.
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "promptBackground": "#1c2f4d", "controlBorder": "#6b7a89",
+    "divider": "#2b3540", "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
 
 QQuickItem* FindByName(QQuickItem* root, const QString& name) {
     if (root->objectName() == name) {
@@ -353,6 +376,48 @@ private:
         }
         auto* model = qobject_cast<QAbstractListModel*>(window.Model());
         return model->data(model->index(top, 0), Qt::UserRole + 5).toString();
+    }
+
+    // 400 short lines with a long one, that ends with "END-MARK", at `longAt`.
+    bool WriteLongAndShort(int longAt) {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            QString text = QStringLiteral("row %1").arg(n);
+            if (n == longAt) {
+                text += QStringLiteral(" long").repeated(120) + " END-MARK";
+            }
+            lines += Line(n, 'I', "load", text);
+        }
+        return Append(RoostLog(), lines);
+    }
+
+    static double Number(const QQuickItem* item, const char* name) {
+        return item->property(name).toDouble();
+    }
+    static bool Wrapped(const LogWindow& window) {
+        return window.Panel()->property("wrap").toBool();
+    }
+    static bool Following(const LogWindow& window) {
+        return window.Panel()->property("following").toBool();
+    }
+    // The end of the list is on screen and no queued scroll is left.
+    static bool Settled(const LogWindow& window) {
+        return AtEnd(window) && !window.List()->property("pinQueued").toBool();
+    }
+    static bool StoredWrap(const LogWindow& window, bool value) {
+        const auto document = window.Api->Store().Cached("logs");
+        return document &&
+               (*document)["view"].toObject()["wrap"] == QJsonValue(value);
+    }
+    // A wheel turn over the middle of the list.
+    static void Wheel(LogWindow& window, QPoint angle,
+                      Qt::KeyboardModifiers mods) {
+        const QQuickItem* list = window.List();
+        const QPointF at =
+            list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+        QWheelEvent event(at, window.Window()->mapToGlobal(at), QPoint(), angle,
+                          Qt::NoButton, mods, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window.Window(), &event);
     }
 
     // The click of a person on an item.
@@ -1127,6 +1192,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
                                  TIMEOUT_MS);
         constexpr qreal barWidth = 6;
+        QQuickItem* toggle = window->Find("logWrapSwitch");
+        QVERIFY(toggle != nullptr);
+        Click(*window, toggle);
+        QTRY_VERIFY_WITH_TIMEOUT(Wrapped(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 399") != nullptr,
+                                 TIMEOUT_MS);
         QQuickItem* line = window->LineWith("row 399");
         QTRY_VERIFY2_WITH_TIMEOUT(
             line->width() <= window->List()->width() - barWidth,
@@ -1632,8 +1703,8 @@ private slots:
             TIMEOUT_MS);
         QCOMPARE(terminals["term"]->Presses.Presses, 0);
 
-        // Tab through the other three filters to the list.
-        for (int tab = 0; tab < 4; ++tab) {
+        // Tab through the other three filters and the switch to the list.
+        for (int tab = 0; tab < 5; ++tab) {
             QTest::keyClick(window->Window(), Qt::Key_Tab);
         }
         QTRY_VERIFY_WITH_TIMEOUT(KeyboardIn(*window, window->List()),
@@ -1824,6 +1895,304 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(window->Numbers(), (QStringList{"0", "1"}),
                                   TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(window->Window(), "open"));
+    }
+
+    // Off (the default) a long line is one row that the list scrolls sideways
+    // to its end; on, it takes the rows it needs and nothing scrolls sideways.
+    void TheSwitchWrapsLongLines() {
+        QVERIFY(WriteLongAndShort(399));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->LineWith("END-MARK") != nullptr && Settled(*window),
+            TIMEOUT_MS);
+        QQuickItem* toggle = window->Find("logWrapSwitch");
+        QQuickItem* bar = window->Find("logSidewaysBar");
+        QQuickItem* list = window->List();
+        QVERIFY(toggle != nullptr && bar != nullptr);
+        QVERIFY(!Wrapped(*window));
+        QVERIFY(!toggle->property("checked").toBool());
+
+        QQuickItem* longLine = window->LineWith("END-MARK");
+        const double oneRow = window->LineWith("row 398")->height();
+        QCOMPARE(longLine->height(), oneRow);
+        QVERIFY(!longLine->property("truncated").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), TIMEOUT_MS);
+        // The bar is under the list, not over its last line.
+        QTRY_VERIFY_WITH_TIMEOUT(bar->y() >= list->y() + list->height(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Settled(*window), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "unwrapped"));
+
+        // Right goes sideways, as far as the end of the longest line, which
+        // stops before the vertical bar; the list still follows.
+        list->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(list->hasActiveFocus(), TIMEOUT_MS);
+        const auto atTheRight = [&] {
+            return Number(list, "contentX") + list->width() >=
+                   Number(list, "contentWidth") - 1;
+        };
+        for (int i = 0; i < 500 && !atTheRight(); ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Right);
+        }
+        QVERIFY(atTheRight());
+        const double lineEnd =
+            list->mapRectFromItem(longLine, QRectF(0, 0, longLine->width(), 1))
+                .right();
+        QVERIFY2(lineEnd <= list->width() - 5,
+                 qPrintable(QString::number(lineEnd)));
+        QVERIFY(Following(*window));
+        QVERIFY(testing::SaveSnapshot(window->Window(), "sideways"));
+        QTest::keyClick(window->Window(), Qt::Key_Left);
+        QVERIFY(!atTheRight());
+
+        // Shift with the wheel goes sideways too, and not up.
+        const double x = Number(list, "contentX");
+        const double y = ContentY(*window);
+        Wheel(*window, QPoint(0, 120), Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(Number(list, "contentX") < x, TIMEOUT_MS);
+        QCOMPARE(ContentY(*window), y);
+
+        // A trackpad goes sideways by itself, and lines that come do not take
+        // the list back to the left.
+        const double shifted = Number(list, "contentX");
+        Wheel(*window, QPoint(120, 0), Qt::NoModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(Number(list, "contentX") < shifted &&
+                                     !list->property("moving").toBool(),
+                                 TIMEOUT_MS);
+        const double kept = Number(list, "contentX");
+        QVERIFY(kept > 0);
+        QVERIFY(Append(RoostLog(), Line(500, 'I', "load", "while sideways")));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 401, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->LineWith("while sideways") != nullptr && Settled(*window),
+            TIMEOUT_MS);
+        QVERIFY(Following(*window));
+        QCOMPARE(Number(list, "contentX"), kept);
+
+        Click(*window, toggle);
+        QTRY_VERIFY_WITH_TIMEOUT(Wrapped(*window), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->LineWith("END-MARK") != nullptr && Settled(*window),
+            TIMEOUT_MS);
+        longLine = window->LineWith("END-MARK");
+        QTRY_VERIFY_WITH_TIMEOUT(longLine->height() >= 3 * oneRow, TIMEOUT_MS);
+        QVERIFY(longLine->width() <= list->width());
+        QVERIFY(!longLine->property("truncated").toBool());
+        QCOMPARE(Number(list, "contentWidth"), list->width());
+        QCOMPARE(Number(list, "contentX"), 0.0);
+        QVERIFY(!bar->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(Settled(*window), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "wrapped"));
+    }
+
+    // Pictures of both modes with long and short lines, in ROOST_TEST_SNAPSHOTS
+    // for a person to look at.
+    void PicturesOfBothModes_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+    void PicturesOfBothModes() {
+        QFETCH(bool, dark);
+        std::optional<testing::ScopedEnv> themeFile;
+        if (dark) {
+            const QString path = Logs_->filePath("dark-theme.json");
+            QVERIFY(Append(path, DARK_THEME));
+            themeFile.emplace("ROOST_TEST_THEME_FILE", path.toUtf8());
+        }
+        const QString tail = QStringLiteral(" and more of it").repeated(20);
+        QByteArray lines;
+        for (int n = 0; n < 40; ++n) {
+            lines += Line(n, n % 7 == 3 ? 'W' : 'I', "load",
+                          QStringLiteral("row %1").arg(n) +
+                              (n % 5 == 2 ? tail : QString()));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        const QString look = dark ? "dark" : "light";
+        if (dark) {
+            const QColor before = window->Singleton->theme()->text();
+            const QFuture<rpc::Result> writing = window->Api->Store().Set(
+                QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
+            QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                window->Singleton->theme()->text() != before, TIMEOUT_MS);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->LineWith("row 39") != nullptr && Settled(*window),
+            TIMEOUT_MS);
+        QQuickItem* toggle = window->Find("logWrapSwitch");
+        QVERIFY(toggle != nullptr);
+        for (const int width : {1000, 640}) {
+            const QString size = width < 1000 ? look + "-narrow" : look;
+            window->Window()->resize(width, 800);
+            QTRY_VERIFY_WITH_TIMEOUT(window->List()->width() < width,
+                                     TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(Settled(*window), TIMEOUT_MS);
+            QVERIFY(testing::SaveSnapshot(window->Window(), size));
+            window->List()->forceActiveFocus();
+            for (int i = 0; i < 4; ++i) {
+                QTest::keyClick(window->Window(), Qt::Key_Right);
+            }
+            QVERIFY(
+                testing::SaveSnapshot(window->Window(), size + "-sideways"));
+            Click(*window, toggle);
+            QTRY_VERIFY_WITH_TIMEOUT(Wrapped(*window) && Settled(*window),
+                                     TIMEOUT_MS);
+            QVERIFY(testing::SaveSnapshot(window->Window(), size + "-wrapped"));
+            Click(*window, toggle);
+            QTRY_VERIFY_WITH_TIMEOUT(!Wrapped(*window) && Settled(*window),
+                                     TIMEOUT_MS);
+        }
+    }
+
+    // At the end the list stays at the end, in both modes and across the
+    // switch, when lines come.
+    void FollowModeHoldsInBothModes() {
+        QVERIFY(WriteLongAndShort(395));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Settled(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        QQuickItem* toggle = window->Find("logWrapSwitch");
+        QVERIFY(toggle != nullptr);
+        const QString tail = QStringLiteral(" tail").repeated(80);
+        for (int step = 0; step < 3; ++step) {
+            const QString marker = QStringLiteral("new %1").arg(step);
+            QVERIFY(Append(RoostLog(),
+                           Line(500 + step, 'I', "load", marker + tail)));
+            QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 401 + step, TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                window->LineWith(marker) != nullptr && Settled(*window),
+                TIMEOUT_MS);
+            QVERIFY(Following(*window));
+            Click(*window, toggle);
+            QTRY_COMPARE_WITH_TIMEOUT(Wrapped(*window), step % 2 == 0,
+                                      TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(Settled(*window), TIMEOUT_MS);
+            QVERIFY(Following(*window));
+        }
+        // A narrower window makes wrapped rows taller: still the end.
+        QVERIFY(Wrapped(*window));
+        window->Window()->resize(640, 800);
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->width() < 640, TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(Settled(*window), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "narrow-wrapped"));
+    }
+
+    // Scrolled up, the row at the top stays there across the switch, and new
+    // lines do not move it.
+    void TheReadingPlaceStaysAcrossTheSwitch() {
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            lines += Line(n, 'I', "load",
+                          QStringLiteral("row %1").arg(n) +
+                              QStringLiteral(" word").repeated(n % 5 * 30));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Settled(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        window->List()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
+        for (int i = 0; i < 4; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_PageUp);
+        }
+        QVERIFY(Frame(*window));
+        const int top = TopRow(*window);
+        QVERIFY(top > 0);
+        QVERIFY(!Following(*window));
+        QQuickItem* toggle = window->Find("logWrapSwitch");
+        QVERIFY(toggle != nullptr);
+        for (const bool wrap : {true, false}) {
+            Click(*window, toggle);
+            QTRY_COMPARE_WITH_TIMEOUT(Wrapped(*window), wrap, TIMEOUT_MS);
+            QVERIFY(Frame(*window));
+            QTRY_COMPARE_WITH_TIMEOUT(TopRow(*window), top, TIMEOUT_MS);
+            QVERIFY(!Following(*window));
+        }
+        QVERIFY(Append(RoostLog(), Line(500, 'I', "load", "a new line")));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 401, TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QCOMPARE(TopRow(*window), top);
+    }
+
+    // The choice is in the store: a new window has it, and can turn it off.
+    void TheChoiceOfWrappingSurvivesARestartOfTheWindow() {
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "load", "a line")));
+        for (const bool wrap : {true, false}) {
+            {
+                auto window = OpenWindow();
+                QVERIFY(window != nullptr);
+                QVERIFY(OpenPanel(*window));
+                QTRY_VERIFY_WITH_TIMEOUT(
+                    window->Panel()->property("storeRead").toBool(),
+                    TIMEOUT_MS);
+                QCOMPARE(Wrapped(*window), !wrap);
+                QQuickItem* toggle = window->Find("logWrapSwitch");
+                QVERIFY(toggle != nullptr);
+                // By the keyboard: the switch is a stop of Tab.
+                QQuickItem* field = window->Find("logTextFilter");
+                QVERIFY(field != nullptr);
+                QVERIFY(QTest::qWaitForWindowActive(window->Window()));
+                field->forceActiveFocus(Qt::TabFocusReason);
+                QTRY_VERIFY_WITH_TIMEOUT(field->hasActiveFocus(), TIMEOUT_MS);
+                QTest::keyClick(window->Window(), Qt::Key_Tab);
+                QTRY_VERIFY_WITH_TIMEOUT(toggle->hasActiveFocus(), TIMEOUT_MS);
+                QTest::keyClick(window->Window(), Qt::Key_Space);
+                QTRY_COMPARE_WITH_TIMEOUT(Wrapped(*window), wrap, TIMEOUT_MS);
+                QTRY_VERIFY_WITH_TIMEOUT(StoredWrap(*window, wrap), TIMEOUT_MS);
+            }
+            auto window = OpenWindow();
+            QVERIFY(window != nullptr);
+            QVERIFY(OpenPanel(*window));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                window->Panel()->property("storeRead").toBool(), TIMEOUT_MS);
+            QCOMPARE(Wrapped(*window), wrap);
+            QQuickItem* toggle = window->Find("logWrapSwitch");
+            QVERIFY(toggle != nullptr);
+            QCOMPARE(toggle->property("checked").toBool(), wrap);
+            if (wrap) {
+                // Back for the next turn, which starts from the other value.
+                Click(*window, toggle);
+                QTRY_VERIFY_WITH_TIMEOUT(StoredWrap(*window, false),
+                                         TIMEOUT_MS);
+                Click(*window, toggle);
+                QTRY_VERIFY_WITH_TIMEOUT(StoredWrap(*window, true), TIMEOUT_MS);
+            }
+        }
+    }
+
+    // Without roostd the switch works; the choice is written once the store can
+    // be read again.
+    void TheSwitchWorksWithoutRoostdAndTheChoiceIsWrittenLater() {
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "load", "a line")));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Panel()->property("storeRead").toBool(), TIMEOUT_MS);
+        QVERIFY(Daemon_->Stop());
+        QTRY_VERIFY_WITH_TIMEOUT(!window->Singleton->connected(), TIMEOUT_MS);
+        QQuickItem* toggle = window->Find("logWrapSwitch");
+        QVERIFY(toggle != nullptr);
+        Click(*window, toggle);
+        QTRY_VERIFY_WITH_TIMEOUT(Wrapped(*window), TIMEOUT_MS);
+        QVERIFY(window->Panel()->property("wrapUnsaved").toBool());
+        QVERIFY(Daemon_->Start(ROOSTD_PATH));
+        QTRY_VERIFY_WITH_TIMEOUT(StoredWrap(*window, true), TIMEOUT_MS);
+        QVERIFY(Wrapped(*window));
     }
 };
 
