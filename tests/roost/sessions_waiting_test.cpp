@@ -284,29 +284,27 @@ private slots:
         }
     }
 
-    // The process of DELTA, which waits longest, ends between two polls: the
-    // live BETA goes first, DELTA after it, and its wait is not started anew.
-    void NextWaitingGoesToTheEndedSessionAfterTheLiveOnes() {
+    // The process of DELTA, which waits longest, ends between two polls and
+    // comes back, as when roost opens it: the live BETA and ALPHA go first,
+    // DELTA after them, round after round, and its wait is not started anew.
+    void NextWaitingKeepsARevivedSessionAfterTheLiveOnes() {
         FailOnWarnings();
         BootWithDeltaWaitingFirst();
         if (QTest::currentTestFailed()) {
             return;
         }
         const qint64 since = StampOf(DELTA);
-        QObject* model = PanelOf(LIST)->findChild<QObject*>("sessionsModel");
-        QVERIFY(model != nullptr);
-        const auto first = [model] {
-            QVariant ref;
-            QMetaObject::invokeMethod(model, "oldestWaiting",
-                                      Q_RETURN_ARG(QVariant, ref),
-                                      Q_ARG(QVariant, QVariant()));
-            return ref.toMap().value("id").toString();
-        };
-        QCOMPARE(first(), DELTA);
-        QVERIFY(ListBlocked({DELTA, BETA}, {DELTA}));
-        QTRY_COMPARE_WITH_TIMEOUT(first(), BETA, TIMEOUT_MS);
+        QVERIFY(ListBlocked({DELTA, BETA, ALPHA}, {DELTA}));
+        QTRY_VERIFY_WITH_TIMEOUT(StampOf(ALPHA) > 0, TIMEOUT_MS);
+        // The process is back. GAMMA marks the poll that saw it, and its drop
+        // the one after: by then every row of the former has come.
+        QVERIFY(ListBlocked({DELTA, BETA, ALPHA, GAMMA}));
+        QTRY_VERIFY_WITH_TIMEOUT(StampOf(GAMMA) > 0, TIMEOUT_MS);
+        QVERIFY(ListBlocked({DELTA, BETA, ALPHA}));
+        QTRY_COMPARE_WITH_TIMEOUT(StampOf(GAMMA), qint64{0}, TIMEOUT_MS);
         QCOMPARE(StampOf(DELTA), since);
-        for (const QString& expected : {BETA, DELTA}) {
+        for (const QString& expected :
+             {BETA, ALPHA, DELTA, BETA, ALPHA, DELTA}) {
             PressNextWaiting();
             QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), expected, TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);

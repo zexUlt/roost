@@ -61,7 +61,8 @@ class SessionService : public QObject {
     Q_OBJECT
 
 public:
-    // The keys of a row, ended (the process of the session is gone), startedAt,
+    // The keys of a row, ended (the process of the session is gone, or was
+    // during the wait that still goes on), startedAt,
     // waitingSince (when roostd saw the session start to wait, ms since the
     // epoch, only while it is blocked) and activeAt (when the session was last
     // active, ms since the epoch) being the ones that may be absent. `title` is

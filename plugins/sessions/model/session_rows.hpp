@@ -30,7 +30,8 @@ struct SessionEntry {
     // When the session was last active, ms since the epoch; 0 if the listing
     // did not say. Orders the Recent mode, never shown.
     qint64 ActiveAt = 0;
-    // The adapter says the process is gone; it waits behind the live ones.
+    // The process is gone, or was during this wait; it waits behind the live
+    // ones.
     bool Ended = false;
     // "" is uncategorized.
     QString Category;
@@ -142,8 +143,7 @@ QString ShortPath(const QString& path, const QString& home);
 // `sessions` on a tie; nullptr when none waits (or none says since when). With
 // the key of the session that is open: the one that waits next after it, the
 // first again after the last, so that the key goes round the queue; the open
-// session itself when it is
-// the only one that waits.
+// session itself when it is the only one that waits.
 const SessionEntry* OldestWaiting(const std::vector<SessionEntry>& sessions,
                                   const QString& openedKey = QString());
 
