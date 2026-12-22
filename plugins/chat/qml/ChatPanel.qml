@@ -237,8 +237,7 @@ FocusScope {
     property string shownDraftKey: ""
 
     function draftKey(ref) {
-        return ref ? String(ref.agent) + "
-" + String(ref.id) : "";
+        return ref ? String(ref.agent) + "\n" + String(ref.id) : "";
     }
 
     // The input gets the draft of the session that is shown now; the text it
@@ -418,10 +417,15 @@ FocusScope {
         }
         Roost.commands.run(ref.agent + ".chat.send", args, error => {
             if (chat !== model) {
-                // Another session is shown now: the text that went leaves
-                // the draft of its own.
-                if (!error && drafts[sentKey] === text) {
-                    delete drafts[sentKey];
+                // The session was left (and may be shown again, with its
+                // draft back in the field): the text that went leaves the
+                // field when it is there, else the draft of its session.
+                if (!error) {
+                    if (sentKey === shownDraftKey && input.text === text) {
+                        input.clear();
+                    } else if (drafts[sentKey] === text) {
+                        delete drafts[sentKey];
+                    }
                 }
                 return;
             }
@@ -429,7 +433,6 @@ FocusScope {
             if (error) {
                 actionError = "Not sent: " + errorText(error);
             } else {
-                delete drafts[sentKey];
                 // The thumbnails that went, whatever the text is now; a picture
                 // pasted while the send was on stays.
                 images = images.filter(image => sentImages.indexOf(image) < 0);
