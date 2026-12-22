@@ -1219,14 +1219,15 @@ FocusScope {
                     }
                 }
 
-                // Keeps the pill or the thought that has the keyboard (Tab) in view.
-                function reveal(item) {
+                // Keeps the pill or the thought that has the keyboard (Tab) in view; `last`
+                // is where what has to be seen ends. When it does not all fit, `item` stays at the top.
+                function reveal(item, last = item) {
                     const top = item.mapToItem(feed, 0, 0).y - 4 - (pinnedPrompt.visible ? pinnedPrompt.height : 0);
-                    const bottom = item.mapToItem(feed, 0, item.height).y + 4;
+                    const bottom = last.mapToItem(feed, 0, last.height).y + 4;
                     if (top < 0) {
                         scrollBy(top);
                     } else if (bottom > height) {
-                        scrollBy(bottom - height);
+                        scrollBy(Math.min(bottom - height, top));
                     }
                 }
 
@@ -1768,9 +1769,13 @@ FocusScope {
                             }
                             ListView.onReused: leaveTheKeyboard()
 
+                            // The Loader is a focus scope: its own focus is cleared too. The
+                            // keyboard moves only when the row has it, not another panel.
                             function leaveTheKeyboard() {
-                                if (thought.focus || thoughtBody.item?.activeFocus) {
-                                    thought.focus = false;
+                                const had = thought.activeFocus || thoughtBody.activeFocus;
+                                thought.focus = false;
+                                thoughtBody.focus = false;
+                                if (had) {
                                     feed.forceActiveFocus();
                                 }
                             }
@@ -1779,17 +1784,22 @@ FocusScope {
                                 if (!foldable) {
                                     return;
                                 }
-                                // The text that goes keeps neither the keyboard nor a selection.
-                                if (thoughtBody.item?.activeFocus) {
+                                // The text that goes does not keep the keyboard.
+                                if (thoughtBody.activeFocus) {
                                     thought.forceActiveFocus(Qt.OtherFocusReason);
+                                } else {
+                                    thoughtBody.focus = false;
                                 }
-                                thoughtBody.item?.deselect();
-                                // The person reads here: the growth must not pin the view
-                                // to the end, nor must what comes later.
-                                root.following = false;
                                 unfolded = !unfolded;
                                 feed.forceLayout();
-                                root.following = feed.isAtEnd();
+                                if (unfolded) {
+                                    // Twice: the first scroll may bring the pinned prompt over the line.
+                                    feed.reveal(thought, thoughtBody);
+                                    feed.reveal(thought, thoughtBody);
+                                }
+                                // The person reads here: what comes later does not pin the view
+                                // to the end, until they go there or fold the thought.
+                                root.following = !unfolded && feed.isAtEnd();
                             }
 
                             Item {
@@ -1839,10 +1849,6 @@ FocusScope {
                                     }
                                 }
 
-                                HoverHandler {
-                                    id: thoughtHover
-                                }
-
                                 RowLayout {
                                     id: thinkingLine
 
@@ -1879,7 +1885,7 @@ FocusScope {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: thinkingRow.foldable
                                     size: Math.round(codeLabelMetrics.height)
-                                    color: thoughtHover.hovered ? Roost.theme.text : Roost.theme.textMuted
+                                    color: thoughtClick.containsMouse ? Roost.theme.text : Roost.theme.textMuted
                                     rotation: thinkingRow.unfolded ? 90 : 0
                                     // Tabler Icons, icons/outline/chevron-right.svg (THIRD_PARTY_LICENSES).
                                     paths: '<path d="M9 6l6 6l-6 6"/>'
@@ -1898,9 +1904,15 @@ FocusScope {
                                     border.color: Roost.theme.focus
                                 }
 
+                                // 24 high for the mouse (21-ui.md) without making the row higher.
                                 MouseArea {
+                                    id: thoughtClick
+
                                     anchors.fill: parent
+                                    anchors.topMargin: Math.min(0, (parent.height - 24) / 2)
+                                    anchors.bottomMargin: anchors.topMargin
                                     enabled: thinkingRow.foldable
+                                    hoverEnabled: true
                                     onClicked: thinkingRow.toggle()
                                 }
                             }
@@ -1917,16 +1929,19 @@ FocusScope {
                                     panel: root
                                     field: input
                                     markdown: thinkingRow.text
+                                    row: thinkingRow
                                     color: Roost.theme.textSecondary
                                 }
                             }
 
                             // The ring of the text that has the keyboard (a selection).
                             Rectangle {
+                                objectName: "chatThoughtTextRing"
                                 x: feed.columnLeft + 2
-                                y: thoughtBody.y
-                                width: thoughtBody.width + 12
-                                height: thoughtBody.height
+                                y: thoughtBody.y - 4
+                                // As chatRowRing: it stops before the always-on bar.
+                                width: Math.min(feed.column, parent.width) - 2 - Math.max(2, feed.contentHeight > feed.height && feed.column >= parent.width ? feed.ScrollBar.vertical.width : 0)
+                                height: thoughtBody.height + 8
                                 visible: thoughtBody.item?.activeFocus ?? false
                                 radius: Roost.theme.radiusControl
                                 color: "transparent"
@@ -2446,7 +2461,7 @@ FocusScope {
                         return null;
                     }
                     feed.contentY;
-                    source.parent.y;
+                    source.row.y;
                     const end = source.cursorRectangle;
                     const bottom = source.mapToItem(feed.parent, end.x, end.y + end.height);
                     const top = source.mapToItem(feed.parent, end.x, end.y);

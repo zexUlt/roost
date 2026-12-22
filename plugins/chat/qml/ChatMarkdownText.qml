@@ -13,6 +13,8 @@ TextEdit {
     // The input of the panel: a printable key goes there.
     required property Item field
     required property string markdown
+    // The delegate of the feed it lies in: it moves when what is above grows.
+    property Item row: parent
 
     // The HTML of this message. `text` follows it
     // only when it differs from the last one: a
