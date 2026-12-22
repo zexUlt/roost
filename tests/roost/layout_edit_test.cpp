@@ -175,12 +175,12 @@ private:
     template <typename TAction>
     void WritesOnce(const QString& instance, TAction action) {
         Focus(instance);
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         action();
         QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
         // No second write follows.
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Writes(spy), 1);
         QCOMPARE(StoredLayout(), LayoutToJson(Shell_->CurrentLayout()));
     }
@@ -1337,7 +1337,7 @@ private slots:
                                  TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(
             StoredLayout(), LayoutToJson(Shell_->CurrentLayout()), TIMEOUT_MS);
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
 
         // The terminal: SessionRef outputs, and not the Level of the gauge.
         Focus("terminal");
@@ -1358,7 +1358,7 @@ private slots:
             QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
             Choose("session", "gauge.picked");
             QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
-            WaitForStoreEvents();
+            WAIT_FOR_EFFECTS();
             QCOMPARE(Writes(spy), 1);
         }
         QCOMPARE(Leaf(Shell_->CurrentLayout(), "terminal")
@@ -1388,7 +1388,7 @@ private slots:
             QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
             Choose("level", "gauge.level");
             QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
-            WaitForStoreEvents();
+            WAIT_FOR_EFFECTS();
             QCOMPARE(Writes(spy), 1);
         }
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -1398,7 +1398,7 @@ private slots:
             QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
             Choose("level", "none");
             QTRY_COMPARE_WITH_TIMEOUT(Writes(spy), 1, TIMEOUT_MS);
-            WaitForStoreEvents();
+            WAIT_FOR_EFFECTS();
             QCOMPARE(Writes(spy), 1);
         }
         QVERIFY(Leaf(Shell_->CurrentLayout(), "meter").Links.isEmpty());
@@ -1515,7 +1515,7 @@ private slots:
                                     "or menu is open: close it first")
                          .arg(command));
         }
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout(), before);
 
@@ -1564,7 +1564,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout(), before);
     }
@@ -1591,7 +1591,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QVERIFY(box->hasActiveFocus());
         QVERIFY(Popup("linkEditor")->property("visible").toBool());
         QCOMPARE(Writes(spy), 0);
@@ -1630,7 +1630,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout(), before);
         QVERIFY(SlotByInstance("terminal-3")->isVisible());
@@ -1690,7 +1690,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout(), before);
         QVERIFY(Popup("linkEditor")->property("visible").toBool());
@@ -1728,7 +1728,7 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout(), before);
 
@@ -1892,7 +1892,7 @@ private slots:
             Instances(Shell_->CurrentLayout().Root),
             (QStringList{"list", "terminal", "terminal-2"}), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(HasProblem("not writable"), TIMEOUT_MS);
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(ReadFile(path), stored);
     }
 
@@ -1948,7 +1948,7 @@ private slots:
         Focus("list");
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         Api_->Commands().Run("layout.editLinks");
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QObject* editor = Popup("linkEditor");
         QVERIFY(editor == nullptr || !editor->property("visible").toBool());
         QVERIFY(Problems().isEmpty());
@@ -2018,7 +2018,7 @@ private slots:
         QSignalSpy spy(&Api_->Store(), &api::StoreService::Changed);
         Api_->Commands().Run("layout.close");
         QTRY_VERIFY_WITH_TIMEOUT(HasProblem("last panel"), TIMEOUT_MS);
-        WaitForStoreEvents();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(Writes(spy), 0);
         QCOMPARE(Shell_->CurrentLayout().Root.Instance, QString("terminal"));
         QCOMPARE(SlotCount(), 1);
