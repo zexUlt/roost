@@ -238,6 +238,17 @@ public:
             .object();
     }
 
+    // The barrier for counting writes: every `store.changed` of what roostd
+    // was asked to write before this call has reached the window. roostd
+    // answers in the order it handled the requests, here with a refusal that
+    // writes nothing, and the events before the answer are posted by then.
+    void WaitForStoreEvents() {
+        const QFuture<rpc::Result> answer = Api_->Store().Patch(
+            QStringLiteral("no-such-plugin"), QJsonObject());
+        QTRY_VERIFY_WITH_TIMEOUT(answer.isFinished(), TIMEOUT_MS);
+        QCoreApplication::processEvents();
+    }
+
     // The window and the pairs of `layout` are up; `settled` waits for the
     // geometry of the terminals too, which a hidden one never gets.
     void WaitForLayout(const std::vector<std::pair<QString, QString>>& pairs,

@@ -242,6 +242,8 @@ private:
                     !slot->property("error").toString().isEmpty());
         };
         QTRY_VERIFY_WITH_TIMEOUT(shown(), TIMEOUT_MS);
+        // The write of SetLayout is not to be counted by the case.
+        WaitForStoreEvents();
     }
 
     // `name` among the children of the header of the panel; null if none.
