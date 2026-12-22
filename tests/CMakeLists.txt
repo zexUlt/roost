@@ -2258,6 +2258,16 @@ set_tests_properties(chat_highlight_test PROPERTIES LABELS threads)
 # The quote of a range of a message: QTextDocument of real markdown and html.
 roost_add_qt_test(chat_quote_test plugins/chat_quote_test.cpp chat_quote_lib)
 
+# The HTML of a message as the panel gets it: the built module RoostChat loaded
+# from the plugin directory.
+roost_add_qt_test(chat_markdown_test plugins/chat_markdown_test.cpp Qt6::Qml Qt6::Gui)
+target_compile_definitions(chat_markdown_test PRIVATE
+    CHAT_QML_IMPORT_PATH="${PROJECT_BINARY_DIR}/roost-plugins/chat/qml"
+    EXPECTED_HTML="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/chat_markdown/sample.html")
+add_dependencies(chat_markdown_test chat_qml)
+# The colours of code come from a thread of their own (AsyncHighlighter).
+set_tests_properties(chat_markdown_test PROPERTIES LABELS threads)
+
 # The model of the chat (plugins/chat) on the event sequences of
 # tests/fixtures/chat, in plain C++ with no QML engine.
 roost_add_qt_test(chat_model_test plugins/chat_model_test.cpp chat_model_lib)
