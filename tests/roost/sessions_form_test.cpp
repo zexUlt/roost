@@ -673,11 +673,14 @@ private:
         Snap("1-failed");
     }
 
-    // The problem of the form names `other` and one of the reasons (its start).
+    // The problem of the form names `other` and one of the reasons, whole; of
+    // one that ends in ": " the rest is the text of the system.
     bool ProblemIsOneOf(const QStringList& reasons) {
         const QString problem = Problem();
         return std::ranges::any_of(reasons, [&](const QString& reason) {
-            return problem.startsWith("other is unavailable: " + reason);
+            const QString expected = "other is unavailable: " + reason;
+            return reason.endsWith(": ") ? problem.startsWith(expected)
+                                         : problem == expected;
         });
     }
 

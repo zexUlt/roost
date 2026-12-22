@@ -1030,17 +1030,15 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Lines("player.log").size() >= 2, TIMEOUT_MS);
         QCOMPARE(Results().keys(), QStringList{"c"});
         // The missing player is one warning of the backend, not one for each
-        // event: three events have run it by now. It comes through roostd's
-        // pipe, so it may lag behind the logs of the commands.
-        // A warning of the plugin in roostd.log, with no prefix left in it.
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Stderr().contains(QRegularExpression(
-                R"( W roost\.plugin\.notifications: notifications: the sound )"
-                R"(player \()")),
-            TIMEOUT_MS);
+        // event: two have run it and ended by now. The warnings come through a
+        // pipe that roostd reads to its end before it exits.
+        QVERIFY(Roostd_->Stop());
         QCOMPARE(Stderr().count("the sound player ("), 1);
-        QTRY_VERIFY_WITH_TIMEOUT(Stderr().contains("player: command not found"),
-                                 TIMEOUT_MS);
+        QVERIFY(Stderr().contains("player: command not found"));
+        // A warning of the plugin in roostd.log, with no prefix left in it.
+        QVERIFY(Stderr().contains(QRegularExpression(
+            R"( W roost\.plugin\.notifications: notifications: the sound )"
+            R"(player \()")));
         QVERIFY(!Stderr().contains("<4>"));
     }
 
