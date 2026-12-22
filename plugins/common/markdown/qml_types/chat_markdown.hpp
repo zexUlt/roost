@@ -58,7 +58,9 @@ public:
 
     // The range [start, end) of a message as a Markdown quote ("> " lines,
     // code kept as fences); `document` is the textDocument of its TextEdit.
-    // Empty when there is nothing in the range.
+    // Empty when there is nothing in the range. The document must come from
+    // html() of the same QML module: each plugin library numbers the code
+    // languages itself.
     Q_INVOKABLE QString quote(QQuickTextDocument* document, int start,
                               int end) const;
 
