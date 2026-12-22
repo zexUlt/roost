@@ -52,8 +52,7 @@ struct AgentSession {
 };
 
 // {agent, id, title, cwd, state, startedAt?, activeAt?, ended?, detail?, prs?},
-// state
-// in lowercase.
+// state in lowercase.
 QJsonObject ToJson(const AgentSession& session);
 
 // The session as roostd serves it (sessions.list, session.stateChanged): the
