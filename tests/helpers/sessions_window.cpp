@@ -398,7 +398,12 @@ void SessionsWindow::OpenWindow() {
     QVERIFY(window != nullptr);
     QVERIFY(QTest::qWaitForWindowExposed(window));
     QVERIFY(QTest::qWaitForWindowActive(window));
-    QTRY_VERIFY_WITH_TIMEOUT(Singleton_->sessions()->loaded(), TIMEOUT_MS);
+    // The first list waits for the first poll of the claude adapter, and the
+    // adapter itself gives a poll 20 s (AdapterOptions::PollTimeout): a shorter
+    // limit here calls a slow poll a hang.
+    constexpr int firstPollMs = 20000;
+    QTRY_VERIFY_WITH_TIMEOUT(Singleton_->sessions()->loaded(),
+                             firstPollMs + TIMEOUT_MS);
     QTRY_VERIFY_WITH_TIMEOUT(Api_->Keymap().IsLoaded(), TIMEOUT_MS);
 }
 
