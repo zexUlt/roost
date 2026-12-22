@@ -367,6 +367,31 @@ private slots:
         QCOMPARE(listing->Sessions, expected);
     }
 
+    // Records of a real Claude Code 2.1.346 (`claude --bg`, a Bash command
+    // awaiting approval; probe of 2026-12-22), made anonymous: ids, pids,
+    // times, cwd and names are made up, state, status and waitingFor are as
+    // printed. In the first the PermissionRequest hook gave no answer, in the
+    // second it held the request while the chat card was unanswered.
+    void AWaitForAPermissionPromptIsBlocked_data() {
+        QTest::addColumn<QString>("id");
+        QTest::newRow("no hook answer") << "bg-5f607182";
+        QTest::newRow("the hook holds the request") << "bg-60718293";
+    }
+
+    void AWaitForAPermissionPromptIsBlocked() {
+        QFETCH(QString, id);
+        QFile file(QStringLiteral(FIXTURES_DIR "/claude_agents_waiting.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto listing = ParseAgents(file.readAll());
+        QVERIFY2(listing, qPrintable(listing ? QString() : listing.error()));
+        QCOMPARE(listing->Warnings, QStringList());
+        const auto found =
+            std::ranges::find(listing->Sessions, id, &Session::Id);
+        QVERIFY(found != listing->Sessions.end());
+        QCOMPARE(found->State, QStringLiteral("blocked"));
+        QCOMPARE(found->WaitingFor, QStringLiteral("permission prompt"));
+    }
+
     void StatesAreMapped_data() {
         QTest::addColumn<QString>("state");
         QTest::addColumn<QString>("status");
