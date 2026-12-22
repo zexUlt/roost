@@ -164,8 +164,8 @@ public:
     Q_INVOKABLE QString waitingText(qint64 since, qint64 now) const;
 
     // The working directory shortened for the second line of a row: see
-    // ShortPath; the home is the canonical one, as the artifacts panel takes
-    // it.
+    // ShortPath; the home is `QDir::homePath()`, the one ShownDirectory
+    // takes.
     Q_INVOKABLE QString shortPath(const QString& path) const;
 
     // {agent, id} of the session that has waited longest (not archived, the

@@ -533,8 +533,7 @@ QString SessionsList::waitingText(qint64 since, qint64 now) const {
 }
 
 QString SessionsList::shortPath(const QString& path) const {
-    const QString canonical = QFileInfo(QDir::homePath()).canonicalFilePath();
-    return ShortPath(path, canonical.isEmpty() ? QDir::homePath() : canonical);
+    return ShortPath(path, QDir::homePath());
 }
 
 QVariant SessionsList::sessionOf(const QVariant& ref) const {

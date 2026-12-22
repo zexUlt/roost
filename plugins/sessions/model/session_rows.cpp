@@ -7,6 +7,8 @@
 #include <map>
 #include <tuple>
 
+#include "sessions/model/directory.hpp"
+
 namespace roost::sessions {
 
 namespace {
@@ -69,8 +71,7 @@ QString WaitingText(qint64 sinceMs, qint64 nowMs) {
 QString ShortPath(const QString& path, const QString& home) {
     QString rest = path;
     QString result;
-    if (!home.isEmpty() && home != QLatin1String("/") &&
-        (path == home || path.startsWith(home + QLatin1Char('/')))) {
+    if (home.size() > 1 && IsUnder(path, home)) {
         result = QStringLiteral("~");
         rest = path.mid(home.size());
     } else if (path.startsWith(QLatin1Char('/'))) {

@@ -45,6 +45,10 @@ constexpr int MAX_SCANNED_ENTRIES = 5000;
 
 DirectoryCompletion CompleteDirectory(const QString& typed);
 
+// `home` itself or a path under it, as a prefix of `path` that ends at a
+// separator or at the end of the path.
+bool IsUnder(const QString& path, const QString& home);
+
 // The path as the input shows it: the home directory as `~`.
 QString ShownDirectory(const QString& path);
 

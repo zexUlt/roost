@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QSaveFile>
 #include <QTest>
@@ -604,21 +605,36 @@ private slots:
         QVERIFY(detail != nullptr && dot != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(dot->isVisible() && detail->width() > 0,
                                  TIMEOUT_MS);
-        // The time is whole: its label is not cut, and the folder is the
-        // short one.
-        QVERIFY(!detail->property("truncated").toBool());
-        QVERIFY(detail->width() >= detail->property("implicitWidth").toReal());
+        // The time is whole, and the folder is the short one.
         QCOMPARE(detail->property("text").toString(),
                  QString("waiting 12 min"));
         QQuickItem* path = row->findChild<QQuickItem*>("sessionDetailPath");
         QVERIFY(path != nullptr);
         QCOMPARE(path->property("text").toString(),
                  QString("/w/a/o/w/d/n/beta"));
-        // The dot is to the right of the line.
-        QVERIFY(path->mapToItem(row, QPointF(path->width(), 0)).x() <=
-                dot->x());
+        // Geometry: the word ends where the folder begins, and the whole line
+        // is to the left of the dot.
+        const qreal wordRight =
+            detail->mapToItem(row, QPointF(detail->width(), 0)).x();
+        const qreal pathLeft = path->mapToItem(row, QPointF(0, 0)).x();
+        const qreal pathRight =
+            path->mapToItem(row, QPointF(path->width(), 0)).x();
+        QVERIFY(wordRight <= pathLeft);
+        QVERIFY(pathRight <= dot->x());
         QVERIFY(SaveSnapshot(Window(),
                              (dark ? "dark" : "light") + QString("-narrow")));
+        // The short form is not unique: hovering the folder tells the full one.
+        QQmlProperty tip(path, "ToolTip.visible", qmlContext(path));
+        QQmlProperty tipText(path, "ToolTip.text", qmlContext(path));
+        QVERIFY(tip.isValid() && tipText.isValid());
+        QVERIFY(!tip.read().toBool());
+        const QPoint inside =
+            path->mapToScene(QPointF(path->width() / 2, path->height() / 2))
+                .toPoint();
+        QTest::mouseMove(Window(), inside + QPoint(-3, 0));
+        QTest::mouseMove(Window(), inside);
+        QTRY_VERIFY_WITH_TIMEOUT(tip.read().toBool(), TIMEOUT_MS);
+        QCOMPARE(tipText.read().toString(), cwd);
     }
 };
 

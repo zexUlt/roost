@@ -3120,6 +3120,9 @@ FocusScope {
                         objectName: "sessionDetail"
                         textFormat: Text.PlainText
                         visible: row.showsDetail
+                        // Whole unless the word alone is wider than the line.
+                        width: Math.min(implicitWidth, parent.width)
+                        elide: Text.ElideRight
                         color: row.isWaiting ? Roost.theme.attention : Roost.theme.textSecondary
                         font: Roost.theme.smallFont
                         text: row.isHeader ? "" : root.oneLine(root.detailWord(row.model))
@@ -3130,7 +3133,7 @@ FocusScope {
 
                         objectName: "sessionDetailSeparator"
                         textFormat: Text.PlainText
-                        visible: row.showsDetail && detailPath.text !== ""
+                        visible: row.showsDetail && detailPath.text !== "" && detailText.width + implicitWidth < parent.width
                         color: detailText.color
                         font: Roost.theme.smallFont
                         text: " · "
@@ -3141,12 +3144,21 @@ FocusScope {
 
                         objectName: "sessionDetailPath"
                         textFormat: Text.PlainText
-                        width: Math.max(0, parent.width - detailText.implicitWidth - detailSeparator.implicitWidth)
+                        width: Math.max(0, parent.width - detailText.width - detailSeparator.implicitWidth)
                         visible: row.showsDetail && text !== ""
                         elide: Text.ElideMiddle
                         color: detailText.color
                         font: Roost.theme.smallFont
                         text: row.isHeader ? "" : sessionsList.shortPath(root.oneLine(row.model.cwd))
+
+                        // The short form is not unique: the full folder is the tip.
+                        HoverHandler {
+                            id: pathHover
+                        }
+
+                        ToolTip.visible: pathHover.hovered && text !== ""
+                        ToolTip.delay: 600
+                        ToolTip.text: row.isHeader ? "" : root.oneLine(row.model.cwd)
                     }
                 }
             }
