@@ -2663,6 +2663,125 @@ private slots:
                  QJsonValue("a\nb"));
     }
 
+    // The text typed for a session stays with it: another session has its
+    // own, an empty one without a draft, and a send clears only its own.
+    void EachSessionKeepsItsOwnDraft() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open(ONE);
+        QQuickItem* input = In("chatInput");
+        QVERIFY(input != nullptr);
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        Type("alpha");
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("alpha"), TIMEOUT_MS);
+
+        Open(TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+        input = In("chatInput");
+        QVERIFY(input != nullptr);
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        Type("beta");
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("beta"), TIMEOUT_MS);
+
+        Open(ONE);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("alpha"), TIMEOUT_MS);
+        Open(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("beta"), TIMEOUT_MS);
+
+        Open(ONE);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("alpha"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("send").first().value("args").toObject(),
+                 (QJsonObject{{"session", ONE}, {"text", "alpha"}}));
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+
+        Open(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("beta"), TIMEOUT_MS);
+        Open(ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+    }
+
+    // The answer of a send that comes after the person left the session (or
+    // came back to it) takes the sent text out of the draft or the field.
+    void ASendAnsweredAfterTheSwitchClearsItsOwnDraft() {
+        const QString gate = Dir_->filePath("release-draft-send");
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", QJsonObject{{"result", QJsonValue()},
+                                   {"holdUntilFile", gate}}}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open(ONE);
+        QQuickItem* input = In("chatInput");
+        if (input == nullptr) {
+            return;
+        }
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        Type("alpha");
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("alpha"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+
+        // Away and back before the answer: the draft is back in the field.
+        Select(TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+        Select(ONE);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("alpha"), TIMEOUT_MS);
+        // Away again, and the answer comes while another session is shown.
+        Select(TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        Open(ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Enabled("chatSend"), TIMEOUT_MS);
+        QCOMPARE(Calls("send").size(), 1);
+    }
+
+    // The answer comes while the session is shown again (new chat model): the
+    // field is cleared, so that the next Enter sends nothing a second time.
+    void ASendAnsweredAfterTheReturnClearsTheField() {
+        const QString gate = Dir_->filePath("release-return-send");
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
+              {"send", QJsonObject{{"result", QJsonValue()},
+                                   {"holdUntilFile", gate}}}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open(ONE);
+        QQuickItem* input = In("chatInput");
+        if (input == nullptr) {
+            return;
+        }
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        Type("alpha");
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("alpha"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
+        Click(In("chatSend"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        Select(TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+        Select(ONE);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("alpha"), TIMEOUT_MS);
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Enabled("chatSend"), TIMEOUT_MS);
+        QCOMPARE(Calls("send").size(), 1);
+    }
+
     void ASendThatFailsKeepsTheTextAndSaysWhy() {
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
               {"send", Failure("nothing to send to")}});
@@ -8512,9 +8631,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Model() != nullptr && Model()->property("loaded").toBool(),
             TIMEOUT_MS);
-        // The input still begins with the slash: the list is the new one's,
-        // asked after the chat was open, without a new slash.
-        QCOMPARE(InputText(), QString("/"));
+        // The slash was the first session's draft: the second one starts
+        // empty, and its own slash gets the list of the new session.
+        QTRY_VERIFY_WITH_TIMEOUT(InputText().isEmpty(), TIMEOUT_MS);
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        Type("/");
         QTRY_COMPARE_WITH_TIMEOUT(
             SlashShown(), (QStringList{"only-here", "other"}), TIMEOUT_MS);
     }

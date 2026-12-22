@@ -231,7 +231,36 @@ FocusScope {
     }
 
     onWantedChanged: sync()
+    // The unsent text of each session, by draftKey(): the input shows the
+    // draft of the shown session only. Kept in the window, not in roostd.
+    property var drafts: ({})
+    property string shownDraftKey: ""
+
+    function draftKey(ref) {
+        return ref ? String(ref.agent) + "\n" + String(ref.id) : "";
+    }
+
+    // The input gets the draft of the session that is shown now; the text it
+    // had goes to the draft of the session before.
+    function switchDraft() {
+        const key = draftKey(session);
+        if (key === shownDraftKey) {
+            return;
+        }
+        if (shownDraftKey !== "") {
+            if (input.text !== "") {
+                drafts[shownDraftKey] = input.text;
+            } else {
+                delete drafts[shownDraftKey];
+            }
+        }
+        shownDraftKey = key;
+        input.text = key !== "" && drafts[key] !== undefined ? drafts[key] : "";
+        input.cursorPosition = input.length;
+    }
+
     onSessionChanged: {
+        switchDraft();
         refreshInfo();
         sync();
     }
@@ -372,6 +401,7 @@ FocusScope {
         const model = chat;
         const ref = openedRef;
         const sentImages = images;
+        const sentKey = shownDraftKey;
         const args = {
             "session": ref.id
         };
@@ -387,6 +417,16 @@ FocusScope {
         }
         Roost.commands.run(ref.agent + ".chat.send", args, error => {
             if (chat !== model) {
+                // The session was left (and may be shown again, with its
+                // draft back in the field): the text that went leaves the
+                // field when it is there, else the draft of its session.
+                if (!error) {
+                    if (sentKey === shownDraftKey && input.text === text) {
+                        input.clear();
+                    } else if (drafts[sentKey] === text) {
+                        delete drafts[sentKey];
+                    }
+                }
                 return;
             }
             sending = false;
