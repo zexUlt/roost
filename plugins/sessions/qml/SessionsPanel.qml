@@ -3138,7 +3138,7 @@ FocusScope {
                 // it is 0 until the next frame and the row of the list grows then.
                 Row {
                     width: parent.width
-                    height: row.showsDetail ? detailText.implicitHeight : 0
+                    height: row.showsDetail ? Math.max(detailText.implicitHeight, detailPath.implicitHeight) : 0
 
                     Label {
                         id: detailText
