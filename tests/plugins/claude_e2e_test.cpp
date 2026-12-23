@@ -54,7 +54,8 @@ const QRegularExpression ANSWERED_ONCE(
 
 // The sessions of agents.json as roostd lists them: the states mapped
 // (needs_input and blocked to blocked, done with busy to working), a session
-// without a name titled by its id, activeAt the start (no transcript).
+// without a name titled by its id, activeAt the start (no transcript), ended
+// the one with no pid.
 constexpr const char* EXPECTED_SESSIONS = R"json([
   {"agent": "claude", "id": "bg-0a1b2c3d", "state": "working",
    "title": "Fix the flaky test", "agentTitle": "Fix the flaky test", "cwd": "/work/alpha",
@@ -64,7 +65,7 @@ constexpr const char* EXPECTED_SESSIONS = R"json([
    "startedAt": 1790150100000, "activeAt": 1790150100000},
   {"agent": "claude", "id": "bg-2c3d4e5f", "state": "done",
    "title": "bg-2c3d4e5f", "agentTitle": "bg-2c3d4e5f", "cwd": "/work/gamma",
-   "startedAt": 1790150200000, "activeAt": 1790150200000},
+   "startedAt": 1790150200000, "activeAt": 1790150200000, "ended": true},
   {"agent": "claude", "id": "bg-3d4e5f60", "state": "working",
    "title": "Answer a question", "agentTitle": "Answer a question", "cwd": "/work/delta",
    "startedAt": 1790150300000, "activeAt": 1790150300000}

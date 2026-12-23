@@ -57,6 +57,9 @@ QJsonObject ToJson(const Session& session) {
     if (session.ActiveAt > 0) {
         json.insert(QStringLiteral("activeAt"), session.ActiveAt);
     }
+    if (session.Ended) {
+        json.insert(QStringLiteral("ended"), true);
+    }
     if (!session.Detail.isEmpty()) {
         json.insert(QStringLiteral("detail"), session.Detail);
     }
@@ -184,6 +187,7 @@ std::expected<Listing, QString> ParseAgents(QByteArrayView output) {
             entry.value(QStringLiteral("startedAt")));
         session.StartedAt = startedAt.value_or(0) > 0 ? *startedAt : 0;
         session.ActiveAt = session.StartedAt;
+        session.Ended = !entry.contains(QStringLiteral("pid"));
         listing.Sessions.push_back(session);
     }
     return listing;

@@ -92,6 +92,7 @@ private slots:
     void AFlatOrderKeepsTheTabsTheSearchAndTheArchiveAsFilters();
     void TheOldestWaitingIsTheSmallestStampOfTheNotArchived();
     void TheOldestWaitingGoesRoundTheQueueFromTheOpenSession();
+    void AnEndedSessionWaitsBehindTheLiveOnes();
 };
 
 void SessionsRowsTest::PinnedGoFirstInPinOrderAboveUnread() {
@@ -585,6 +586,28 @@ void SessionsRowsTest::TheOldestWaitingGoesRoundTheQueueFromTheOpenSession() {
     const std::vector<SessionEntry> alone{waiting("a", 200), Make("w")};
     QCOMPARE(OldestWaiting(alone, keyOf("a"))->Id, QStringLiteral("a"));
     QVERIFY(OldestWaiting({Make("w")}, keyOf("w")) == nullptr);
+}
+
+void SessionsRowsTest::AnEndedSessionWaitsBehindTheLiveOnes() {
+    const auto waiting = [](const QString& id, qint64 since, bool ended) {
+        SessionEntry entry = Make(id, {}, "blocked");
+        entry.WaitingSince = since;
+        entry.Ended = ended;
+        return entry;
+    };
+    const std::vector<SessionEntry> sessions{
+        waiting("old-ended", 100, true), Make("w"),
+        waiting("new-live", 400, false), waiting("ended", 200, true),
+        waiting("live", 300, false)};
+    QCOMPARE(Ids(BuildRows(sessions, Flat(ESort::Waiting))),
+             (QStringList{"live", "new-live", "old-ended", "ended", "w"}));
+    // The key goes round all of them, the ended ones last.
+    const SessionEntry* next = OldestWaiting(sessions);
+    for (const char* id : {"live", "new-live", "old-ended", "ended", "live"}) {
+        QVERIFY(next != nullptr);
+        QCOMPARE(next->Id, QString::fromLatin1(id));
+        next = OldestWaiting(sessions, SessionKey(next->Agent, next->Id));
+    }
 }
 
 QTEST_GUILESS_MAIN(SessionsRowsTest)

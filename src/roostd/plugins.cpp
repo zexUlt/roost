@@ -460,8 +460,10 @@ void PluginHost::OnPublish(const QString& pluginId, const QJsonObject& params) {
 
 QJsonObject PluginHost::Served(const AgentSession& session) {
     const QString key = session.Agent + u'/' + session.Id;
-    return ToServedJson(session, SessionNames_.value(key),
-                        Waiting_.Observe(key, session.State, Now_()));
+    AgentSession served = session;
+    const qint64 since =
+        Waiting_.Observe(key, session.State, Now_(), &served.Ended);
+    return ToServedJson(served, SessionNames_.value(key), since);
 }
 
 void PluginHost::Seed(const QStringList& agents) {
