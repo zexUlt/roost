@@ -390,6 +390,7 @@ private slots:
     }
 
     void init() {
+        QVERIFY(MovePointerAway());
         // A layout is observed in a static of the process: every case starts
         // on a Latin one, told by the presses only.
         SetOsLayout(ELayoutScript::Unknown);

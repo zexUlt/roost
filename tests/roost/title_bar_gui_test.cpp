@@ -218,6 +218,7 @@ private slots:
     }
 
     void init() {
+        QVERIFY(MovePointerAway());
         Prepare();
         QVERIFY(QDir().mkpath(Dir_->filePath("home")));
         Home_.emplace("HOME", Dir_->filePath("home").toUtf8());

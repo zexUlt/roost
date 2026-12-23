@@ -1,5 +1,6 @@
 #include "helpers/gui_window.hpp"
 
+#include <QCursor>
 #include <QDir>
 #include <QEvent>
 #include <QFileInfo>
@@ -100,6 +101,14 @@ bool SaveScreenshot(QWindow* window, const QString& step) {
     return capture.waitForFinished(GESTURE_TIMEOUT_MS) &&
            capture.exitStatus() == QProcess::NormalExit &&
            capture.exitCode() == 0 && QFileInfo::exists(path);
+}
+
+bool MovePointerAway() {
+    const QRectF display = MainDisplay();
+    const QPointF at(display.right() - 10, display.center().y());
+    PostMouseMove(at);
+    return QTest::qWaitFor([at] { return Near(QCursor::pos(), at); },
+                           GESTURE_TIMEOUT_MS);
 }
 
 SystemMouse::SystemMouse(QQuickWindow* window) : Window_(window) {
