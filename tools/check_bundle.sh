@@ -7,6 +7,12 @@
 # it, the signature verifies (with the hardened runtime and the entitlements),
 # and the bundled window starts the bundled roostd and shows the sessions.
 #
+# With --certificate the package is expected to be signed with the certificate
+# packaging/macos/roost-signing.crt: every Mach-O carries it, and the
+# designated requirement of roost.app names the bundle id and the certificate,
+# not a hash of this build. Without the flag (an ad-hoc package) the signer is
+# not checked.
+#
 # The version is one: Info.plist, the bundled roostd and the name of the .dmg
 # say the same (tools/bundle_version.sh).
 #
@@ -30,16 +36,20 @@
 # document, and still no second QtCore is loaded (#415: a library whose Qt
 # install name is not @rpath would bring the Qt of this machine with it).
 #
-# Usage: tools/check_bundle.sh <roost.app> [<roost.dmg>] [--native-qml <plugin dir>]
+# Usage: tools/check_bundle.sh <roost.app> [<roost.dmg>] [--certificate] [--native-qml <plugin dir>]
 set -uo pipefail
 
-usage="usage: tools/check_bundle.sh <roost.app> [<roost.dmg>] [--native-qml <plugin dir>]"
+usage="usage: tools/check_bundle.sh <roost.app> [<roost.dmg>] [--certificate] [--native-qml <plugin dir>]"
 app=${1:?$usage}
 shift
 dmg=
 native_qml=
+certificate=
 while [ $# -gt 0 ]; do
     case $1 in
+        --certificate)
+            certificate=$(cd "$(dirname "$0")/.." && pwd -P)/packaging/macos/roost-signing.crt
+            ;;
         --native-qml)
             native_qml=${2:?$usage}
             shift
@@ -325,13 +335,44 @@ else
     fail "codesign does not verify $app"
 fi
 
+# The signer, when the caller expects the certificate of the repository.
+if [ -n "$certificate" ]; then
+    signer=$(mktemp -d "${TMPDIR:-/tmp}/roost-signer.XXXXXX") || exit 1
+    openssl x509 -in "$certificate" -outform DER -out "$signer/expected"
+    signer_ok=1
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        rm -f "$signer"/found*
+        codesign -d --extract-certificates="$signer/found" "$file" 2>/dev/null
+        # found0 is the leaf; an ad-hoc signature has none.
+        if ! cmp -s "$signer/expected" "$signer/found0"; then
+            fail "${file#"$app"/} is not signed with packaging/macos/roost-signing.crt"
+            signer_ok=0
+        fi
+    done <<<"$macho"
+    rm -rf "$signer"
+    if [ "$signer_ok" -eq 1 ]; then
+        echo "ok:   every Mach-O is signed with packaging/macos/roost-signing.crt"
+    fi
+    # What macOS stores a permission with: the same for every version.
+    hash=$(openssl x509 -in "$certificate" -noout -fingerprint -sha1 |
+        sed 's/^.*=//; s/://g' | tr 'A-F' 'a-f')
+    expected="designated => identifier \"io.github.zexult.roost\" and certificate leaf = H\"$hash\""
+    requirement=$(codesign -d -r- "$app" 2>/dev/null)
+    if [ "$requirement" = "$expected" ]; then
+        echo "ok:   $requirement"
+    else
+        fail "the designated requirement of roost.app is [$requirement], expected [$expected]"
+    fi
+fi
+
 # The hardened runtime and the entitlements (packaging/macos/roost.entitlements,
 # design.md §12). Every Mach-O of the bundle (frameworks, dylibs, QML
 # plugins, executables) is signed and carries the runtime flag. The app and
 # each executable of Contents/MacOS (the window, roostd, the adapters: each its
 # own process) carry exactly the one entitlement, set to true, which lets them
-# load a library of another Team ID: the Qt frameworks of the bundle (ad-hoc
-# signed) and a native plugin. Another entitlement (the QML JIT's allow-jit, if
+# load a library of another Team ID: the Qt frameworks of the bundle (no Team
+# ID) and a native plugin. Another entitlement (the QML JIT's allow-jit, if
 # a Qt ever needs it) is not given without a run that shows it is needed, so
 # any other key fails here. Libraries carry none, and none is looked for there.
 expected_entitlements=com.apple.security.cs.disable-library-validation

@@ -22,8 +22,9 @@ and plan: [docs/design.md](docs/design.md).
 Download a package from the [releases page](https://github.com/zexUlt/roost/releases).
 
 macOS: `roost-<version>-macos-arm64.dmg`, Apple silicon only. Drag `roost.app`
-to Applications. The app is signed ad hoc, so Gatekeeper refuses the first
-start; remove the quarantine attribute once:
+to Applications. The app is signed with a self-signed certificate, not with a
+Developer ID, so Gatekeeper refuses the first start; remove the quarantine
+attribute once:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/roost.app

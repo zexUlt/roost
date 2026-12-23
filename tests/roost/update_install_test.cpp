@@ -72,8 +72,8 @@ struct BundleSpec {
     QString Version;
     QByteArray Marker;
     bool Daemon = true;
-    // Signed ad hoc as tools/package_macos.sh signs the release (inside out:
-    // roostd, then the bundle); the installer verifies the copy.
+    // Signed ad hoc, inside out as tools/package_macos.sh does (roostd, then
+    // the bundle); the installer verifies the copy, whoever signed it.
     bool Signed = true;
     // A file of the bundle changed after it was signed.
     bool Tampered = false;
