@@ -1170,6 +1170,13 @@ void Adapter::AddJobState(Listing& listing) {
             const auto before = Known_->constFind(session.Id);
             if (before != Known_->cend()) {
                 session.Prs = before->Prs;
+                // A torn one is no way back to the first transcript either;
+                // with none the listing is all there is.
+                if (session.Ended &&
+                    QFile::exists(Options_.JobsDir + u'/' + session.Id +
+                                  QStringLiteral("/state.json"))) {
+                    session.TranscriptId = before->TranscriptId;
+                }
             }
         }
     }

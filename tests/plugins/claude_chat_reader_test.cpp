@@ -1350,6 +1350,26 @@ private slots:
         QVERIFY(Backend_.Of("claude.chat.s1.reset").isEmpty());
     }
 
+    // A state.json read half written does not take an open chat back to the
+    // first transcript.
+    void ATornStateFileKeepsTheChatOnItsTranscript() {
+        ResumedAs(SID2);
+        Script(SID2, QJsonArray{Play("tool_call.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "toolu-2");
+        WriteFile(Path("home/jobs/s1/state.json"), "{\"resumeSess");
+        // The new state comes from a listing made after the write.
+        Agents({Entry("s1", "failed", SID1)});
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        Touch(SID2);
+        QTRY_COMPARE_WITH_TIMEOUT(ReadsOf(SID2), 2, TIMEOUT_MS);
+        QCOMPARE(ReadsOf(SID1), 0);
+        QVERIFY(Backend_.Of("claude.chat.s1.reset").isEmpty());
+    }
+
     void TheListingIdStaysWithNoUsableResumedId_data() {
         QTest::addColumn<QByteArray>("state");
         QTest::addColumn<bool>("running");
