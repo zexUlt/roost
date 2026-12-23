@@ -67,9 +67,9 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
                                                 const QString& target);
 
 // Whether the installed copy `copy` is what PrepareMarketplace would write
-// now from `source` with `command`: the same files (hidden extra ones apart),
-// contents and executable bits. True when `source` or `copy` is not there
-// (the state is then what `claude plugin list` says).
+// now from `source` with `command`: the same files (extra hidden ones, `Icon\r`
+// and any `.DS_Store` apart), contents and executable bits. True when `source`
+// or `copy` is not there (the state is then what `claude plugin list` says).
 bool CopyIsCurrent(const QString& source, const QStringList& command,
                    const QString& copy);
 

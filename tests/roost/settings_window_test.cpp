@@ -613,6 +613,38 @@ private:
         QVERIFY(testing::SaveSnapshot(window->Window(), "error-" + tag));
     }
 
+    // The row of the dialog plugin in each of its states, for a person to look
+    // at (ROOST_TEST_SNAPSHOTS).
+    void DrawDialogsRow(const QString& tag) {
+        for (const auto& [state, start] :
+             {std::pair{"absent", "Not installed."},
+              std::pair{"installed", "Installed in Claude Code."},
+              std::pair{"stale", "Installed, but out of date"}}) {
+            QVERIFY(testing::WriteChatAnswers(
+                ClaudeDir(),
+                {{"runtime",
+                  QJsonObject{{"result", QJsonObject{{"state", "ready"}}}}},
+                 {"dialogPlugin",
+                  QJsonObject{{"result", QJsonObject{{"state", state}}}}},
+                 {"limitsRelay", LimitsResult("off", true)}}));
+            auto window = OpenChatPage();
+            QVERIFY(window);
+            window->Window()->resize(800, 900);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                window->Find("chatDialogsAction") != nullptr &&
+                    window->Find("chatDialogsAction")->isVisible() &&
+                    window->Find("chatDialogsAction")->width() > 0 &&
+                    TextOf(*window, "chatDialogsText").startsWith(start) &&
+                    window->Find("chatLimitsAction")->isVisible(),
+                TIMEOUT_MS);
+            QVERIFY(TextOf(*window, "chatDialogsText")
+                        .contains("adds a skill that lets Claude show files"));
+            QVERIFY(testing::SaveSnapshot(
+                window->Window(),
+                QString("dialogs-row-%1-%2").arg(state, tag)));
+        }
+    }
+
     // The text of the section of the adapter; empty when it is not shown.
     static QString AdapterText(const SettingsWindow& window) {
         QQuickItem* section = window.Find("chatAdapterSection");
@@ -6117,6 +6149,21 @@ private slots:
                           R"({"uiFontSize": 26})"));
         QVERIFY(StartWithClaude({{"state", "ready"}}));
         DrawLimitsRow("font26");
+    }
+
+    void TheDialogsRowIsDrawnInEveryState() {
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        DrawDialogsRow("light");
+    }
+
+    void TheDialogsRowIsDrawnInTheDarkTheme() {
+        const QString themeFile = WriteDarkTheme();
+        QVERIFY(!themeFile.isEmpty());
+        testing::ScopedEnv theme("ROOST_TEST_THEME_FILE", themeFile.toUtf8());
+        QVERIFY(WriteFile(Daemon_->ConfigPath() + "/settings.json",
+                          R"({"theme": "test"})"));
+        QVERIFY(StartWithClaude({{"state", "ready"}}));
+        DrawDialogsRow("dark");
     }
 
     // The stale plugin can also be removed: a second button, only in that

@@ -317,14 +317,19 @@ private:
 
     // What the script of the plugin prints and returns, run in `folder`.
     static std::pair<QString, int> RunShow(const QString& folder,
-                                           const QStringList& arguments) {
+                                           const QStringList& arguments,
+                                           const QString& program = "/bin/sh",
+                                           QString* errors = nullptr) {
         QProcess shell;
         shell.setWorkingDirectory(folder);
         shell.start(
-            "/bin/sh",
+            program,
             QStringList{MARKETPLACE_DIR "/roost/bin/roost-show"} + arguments);
         if (!shell.waitForFinished(30'000)) {
             return {{}, -1};
+        }
+        if (errors != nullptr) {
+            *errors = QString::fromUtf8(shell.readAllStandardError());
         }
         return {QString::fromUtf8(shell.readAllStandardOutput()),
                 shell.exitCode()};
@@ -1307,16 +1312,16 @@ private slots:
         QCOMPARE(Results(subagent.List(Cwd())), QStringList{"docs/design.md"});
     }
 
-    // Old, out of the cwd, of an extension that is not listed, binary, with
+    // Old, out of the cwd, of the extensions only roost-show lists, with
     // spaces: all shown.
     void AShownFileIsAResultWhateverItsAgePlaceAndName() {
         Make(Elsewhere() + "/my data.parquet", Time(2020));
         Make(Cwd() + "/old report.docx", Time(2020));
-        Make(Cwd() + "/noextension", Time(2020));
+        Make(Cwd() + "/CLIP.MP4", Time(2020));
         QCOMPARE(
             InRoot(Shown({Elsewhere() + "/my data.parquet",
-                          Cwd() + "/old report.docx", Cwd() + "/noextension"})),
-            (QStringList{"elsewhere/my data.parquet", "project/noextension",
+                          Cwd() + "/old report.docx", Cwd() + "/CLIP.MP4"})),
+            (QStringList{"elsewhere/my data.parquet", "project/CLIP.MP4",
                          "project/old report.docx"}));
     }
 
@@ -1324,35 +1329,51 @@ private slots:
         Make(Cwd() + "/a.docx");
         const QString path = Cwd() + "/a.docx";
         for (const char* command :
-             {"cat log", "cat roost-show.log", "my-roost-show a"}) {
+             {"cat log", "cat roost-show.log", "my-roost-show a",
+              "cat /w/roost-show/notes", "grep 'roost-show: ' x",
+              "grep 'a|roost-show: ' x", "/w/roost-show/notes",
+              "echo roost-show", "A=1 cat roost-show"}) {
             QVERIFY2(Shown({path}, {}, command).empty(), command);
         }
         for (const char* command :
-             {"cd out && roost-show a", "/x/bin/roost-show a"}) {
+             {"roost-show a", "cd out && roost-show a", "/x/bin/roost-show a",
+              "a || roost-show b", "a; roost-show b", "a | roost-show b",
+              "(roost-show a)", "a\nroost-show b",
+              "A=1 B=\"x y\" ./bin/roost-show a"}) {
             QCOMPARE(Shown({path}, {}, command).size(), 1U);
         }
     }
 
     void AShownFileOfAClosedPlaceStaysClosed() {
         Make(Config() + "/settings.json");
-        Make(Elsewhere() + "/.ssh/id_rsa");
-        Make(Root_->path() + "/home/Downloads/a.bin");
+        Make(Elsewhere() + "/.ssh/key.txt");
+        Make(Root_->path() + "/home/Downloads/a.docx");
         const std::vector<SessionFile> list =
-            Shown({Config() + "/settings.json", Elsewhere() + "/.ssh/id_rsa",
-                   Root_->path() + "/home/Downloads/a.bin"},
+            Shown({Config() + "/settings.json", Elsewhere() + "/.ssh/key.txt",
+                   Root_->path() + "/home/Downloads/a.docx"},
                   Config());
         QCOMPARE(InRoot(list), GUARDED_FOLDERS
                                    ? QStringList{}
-                                   : QStringList{"home/Downloads/a.bin"});
+                                   : QStringList{"home/Downloads/a.docx"});
     }
 
-    // The panel offers to open a listed file, and the default app runs these.
-    void AProgramIsNotListed() {
-        Make(Cwd() + "/a.command");
-        Make(Cwd() + "/run");
-        QVERIFY(QFile::setPermissions(
-            Cwd() + "/run", QFileDevice::ReadOwner | QFileDevice::ExeOwner));
-        QVERIFY(Shown({Cwd() + "/a.command", Cwd() + "/run"}).empty());
+    // The panel offers to open a listed file, and the default app runs or
+    // installs these.
+    void AShownFileOfAnUnlistedKindIsNotListed() {
+        QStringList paths;
+        for (const char* name :
+             {"a.command", "A.class", "a.jnlp", "a.term", "a.pkg", "a.webloc",
+              "a.py", "a.zip", "a.dmg", "a.docm", "noextension", ".docx"}) {
+            paths.append(Cwd() + u'/' + name);
+            Make(paths.last());
+        }
+        Make(Cwd() + "/a.workflow/b");
+        paths.append(Cwd() + "/a.workflow/b");
+        // The name it leads to counts, not the one it is shown by.
+        Make(Cwd() + "/real.jar");
+        QVERIFY(QFile::link(Cwd() + "/real.jar", Cwd() + "/link.docx"));
+        paths.append(Cwd() + "/link.docx");
+        QCOMPARE(InRoot(Shown(paths)), QStringList{});
     }
 
     void AShownFolderGivesItsPicturesWhateverTheirAge() {
@@ -1362,6 +1383,57 @@ private slots:
         Make(Elsewhere() + "/my charts/deep/b.png", Time(2020));
         QCOMPARE(InRoot(Shown({Elsewhere() + "/my charts"})),
                  QStringList{"elsewhere/my charts/a.png"});
+    }
+
+    void AShownCwdGivesItsPictures() {
+        Make(Cwd() + "/a.png", Time(2020));
+        QCOMPARE(InRoot(Shown({QDir(Cwd()).canonicalPath()})),
+                 QStringList{"project/a.png"});
+    }
+
+    // The folder of the reply is named later and fills the limit by itself.
+    void AShownFolderIsWalkedBeforeTheNamedOnes() {
+        Make(Elsewhere() + "/shown/a.png", Time(2020));
+        for (int i = 0; i < SessionFiles::MAX_FOLDER_PICTURES; ++i) {
+            Make(Cwd() + QString("/named/%1.png").arg(i), Time(2031));
+        }
+        SessionFiles files;
+        FeedShow(files, "roost-show: " + Elsewhere() + "/shown\n");
+        files.Feed(
+            Reply("Charts are in `named/`.",
+                  {{"timestamp", Time(2031).toString(Qt::ISODateWithMs)}}));
+        const QStringList found = InRoot(files.List(Cwd()));
+        QCOMPARE(found.size(), SessionFiles::MAX_FOLDER_PICTURES);
+        QVERIFY(found.contains("elsewhere/shown/a.png"));
+    }
+
+    void TheScriptRefusesANewlineAndTakesADash_data() {
+        QTest::addColumn<QString>("shell");
+        QTest::newRow("sh") << "/bin/sh";
+        if (QFile::exists("/bin/dash")) {
+            QTest::newRow("dash") << "/bin/dash";
+        }
+    }
+
+    void TheScriptRefusesANewlineAndTakesADash() {
+        QFETCH(QString, shell);
+        Make(Cwd() + "/-/a.png");
+        Make(Cwd() + "/two\nlines.md");
+        Make(Cwd() + "/two\nfolders/a.md");
+        QVERIFY(QFile::link(Cwd() + "/two\nfolders", Cwd() + "/link"));
+        const QString root = QDir(Cwd()).canonicalPath();
+        const auto [output, code] = RunShow(Cwd(), {"-"}, shell);
+        QCOMPARE(code, 0);
+        QCOMPARE(output, QString("roost-show: %1/-\n").arg(root));
+        // The last is no file, with a backslash that `echo` of dash would turn
+        // into a newline.
+        for (const char* name :
+             {"two\nlines.md", "link", "no\nsuch", "no\\nsuch"}) {
+            QString errors;
+            QCOMPARE(RunShow(Cwd(), {name}, shell, &errors),
+                     (std::pair<QString, int>{QString(), 1}));
+            QCOMPARE(errors.count(u'\n'), 1);
+        }
     }
 
     void TheScriptPrintsAbsolutePaths() {

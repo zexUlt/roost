@@ -337,6 +337,10 @@ bool CopyIsCurrent(const QString& source, const QStringList& command,
                        QDirIterator::Subdirectories);
     while (files.hasNext()) {
         const QString path = files.next();
+        // The Finder writes its own, in the package too.
+        if (files.fileName() == u".DS_Store") {
+            continue;
+        }
         QFile in(path);
         if (!in.open(QIODevice::ReadOnly)) {
             continue;
@@ -349,13 +353,14 @@ bool CopyIsCurrent(const QString& source, const QStringList& command,
             return false;
         }
     }
-    // A file an earlier roost had. Hidden ones are not ours to judge (the
-    // Finder and Claude Code write their own).
+    // A file an earlier roost had. Hidden ones, at any depth, and the icon of
+    // a folder are not ours to judge (the Finder and Claude Code write their
+    // own).
     QDirIterator copied(copy, QDir::Files, QDirIterator::Subdirectories);
     while (copied.hasNext()) {
-        const QFileInfo extra(copied.next());
-        if (!extra.fileName().startsWith(u'.') &&
-            !from.exists(to.relativeFilePath(extra.filePath()))) {
+        const QString extra = to.relativeFilePath(copied.next());
+        if (!extra.startsWith(u'.') && !extra.contains(u"/.") &&
+            copied.fileName() != u"Icon\r" && !from.exists(extra)) {
             return false;
         }
     }

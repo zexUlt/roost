@@ -23,6 +23,13 @@ inline constexpr std::array<std::string_view, 14> FILE_EXTENSIONS{
     "png", "jpg", "jpeg", "gif", "svg",  "md",  "markdown",
     "txt", "log", "json", "csv", "html", "htm", "pdf"};
 
+// What roost-show may show besides FILE_EXTENSIONS: documents, data and media.
+// An allow list, as the panel offers to open a listed file: nothing that the
+// default app would run or install, no archive or disk image.
+inline constexpr std::array<std::string_view, 17> SHOWN_EXTENSIONS{
+    "docx", "xlsx", "pptx",    "odt",   "ods",  "odp", "rtf", "tsv", "yaml",
+    "yml",  "xml",  "parquet", "ipynb", "webp", "mp4", "mov", "mp3"};
+
 // What roost calls a path of a directory of projects/ of Claude Code: every
 // character that is no ASCII letter or digit becomes "-".
 QString MungedDirectory(const QString& cwd);
@@ -104,8 +111,11 @@ public:
     // a link and a bare word outside such a span are names. The strings of the
     // input of `AskUserQuestion` (not a subagent's) are read the same way.
     // A line `roost-show: <absolute path>` in the result of a `Bash` call
-    // whose command has the word `roost-show` shows that path, a subagent's
-    // too.
+    // whose command runs roost-show (at its start or after `&&`, `||`, `;`,
+    // `|`, `(` or a newline; assignments and a path may precede the name)
+    // shows that path, a subagent's too.
+    // shortcut: the output of the other commands of the same call is read as
+    // well, and a separator inside quotes counts.
     void Feed(QByteArrayView line);
 
     // The named files that are there now: regular, under `cwd` after
@@ -118,27 +128,25 @@ public:
     // `.claude/worktrees` of a worktree apart). A folder a reply names gives
     // the pictures directly in it by the same rules, MAX_FOLDER_PICTURES of
     // all folders, the folder named last and the newest first; `/`, the home,
-    // the cwd and `configDir` give none. No file out of `cwd` that
-    // AsksPermission is touched; `volumes` is MountedVolumes() unless a test
-    // gives its own. A Markdown file of `configDir`/plans (the
-    // folder of plans of Claude Code, the same rules) is kept too, whatever
-    // its place to the cwd, and is a Plan. Nothing else under `configDir` is
-    // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude), but
-    // the job folder of the session, `configDir`/jobs/`jobId` (subfolders too,
-    // the same rules), whatever its place to the cwd; its files have JobPath.
-    // A shown file is a result whatever its age and extension, and a shown
-    // folder gives its pictures whatever their age; both lie where a file of
-    // a reply may. No program is listed (a script that the default app would
-    // run, or an executable with no listed extension): the panel offers to
-    // open what is listed.
-    // A name `$CLAUDE_JOB_DIR/x` or `${CLAUDE_JOB_DIR}/x` is the job folder of
-    // the session, a leading `~/` is the home. `state.json` and
-    // `timeline.jsonl` at the top of the job folder are files of Claude Code
-    // and are not listed.
-    // shortcut: a script that writes a file without naming it, a path after
-    // `cd sub &&`, a file copied with `cp -p` (old mtime), a path with a
-    // space and a path built by another variable or `~user` are not found; the
-    // list starts over with a new transcript.
+    // the cwd and `configDir` give none (a shown cwd does give its pictures,
+    // and shown folders are walked before the named ones). No file out of `cwd`
+    // that AsksPermission is touched; `volumes` is MountedVolumes() unless a
+    // test gives its own. A Markdown file of `configDir`/plans (the folder of
+    // plans of Claude Code, the same rules) is kept too, whatever its place to
+    // the cwd, and is a Plan. Nothing else under `configDir` is listed, though
+    // the cwd holds it (a cwd of $HOME holds ~/.claude), but the job folder of
+    // the session, `configDir`/jobs/`jobId` (subfolders too, the same rules),
+    // whatever its place to the cwd; its files have JobPath. A shown file is a
+    // result whatever its age, if its extension is in FILE_EXTENSIONS or
+    // SHOWN_EXTENSIONS, and a shown folder gives its pictures whatever their
+    // age; both lie where a file of a reply may. A name `$CLAUDE_JOB_DIR/x` or
+    // `${CLAUDE_JOB_DIR}/x` is the job folder of the session, a leading `~/` is
+    // the home. `state.json` and `timeline.jsonl` at the top of the job folder
+    // are files of Claude Code and are not listed. shortcut: a script that
+    // writes a file without naming it, a path after `cd sub &&`, a file copied
+    // with `cp -p` (old mtime), a path with a space and a path built by another
+    // variable or `~user` are not found; the list starts over with a new
+    // transcript.
     std::vector<SessionFile> List(
         const QString& cwd, const QString& configDir = {},
         const QString& jobId = {},

@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 
+#include "claude/backend/chat_dialogs.hpp"
 #include "claude/backend/chat_runtime.hpp"
 #include "core/frame.hpp"
 #include "core/protocol.hpp"
@@ -1139,6 +1140,24 @@ private slots:
         QVERIFY(QFileInfo(script).isExecutable());
         WriteFile(plugin + "skills/gone/SKILL.md", "x");
         reinstalled();
+    }
+
+    // Claude Code and the Finder write their own files into the copy, and the
+    // Finder into the package too.
+    void TheFilesOfOthersDoNotMakeTheCopyStale() {
+        const QStringList command{"/usr/bin/true"};
+        const QString source = Path("package");
+        const QString copy = Path("copy");
+        QVERIFY(claude::PrepareMarketplace(MARKETPLACE_DIR, command, source));
+        QVERIFY(claude::PrepareMarketplace(source, command, copy));
+        WriteFile(source + "/roost/.DS_Store", "x");
+        WriteFile(copy + "/roost/.in_use/123", "x");
+        WriteFile(copy + "/.git/objects/ab", "x");
+        WriteFile(copy + "/roost/Icon\r", "x");
+        QVERIFY(claude::CopyIsCurrent(source, command, copy));
+        // The hidden files of the plugin are compared.
+        WriteFile(copy + "/roost/.claude-plugin/plugin.json", "{}");
+        QVERIFY(!claude::CopyIsCurrent(source, command, copy));
     }
 
     // A reinstall whose uninstall fails reports it and leaves the copy that

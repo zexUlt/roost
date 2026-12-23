@@ -64,9 +64,9 @@ bool MentionsExtension(QByteArrayView line) {
     return false;
 }
 
-QString ExtensionGroup() {
+QString ExtensionGroup(std::span<const std::string_view> list) {
     QStringList extensions;
-    for (std::string_view ext : FILE_EXTENSIONS) {
+    for (std::string_view ext : list) {
         extensions.append(QString::fromLatin1(ext.data(), ext.size()));
     }
     return extensions.join(u'|');
@@ -76,7 +76,7 @@ const QRegularExpression& PathPattern() {
     static const QRegularExpression PATTERN(
         QStringLiteral(
             R"([^\s"'`<>()\[\]{}|;,=:*?\\]+\.(?:%1)(?![A-Za-z0-9_]))")
-            .arg(ExtensionGroup()),
+            .arg(ExtensionGroup(FILE_EXTENSIONS)),
         QRegularExpression::CaseInsensitiveOption);
     return PATTERN;
 }
@@ -105,7 +105,8 @@ QString WithoutFences(const QString& text) {
 // The name ends in a listed extension, so it is a file's.
 bool NamesFile(const QString& name) {
     static const QRegularExpression NAMED(
-        QStringLiteral(R"([^/]\.(?:%1)\z)").arg(ExtensionGroup()),
+        QStringLiteral(R"([^/]\.(?:%1)\z)")
+            .arg(ExtensionGroup(FILE_EXTENSIONS)),
         QRegularExpression::CaseInsensitiveOption);
     return NAMED.match(name).hasMatch();
 }
@@ -117,15 +118,20 @@ bool IsPicture(const QString& path) {
     return PICTURE.match(path).hasMatch();
 }
 
-// A file that the default app of the desktop would run: opening it from the
-// panel must not.
-bool IsProgram(const QFileInfo& file) {
-    static const QRegularExpression RUN(
-        QStringLiteral(
-            R"(\.(?:command|tool|terminal|desktop|jar|fileloc|inetloc|pyw?|pyz)\z)"),
+// A file that roost-show may put into the panel.
+bool MayBeShown(const QString& name) {
+    static const QRegularExpression SHOWN(
+        QStringLiteral(R"([^/]\.(?:%1)\z)")
+            .arg(ExtensionGroup(SHOWN_EXTENSIONS)),
         QRegularExpression::CaseInsensitiveOption);
-    return RUN.match(file.fileName()).hasMatch() ||
-           (!NamesFile(file.fileName()) && file.isExecutable());
+    return NamesFile(name) || SHOWN.match(name).hasMatch();
+}
+
+// The command of a Bash call runs roost-show: the name is a command word.
+bool RunsShow(const QString& command) {
+    static const QRegularExpression SHOW(QStringLiteral(
+        R"re((?:\A|[;|(\n]|&&)[ \t]*(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s;|&()"'])*[ \t]+)*(?:[^\s;|&()"'=]*/)?roost-show(?![^\s;|&()<>]))re"));
+    return SHOW.match(command).hasMatch();
 }
 
 // The names of a reply: whole inline code spans (the only form with spaces),
@@ -456,14 +462,11 @@ void SessionFiles::Feed(QByteArrayView line) {
                 Calls_.clear();
             }
             Calls_.insert(id, at);
-            static const QRegularExpression SHOW(
-                QStringLiteral(R"((?<![\w.-])roost-show(?![\w.-]))"));
             if (block.value(Key("name")).toString() == QStringLiteral("Bash") &&
-                SHOW.match(block.value(Key("input"))
-                               .toObject()
-                               .value(Key("command"))
-                               .toString())
-                    .hasMatch()) {
+                RunsShow(block.value(Key("input"))
+                             .toObject()
+                             .value(Key("command"))
+                             .toString())) {
                 if (Shows_.size() >= MAX_NAMES) {
                     Shows_.clear();
                 }
@@ -620,7 +623,7 @@ std::vector<SessionFile> SessionFiles::List(
         }
         const QFileInfo info(canonical);
         const qint64 mtime = info.lastModified().toMSecsSinceEpoch();
-        if (!info.isFile() || mtime < since || IsProgram(info)) {
+        if (!info.isFile() || mtime < since) {
             return {};
         }
         return SessionFile{canonical,
@@ -648,24 +651,26 @@ std::vector<SessionFile> SessionFiles::List(
     const auto newer = [](const SessionFile& a, const SessionFile& b) {
         return a.Mtime != b.Mtime ? a.Mtime > b.Mtime : a.Path < b.Path;
     };
-    std::vector<std::pair<qint64, QString>> folders;
-    // The roots of everything are no folders of results.
-    const auto noteFolder = [&](const QString& folder, qint64 at) {
+    // {shown, the time, the folder}: walked in descending order.
+    std::vector<std::tuple<bool, qint64, QString>> folders;
+    // The roots of everything are no folders of results; the cwd is one only
+    // when roost-show was asked for it.
+    const auto noteFolder = [&](const QString& folder, qint64 at, bool shown) {
         if (folder.isEmpty() || folder == u"/" || folder == home ||
-            folder == root || folder == config || closed(folder + u'/', true) ||
-            !QFileInfo(folder).isDir()) {
+            (!shown && folder == root) || folder == config ||
+            closed(folder + u'/', true) || !QFileInfo(folder).isDir()) {
             return false;
         }
-        folders.emplace_back(at, folder);
+        folders.emplace_back(shown, at, folder);
         return true;
     };
     // What roost-show showed comes first, whatever its age.
     QSet<QString> shownFolders;
     for (auto it = Shown_.cbegin(); it != Shown_.cend(); ++it) {
         const QString canonical = canonicalOf(it.key());
-        if (noteFolder(canonical, it.value())) {
+        if (noteFolder(canonical, it.value(), true)) {
             shownFolders.insert(canonical);
-        } else {
+        } else if (MayBeShown(canonical)) {
             add(canonical, 0, true);
         }
     }
@@ -673,12 +678,12 @@ std::vector<SessionFile> SessionFiles::List(
     for (auto it = Replies_.cbegin(); it != Replies_.cend(); ++it) {
         add(resolveReply(it.key()), Started_, true);
     }
-    // Then the pictures directly in the folders shown or named in the replies,
-    // the folder named last first.
+    // Then the pictures directly in the folders shown, and then in the ones
+    // named in the replies, the folder named last first.
     for (auto it = Folders_.cbegin(); it != Folders_.cend(); ++it) {
         const QString folder = resolveReply(it.key());
         if (folder != canonicalOf(it.key().second)) {
-            noteFolder(folder, it.value());
+            noteFolder(folder, it.value(), false);
         }
     }
     std::ranges::sort(folders, std::greater{});
@@ -689,7 +694,7 @@ std::vector<SessionFile> SessionFiles::List(
     // past that is found only when a reply names it.
     qsizetype budget = MAX_CHECKED;
     qsizetype room = MAX_FOLDER_PICTURES;
-    for (const auto& [at, folder] : folders) {
+    for (const auto& [shown, at, folder] : folders) {
         if (budget <= 0 || room <= 0) {
             break;
         }

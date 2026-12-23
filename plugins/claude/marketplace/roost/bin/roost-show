@@ -2,21 +2,37 @@
 # Shows files to the person in the Files panel of roost: prints the absolute
 # path of each argument, which roost reads from the transcript.
 if [ $# -eq 0 ]; then
-    echo "usage: roost-show FILE_OR_FOLDER..." >&2
+    printf '%s\n' "usage: roost-show FILE_OR_FOLDER..." >&2
     exit 2
 fi
 status=0
+newline='
+'
+# A newline would split the line roost reads, or start a forged one.
+refuse() {
+    printf '%s\n' "roost-show: a name with a newline: $(printf '%s' "$1" | tr '\n' ' ')" >&2
+    status=1
+}
 for name in "$@"; do
+    case $name in
+    *"$newline"*) refuse "$name"; continue ;;
+    # To cd, "-" is the previous folder.
+    -) name=./- ;;
+    esac
     if [ -d "$name" ]; then
         path=$(CDPATH= cd -- "$name" && pwd -P) || { status=1; continue; }
     elif [ -e "$name" ]; then
         folder=$(CDPATH= cd -- "$(dirname -- "$name")" && pwd -P) || { status=1; continue; }
         path="${folder%/}/$(basename -- "$name")"
     else
-        echo "roost-show: no such file: $name" >&2
+        printf '%s\n' "roost-show: no such file: $name" >&2
         status=1
         continue
     fi
+    # A link may lead to a folder with a newline in its name.
+    case $path in
+    *"$newline"*) refuse "$path"; continue ;;
+    esac
     printf 'roost-show: %s\n' "$path"
 done
 exit $status
