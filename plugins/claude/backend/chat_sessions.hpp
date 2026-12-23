@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -131,6 +132,10 @@ public:
     void Open(const QString& id, Reply reply);
     // False for a session that is not open: there is nothing to count.
     bool Close(const QString& id);
+    // {sessions: [id, ...]}: those whose chat is loaded, that is open or held
+    // in memory (warm). The transcript may have grown since: an open reads the
+    // growth from the cursor.
+    QJsonObject LoadedSet() const;
     // {session, before, limit?} -> {rev, items, more}
     plugin::jsonrpc::Result History(const QJsonObject& args);
     // {session} -> {commands: [{name, description, hint?}]}: what to suggest
@@ -189,6 +194,8 @@ private:
     // Finds the transcript of the chat.
     bool GrewTooMuch(Chat& chat);
     void MakeStatusLine(Chat& chat);
+    // `claude.chat.loaded`, if the set is not the one last published.
+    void PublishLoaded();
 
     bool Ready() const;
     qint64 Now() const;
@@ -257,6 +264,8 @@ private:
     // Sessions with a send under way: its pastes and the text go together.
     std::set<QString> Sending_;
     std::map<QString, std::unique_ptr<Chat>> Chats_;
+    // What the last `claude.chat.loaded` said.
+    QJsonObject LoadedSaid_{{QStringLiteral("sessions"), QJsonArray()}};
     // The requests of the PermissionRequest hook of sessions with no open
     // chat, by transcript id.
     std::map<QString, std::unique_ptr<Held>> Held_;

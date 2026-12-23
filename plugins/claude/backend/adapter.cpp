@@ -77,6 +77,7 @@ constexpr QLatin1StringView CHAT_DIALOG_PLUGIN{"claude.chat.dialogPlugin"};
 constexpr QLatin1StringView CHAT_LIMITS_RELAY{"claude.chat.limitsRelay"};
 constexpr QLatin1StringView CHAT_COLUMNS{"claude.chat.columns"};
 constexpr QLatin1StringView CHAT_COMMANDS{"claude.chat.commands"};
+constexpr QLatin1StringView CHAT_LOADED{"claude.chat.loaded"};
 constexpr QLatin1StringView FILES_OPEN{"claude.files.open"};
 constexpr QLatin1StringView FILES_CLOSE{"claude.files.close"};
 
@@ -461,6 +462,13 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
             return jsonrpc::Result(Chat_.Runtime());
         });
     }
+    if (id == CHAT_LOADED) {
+        if (!args.isObject() || !object.isEmpty()) {
+            return jsonrpc::Ready(
+                InvalidParams(QStringLiteral("claude.chat.loaded takes {}")));
+        }
+        return jsonrpc::Ready(jsonrpc::Result(Sessions_.LoadedSet()));
+    }
     if (id == CHAT_DIALOG) {
         return Async([=, this](ChatSessions::Reply reply) {
             Sessions_.Dialog(object, std::move(reply));
@@ -735,9 +743,9 @@ QFuture<jsonrpc::Result> Adapter::RunCommand(const QJsonObject& params) {
         return RunFilesCommand(id, params.value(QStringLiteral("args")));
     }
     if (id == CHAT_SETUP || id == CHAT_RUNTIME || id == CHAT_OPEN ||
-        id == CHAT_CLOSE || id == CHAT_HISTORY || id == CHAT_SEND ||
-        id == CHAT_INTERRUPT || id == CHAT_DIALOG || id == CHAT_WINDOW ||
-        id == CHAT_ANSWER || id == CHAT_DIALOG_PLUGIN ||
+        id == CHAT_LOADED || id == CHAT_CLOSE || id == CHAT_HISTORY ||
+        id == CHAT_SEND || id == CHAT_INTERRUPT || id == CHAT_DIALOG ||
+        id == CHAT_WINDOW || id == CHAT_ANSWER || id == CHAT_DIALOG_PLUGIN ||
         id == CHAT_LIMITS_RELAY || id == CHAT_COLUMNS || id == CHAT_COMMANDS) {
         return RunChatCommand(id, params.value(QStringLiteral("args")));
     }

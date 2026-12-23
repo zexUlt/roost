@@ -131,6 +131,10 @@ and icons/outline/arrow-left.svg are in plugins/sessions/qml/SessionsPanel.qml,
 the sort, new-session and back buttons of the header of the sessions list.
 Installed with the sessions plugin as QML.
 
+Version 3.55.0: the path of icons/outline/flame.svg is in
+plugins/sessions/qml/SessionsPanel.qml, the "chat loaded" mark of a row of the
+sessions list. Installed with the sessions plugin as QML.
+
     MIT License
 
     Copyright (c) 2020-2026 Paweł Kuna

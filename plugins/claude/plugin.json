@@ -26,6 +26,7 @@
       { "id": "claude.chat.limitsRelay", "title": "State, turn on or off of the relay of Claude Code's status line input to roost", "internal": true },
       { "id": "claude.chat.columns", "title": "Tell the Claude chat the width of its column", "internal": true },
       { "id": "claude.chat.commands", "title": "The slash commands to suggest in the chat of a Claude session", "internal": true },
+      { "id": "claude.chat.loaded", "title": "The Claude sessions whose chat is loaded", "internal": true },
       { "id": "claude.files.open", "title": "Open the list of files of a Claude session", "internal": true },
       { "id": "claude.files.close", "title": "Close the list of files of a Claude session", "internal": true }
     ],

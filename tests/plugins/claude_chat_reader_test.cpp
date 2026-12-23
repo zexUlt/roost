@@ -1725,6 +1725,122 @@ private slots:
                  "cannot read the transcript");
     }
 
+    // `claude.chat.loaded` as the command answers it, and as the events said
+    // it, oldest first: "s1,s2".
+    static QString Joined(const QJsonObject& payload) {
+        QStringList ids;
+        for (const QJsonValue& id : payload.value("sessions").toArray()) {
+            ids.append(id.toString());
+        }
+        return ids.join(u',');
+    }
+    QString LoadedNow() {
+        return Joined(Backend_.Run("claude.chat.loaded", QJsonObject{})
+                          .value("result")
+                          .toObject());
+    }
+    QStringList LoadedEvents() const {
+        QStringList sets;
+        for (const QJsonObject& payload : Backend_.Of("claude.chat.loaded")) {
+            sets.append(Joined(payload));
+        }
+        return sets;
+    }
+
+    void AChatIsLoadedFromItsFirstReadAndStaysWhenClosed() {
+        Script(SID1,
+               QJsonArray{QJsonObject{{"file", "plain_turn.updates.ndjson"},
+                                      {"group", 0},
+                                      {"gate", "go"}}});
+        QVERIFY(StartBackend());
+        const qint64 open =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // The read is sent and stands at the gate.
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(SID1) >= 1, TIMEOUT_MS);
+        QCOMPARE(LoadedNow(), QString());
+        QCOMPARE(LoadedEvents(), QStringList());
+        WriteFile(Control("go"), "");
+        QVERIFY(Backend_.Await(open).contains("result"));
+        QCOMPARE(LoadedNow(), "s1");
+        QCOMPARE(LoadedEvents(), QStringList{"s1"});
+        // Closed and opened again, it stays: nothing is sent. The answer of
+        // the command comes after what the close would have published.
+        QVERIFY(Backend_.Close().contains("result"));
+        QCOMPARE(LoadedNow(), "s1");
+        QVERIFY(Backend_.Open().contains("result"));
+        QCOMPARE(LoadedNow(), "s1");
+        QCOMPARE(LoadedEvents(), QStringList{"s1"});
+        QVERIFY(Backend_.Run("claude.chat.loaded", QJsonObject{{"a", 1}})
+                    .contains("error"));
+    }
+
+    void ADroppedChatLeavesTheLoadedSet_data() {
+        QTest::addColumn<QStringList>("flags");
+        QTest::addColumn<QStringList>("sets");
+        QTest::newRow("a newer one takes its place")
+            << QStringList{"--max-warm-chats", "1"}
+            << QStringList{"s1", "s1,s2", "s2"};
+        QTest::newRow("not kept") << QStringList{"--max-warm-chats", "0"}
+                                  << QStringList{"s1", "", "s2", ""};
+    }
+
+    void ADroppedChatLeavesTheLoadedSet() {
+        QFETCH(QStringList, flags);
+        QFETCH(QStringList, sets);
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        Script(SID2, QJsonArray{Play("plain_turn.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend(flags));
+        QVERIFY(Backend_.Open("s1").contains("result"));
+        QVERIFY(Backend_.Close("s1").contains("result"));
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QVERIFY(Backend_.Close("s2").contains("result"));
+        QCOMPARE(LoadedNow(), sets.last());
+        QCOMPARE(LoadedEvents(), sets);
+    }
+
+    void AChatWhoseTimeIsOverLeavesTheLoadedSet() {
+        QVERIFY(StartBackend({"--warm-chat-ms", "1"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        QVERIFY(Backend_.WaitFor("claude.chat.loaded", 2));
+        QCOMPARE(LoadedEvents(), (QStringList{"s1", ""}));
+        QCOMPARE(LoadedNow(), QString());
+    }
+
+    void AChatOfARemovedSessionLeavesTheLoadedSet_data() {
+        QTest::addColumn<bool>("closed");
+        QTest::newRow("open") << false;
+        QTest::newRow("closed") << true;
+    }
+
+    void AChatOfARemovedSessionLeavesTheLoadedSet() {
+        QFETCH(bool, closed);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        if (closed) {
+            QVERIFY(Backend_.Close().contains("result"));
+        }
+        Agents({});
+        QVERIFY(Backend_.WaitFor("claude.chat.loaded", 2));
+        QCOMPARE(LoadedEvents(), (QStringList{"s1", ""}));
+        QCOMPARE(LoadedNow(), QString());
+    }
+
+    // `/clear` of a closed chat: the list of the old transcript is not kept.
+    void AWarmChatOfAReplacedTranscriptIsDropped() {
+        Script(SID2, QJsonArray{Play("tail.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        Agents({Entry("s1", "working", SID2)});
+        QVERIFY(Backend_.WaitFor("claude.chat.loaded", 2));
+        QCOMPARE(LoadedEvents(), (QStringList{"s1", ""}));
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,toolu-2");
+    }
+
     // At most MAX closed chats stay: the one closed first goes with its cursor.
     void TheOldestClosedChatGoesWhenTheLimitIsPassed() {
         Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});

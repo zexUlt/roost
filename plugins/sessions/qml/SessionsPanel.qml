@@ -2130,6 +2130,88 @@ FocusScope {
         }
     }
 
+    // The sessions whose chat is loaded (design.md §18), by agent:
+    // {"<agent>": [id]}. From `<agent>.chat.loaded`, kept nowhere else.
+    property var loadedChats: ({})
+    // The last ask of each agent: {"<agent>": {subscription}}. The answers and
+    // events of a replaced ask are dropped.
+    property var loadedAsks: ({})
+    // Drops the lists of plugins that come after a disconnect.
+    property int loadedGeneration: 0
+
+    function setLoaded(agent, sessions) {
+        loadedChats = Object.assign({}, loadedChats, {
+            [agent]: Array.from(sessions ?? [])
+        });
+    }
+
+    function forgetLoaded(agent) {
+        if (loadedAsks[agent] !== undefined) {
+            Roost.bus.unsubscribe(loadedAsks[agent].subscription);
+            delete loadedAsks[agent];
+        }
+        setLoaded(agent, []);
+    }
+
+    function forgetAllLoaded() {
+        loadedGeneration++;
+        for (const agent of Object.keys(loadedAsks)) {
+            forgetLoaded(agent);
+        }
+    }
+
+    function askAgentLoaded(agent) {
+        if (loadedAsks[agent] !== undefined) {
+            Roost.bus.unsubscribe(loadedAsks[agent].subscription);
+        }
+        const ask = {};
+        loadedAsks[agent] = ask;
+        // An event that comes before the answer wins over it.
+        let told = false;
+        ask.subscription = Roost.bus.subscribe(agent + ".chat.loaded", root, (name, payload) => {
+            if (loadedAsks[agent] === ask) {
+                told = true;
+                setLoaded(agent, payload?.sessions);
+            }
+        });
+        runCommand(agent, "chat.loaded", {}, (error, result) => {
+            if (loadedAsks[agent] === ask && !told) {
+                setLoaded(agent, error ? [] : result?.sessions);
+            }
+        });
+    }
+
+    // Asks every agent that has the command. No command or a failed one: no
+    // marks and no message. `restarted`: the agents of a new adapter, whose
+    // marks are gone and who alone are asked. Without it every agent is asked
+    // and keeps its marks until the answer.
+    function askLoaded(restarted) {
+        if (Roost.commands === null || Roost.bus === null || !Roost.connected) {
+            return;
+        }
+        for (const agent of restarted ?? []) {
+            forgetLoaded(agent);
+        }
+        const mine = loadedGeneration;
+        agentsWithCommand("chat.loaded", agents => {
+            if (mine !== loadedGeneration) {
+                return;
+            }
+            if (restarted === undefined) {
+                for (const agent of Object.keys(loadedAsks)) {
+                    if (!agents.has(agent)) {
+                        forgetLoaded(agent);
+                    }
+                }
+            }
+            for (const agent of agents) {
+                if (restarted === undefined || restarted.includes(agent)) {
+                    askAgentLoaded(agent);
+                }
+            }
+        }, () => {});
+    }
+
     // `Roost.commands` is null in a window that has no API (some tests).
     Component.onCompleted: {
         if (Roost.commands !== null) {
@@ -2137,8 +2219,13 @@ FocusScope {
         }
         registerAgentCommands();
         loadHelpKeys();
+        askLoaded();
         if (Roost.connected) {
             readStore();
+        }
+        if (Roost.bus !== null) {
+            // A new adapter has no chats and sends no event of that.
+            Roost.bus.subscribe("session.adapterStarted", root, (name, payload) => root.askLoaded(Array.from(payload?.agents ?? [])));
         }
     }
 
@@ -2173,6 +2260,7 @@ FocusScope {
 
         function onPluginsChanged() {
             root.registerAgentCommands();
+            root.askLoaded();
         }
 
         function onConnectedChanged() {
@@ -2186,7 +2274,9 @@ FocusScope {
                 // the window says it is connected: pluginsChanged then finds
                 // the panel not connected, and no other comes.
                 root.registerAgentCommands();
+                root.askLoaded();
             } else {
+                root.forgetAllLoaded();
                 root.storeGeneration++;
                 sessionsList.storeLost();
             }
@@ -2808,6 +2898,8 @@ FocusScope {
             readonly property string pullsKey: isHeader ? "" : model.agent + "/" + model.id
             readonly property var pull: isHeader ? null : pullsFeed.summary(pullsKey)
             readonly property bool isUnread: !isHeader && model.unread
+            // The chat of the session is loaded: it opens at once.
+            readonly property bool isLoaded: !isHeader && (root.loadedChats[model.agent] ?? []).includes(model.id)
             // A new stamp of the wait: the clock of the rows starts from it,
             // not from the phase of the minute timer.
             readonly property double waitingStamp: isHeader ? 0 : (model.waitingSince || 0)
@@ -2859,7 +2951,7 @@ FocusScope {
             // What a screen reader says of the row: the words of its lines
             // and the signs that are drawn, not the picture.
             Accessible.role: Accessible.ListItem
-            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.detailWord(model), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
+            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.detailWord(model), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : [], isLoaded ? ["chat loaded"] : []).join(", ")
             Accessible.selectable: true
             Accessible.selected: isCursor
             // A row is as high as its text needs and not lower than the row of
@@ -3104,6 +3196,31 @@ FocusScope {
                     if (status === Image.Error && !row.isHeader && !bundledOnly)
                         failedAgent = row.model.agent;
                 }
+            }
+
+            // The chat of the session is loaded: a flame under the icon of the
+            // agent. Not a button: a click on it is a click on the row.
+            // Tabler Icons, icons/outline/flame.svg (THIRD_PARTY_LICENSES).
+            Icon {
+                id: loadedMark
+
+                objectName: "loadedMark"
+                visible: row.showsDetail && row.isLoaded
+                x: agentIcon.x + Math.round((agentIcon.width - width) / 2)
+                y: agentIcon.y + agentIcon.height + 2
+                size: 12
+                color: Roost.theme.textSecondary
+                paths: '<path d="M12 10.941c2.333 -3.308 .167 -7.823 -1 -8.941c0 3.395 -2.235 5.299 -3.667 6.706c-1.43 1.408 -2.333 3.294 -2.333 5.588c0 3.704 3.134 6.706 7 6.706c3.866 0 7 -3.002 7 -6.706c0 -1.712 -1.232 -4.403 -2.333 -5.588c-2.084 3.353 -3.257 3.353 -4.667 2.235"/>'
+
+                HoverHandler {
+                    id: loadedHover
+
+                    margin: 6
+                }
+
+                ToolTip.visible: loadedHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: "Chat is loaded and opens at once"
             }
 
             // The title and the second line, centred in the row.
