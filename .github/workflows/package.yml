@@ -41,6 +41,7 @@ on:
       - packaging/**
       - cmake/Install.cmake
       - tools/package_*.sh
+      - tools/macos_signing.sh
       # The SDK archive is a release asset: a change to the SDK is packaged.
       # A fixture (tests/sdk/projects) is not: the CI tests cover it.
       - sdk/**
@@ -126,6 +127,9 @@ jobs:
     needs: [changes, sdk]
     if: needs.changes.outputs.needed == 'true'
     runs-on: macos-15
+    env:
+      # A tag and a release are never signed ad hoc for want of a secret.
+      ROOST_SIGN_REQUIRED: ${{ startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -198,8 +202,24 @@ jobs:
         env:
           ROOST_FRAME_BUDGET: report
 
+      # Only this step sees the secrets (11-build.md).
+      - name: Signing keychain
+        id: signing
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+        run: |
+          identity=$(tools/macos_signing.sh setup)
+          echo "identity=$identity" >>"$GITHUB_OUTPUT"
+
       - name: Package
         run: tools/package_macos.sh build/release "$RUNNER_TEMP/package"
+        env:
+          ROOST_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+
+      - name: Remove the signing keychain
+        if: always()
+        run: tools/macos_signing.sh cleanup
 
       # The version of the plan (the tag, or the next one of a release or a
       # dry run) is the version of the project, which the app carries.
@@ -234,8 +254,12 @@ jobs:
         run: |
           dmgs=("$RUNNER_TEMP"/package/*.dmg)
           [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one .dmg"; exit 1; }
+          signer=()
+          if [ "$ROOST_SIGN_REQUIRED" = true ] || [ "$IDENTITY" != - ]; then signer=(--certificate); fi
           tools/check_bundle.sh "$RUNNER_TEMP/package/stage/roost.app" "${dmgs[0]}" \
-            --native-qml "$RUNNER_TEMP/native/native-qml"
+            "${signer[@]}" --native-qml "$RUNNER_TEMP/native/native-qml"
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
 
       - name: Upload the .dmg
         uses: actions/upload-artifact@v4
@@ -744,7 +768,7 @@ jobs:
 
           ## Install
 
-          macOS (Apple silicon): open the `.dmg`, drag roost to Applications. The app is signed ad hoc, not with a Developer ID, so Gatekeeper refuses it on the first start. Remove the quarantine attribute once:
+          macOS (Apple silicon): open the `.dmg`, drag roost to Applications. The app is signed with a self-signed certificate of roost, not with a Developer ID, so Gatekeeper refuses it on the first start. Remove the quarantine attribute once:
 
               xattr -dr com.apple.quarantine /Applications/roost.app
 
