@@ -187,6 +187,8 @@ FocusScope {
         } else if (item) {
             feed.positionViewAtIndex(row, ListView.Beginning);
             feed.contentY += Math.min(offset, feed.itemAtIndex(row)?.height ?? 0);
+            // A feed that now ends in the view follows again.
+            following = feed.isAtEnd();
         }
         // A page of history on its way comes back to the place as it is now.
         if (feed.anchorRow >= 0) {
@@ -1899,7 +1901,7 @@ FocusScope {
                                 Accessible.name: thinkingText.text
                                 Accessible.focusable: thinkingRow.foldable
                                 Accessible.expandable: thinkingRow.foldable
-                                Accessible.expanded: thinkingRow.unfolded
+                                Accessible.expanded: thinkingRow.unfolded && thinkingRow.foldable
                                 // As the pill: the press action only while it can unfold.
                                 property bool pressConnected: false
                                 function syncPress() {

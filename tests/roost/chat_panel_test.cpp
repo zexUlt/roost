@@ -7686,6 +7686,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(FocusedPill(), 4, TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Backtab, Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(full->hasActiveFocus(), TIMEOUT_MS);
+        // Nor is it expanded for a screen reader when the setting unfolds.
+        ExpandThoughts(true);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(3), TIMEOUT_MS);
+        QVERIFY(!AccessibleOf(empty)->state().expanded);
     }
 
     // Unfolding scrolls just enough for the whole text: the last line of a
@@ -7823,6 +7827,58 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(Feed(), "positionViewAtBeginning"));
         QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0), TIMEOUT_MS);
         QVERIFY(SaveCapture("expanded"));
+    }
+
+    // A feed that fits whole once the thoughts are folded follows again, also
+    // when the person had scrolled up in it.
+    void FoldingByTheSettingFollowsAFeedThatThenFits() {
+        const QString thought = QString("A thought to read. ").repeated(40);
+        QJsonArray items;
+        for (int seq = 0; seq < 6; ++seq) {
+            items.append(Message(seq, "thinking", thought));
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(true);
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)) && FeedAtEnd(), TIMEOUT_MS);
+        ScrollToTopKeepingTheInput();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(false);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)) && FeedAtEnd(), TIMEOUT_MS);
+        Publish(ONE + ".items", {{"rev", 2}, {"items", Messages(6, 60)}});
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 66, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(65)) && FeedAtEnd(), TIMEOUT_MS);
+    }
+
+    // A panel that is made anew takes the saved setting.
+    void ANewPanelTakesTheSavedSetting() {
+        Boot({{"open",
+               Result(Snapshot({Message(0, "thinking", "A thought.")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(true);
+        const Layout both = Shell_->CurrentLayout();
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        Layout only;
+        only.Root = std::move(list);
+        const QPointer<QQuickItem> old = Panel();
+        Shell_->SetLayout(only);
+        QTRY_VERIFY_WITH_TIMEOUT(old == nullptr, TIMEOUT_MS);
+        Shell_->SetLayout(both);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list") != nullptr &&
+                                     Panel() != nullptr &&
+                                     Panel()->width() > 200,
+                                 TIMEOUT_MS);
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0), TIMEOUT_MS);
     }
 
     // Switching the setting keeps the row at the top of the view where it is,
