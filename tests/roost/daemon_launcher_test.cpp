@@ -397,7 +397,13 @@ private slots:
         }
         const QString run = Dir_->filePath("run");
         QVERIFY(QFile::setPermissions(run, QFile::ReadOwner | QFile::ExeOwner));
-        const auto restore = qScopeGuard([&run] {
+        const auto restore = qScopeGuard([this, &run] {
+            // The launcher starts roostd again after a failure. One that is
+            // still starting must not see a directory it can write to: it
+            // would run on, and nothing stops it.
+            // cleanup() reports the one that stays.
+            (void)QTest::qWaitFor(
+                [this] { return CountDaemons(Dir_->path()) == 0; }, TIMEOUT_MS);
             QFile::setPermissions(
                 run, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         });

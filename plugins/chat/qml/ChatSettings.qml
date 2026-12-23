@@ -29,13 +29,14 @@ import "AdapterDownload.js" as Download
 // (`claude.chat.limitsRelay`) each time the page is shown and again after
 // each action, never assumed: until the first answer the group is not shown.
 //
-// Below, one switch, off by default, that picks what a session opens in, the
-// agent's own TUI or the panel chat.view. The window reads the value and swaps
-// the view of the terminal slot of the default layout (roost/shell.cpp).
+// Below, two switches, off by default. The first picks what a session opens in,
+// the agent's own TUI or the panel chat.view: the window reads the value and
+// swaps the view of the terminal slot of the default layout (roost/shell.cpp).
+// The second unfolds every thought of the feed; the panel reads it.
 //
 // The page reads and writes the document of its plugin: `settings.openInChat`
-// is the user's, written here with one store.patch. The page follows
-// store.changed.
+// and `settings.expandThoughts` are the user's, each written here with one
+// store.patch. The page follows store.changed.
 Item {
     id: root
 
@@ -302,12 +303,13 @@ Item {
     function showDocument(document) {
         const settings = document && typeof document.settings === "object" && document.settings !== null ? document.settings : {};
         openSwitch.checked = settings.openInChat === true;
+        expandSwitch.checked = settings.expandThoughts === true;
     }
 
-    function writeOpenInChat(value) {
+    function write(key, value) {
         Roost.store.patch(pluginId, {
             "settings": {
-                "openInChat": value
+                [key]: value
             }
         }, error => read());
     }
@@ -498,7 +500,7 @@ Item {
                 resetName: "openInChatReset"
                 onReset: {
                     openSwitch.checked = false;
-                    root.writeOpenInChat(false);
+                    root.write("openInChat", false);
                 }
 
                 RoostSwitch {
@@ -506,7 +508,30 @@ Item {
 
                     objectName: "openInChatSwitch"
                     Accessible.name: openRow.title
-                    onToggled: root.writeOpenInChat(checked)
+                    onToggled: root.write("openInChat", checked)
+                }
+            }
+
+            SettingsRow {
+                id: expandRow
+
+                title: "Always expand thoughts"
+                help: "Thoughts in the chat show their whole text without a click."
+                // Off is the default.
+                modified: expandSwitch.checked
+                returnTo: expandSwitch
+                resetName: "expandThoughtsReset"
+                onReset: {
+                    expandSwitch.checked = false;
+                    root.write("expandThoughts", false);
+                }
+
+                RoostSwitch {
+                    id: expandSwitch
+
+                    objectName: "expandThoughtsSwitch"
+                    Accessible.name: expandRow.title
+                    onToggled: root.write("expandThoughts", checked)
                 }
             }
         }

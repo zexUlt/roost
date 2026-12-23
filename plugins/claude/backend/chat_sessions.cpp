@@ -1729,7 +1729,7 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                 QStringLiteral("session %1 is not in the listing").arg(id)));
             return;
         }
-        // An open dialog only: Enter would pick its highlighted option. A
+        // An open dialog only: it would take the message and lose it. A
         // `blocked` without it (a question in plain text) takes a prompt.
         if (DialogOpen(session->WaitingFor, session->Status)) {
             reply(Failed(DialogText(session->WaitingFor)));
@@ -1769,15 +1769,30 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                                     {Key("paste"), *EscapedPath(*path)}});
             }
         }
-        QJsonObject last{{Key("agent"), Key("claude")},
-                         {Key("session"), id},
-                         {Key("keys"), QJsonArray{Key("Enter")}}};
-        if (!text.isEmpty()) {
-            last.insert(Key("paste"),
-                        pictures.empty() ? text : QStringLiteral(" ") + text);
-        }
-        requests.push_back(std::move(last));
-        SendInTurn(std::move(requests), 0, std::move(reply));
+        // The paste and Enter are one request. Into a dialog that opened
+        // meanwhile they answer nothing, while an Enter on its own approves a
+        // permission prompt (probes with claude 2.1.355, ADR 015 §4).
+        // So pictures with no text get a space to paste with their Enter (the
+        // text is empty only with pictures).
+        requests.push_back(
+            {{Key("agent"), Key("claude")},
+             {Key("session"), id},
+             {Key("paste"),
+              pictures.empty() ? text : QStringLiteral(" ") + text},
+             {Key("keys"), QJsonArray{Key("Enter")}}});
+        // Into a dialog the message is lost all the same, so `ok` of roostd
+        // is not the end of it.
+        SendInTurn(
+            std::move(requests), 0,
+            [this, id, mark = MarkTranscript(*session),
+             command = text.startsWith(u'/'), pictured = !pictures.empty(),
+             reply](jsonrpc::Result result) {
+                if (!result) {
+                    reply(std::move(result));
+                    return;
+                }
+                ConfirmArrived(id, mark, command, pictured, reply);
+            });
     });
 }
 
@@ -1841,6 +1856,85 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                             }
                             SendInTurn(requests, at + 1, reply);
                         });
+                });
+        });
+}
+
+ChatSessions::TranscriptMark ChatSessions::MarkTranscript(
+    const Session& session) {
+    const QString path = FindTranscriptFile(session.WorkingDirectory,
+                                            session.TranscriptId, true);
+    return {.Path = path, .Size = path.isEmpty() ? 0 : QFileInfo(path).size()};
+}
+
+// Whether the transcript shows a message of the person after `mark`. False
+// where it cannot be told too (no file, another file, one that cannot be read):
+// there is no proof of the message then.
+bool ChatSessions::ArrivedSince(const TranscriptMark& mark,
+                                const Session& session) {
+    const QString path = FindTranscriptFile(session.WorkingDirectory,
+                                            session.TranscriptId, true);
+    if (path.isEmpty() || (!mark.Path.isEmpty() && path != mark.Path)) {
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || !file.seek(mark.Size)) {
+        return false;
+    }
+    QueuedPrompts added;
+    for (const QByteArray& line : file.readAll().split('\n')) {
+        added.Feed(line);
+    }
+    return added.Received() > 0;
+}
+
+// A dialog that opened between the listing of a send and the write took the
+// message. It is told by both: the dialog, and no record of the message (one
+// that was taken and then led to a dialog has its record).
+void ChatSessions::ConfirmArrived(const QString& id, const TranscriptMark& mark,
+                                  bool command, bool pictured, Reply reply) {
+    const unsigned long long started = BeginListing();
+    Host_.RunListing(
+        [this, id, started, mark, command, pictured, reply = std::move(reply)](
+            std::expected<std::vector<Session>, QString> run) {
+            if (run) {
+                OnListing(*run, started);
+            } else {
+                qWarning("claude-adapter: a send is not checked: %s",
+                         qUtf8Printable(run.error()));
+            }
+            const Session* session = run ? Find(*run, id) : nullptr;
+            // A slash command may open a dialog of its own and leave no record
+            // until it closes: only the prompts of Claude count for one.
+            if (session == nullptr ||
+                !DialogOpen(session->WaitingFor, session->Status) ||
+                (command && session->WaitingFor != Key("permission prompt") &&
+                 session->WaitingFor != Key("input needed")) ||
+                ArrivedSince(mark, *session)) {
+                reply(QJsonValue());
+                return;
+            }
+            // The record may be on its way to the disk: one more look.
+            QTimer::singleShot(
+                Options_.ArrivalSettle, this,
+                [mark, session = *session, pictured, reply] {
+                    if (ArrivedSince(mark, session)) {
+                        reply(QJsonValue());
+                        return;
+                    }
+                    QString why =
+                        QStringLiteral(
+                            "May not have been sent: %1. Check there before "
+                            "you send it again")
+                            .arg(DialogText(session.WaitingFor));
+                    if (pictured) {
+                        why += QStringLiteral(
+                            " (the images may be in the input there)");
+                    }
+                    // `unconfirmed`: the panel does not say "Not sent".
+                    reply(std::unexpected(jsonrpc::Error::FromCode(
+                        jsonrpc::EErrorCode::InternalError, why + u'.',
+                        QJsonObject{{Key("unconfirmed"), true}})));
                 });
         });
 }

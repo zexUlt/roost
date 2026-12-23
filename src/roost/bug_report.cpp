@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIODevice>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSysInfo>
 #include <QUrl>
 #include <QtGlobal>
@@ -49,6 +51,23 @@ const std::array<QLatin1StringView, 6> LOG_NAMES = {
     QLatin1StringView("roost.relaunch.log")};
 
 const QString KEYMAP_FILE = QStringLiteral("keymap.json");
+// The document of the plugin chat: its `drafts` are the unsent messages of the
+// person (ChatDrafts.qml), which do not go into a report.
+const QString CHAT_SETTINGS = QStringLiteral("settings/chat.json");
+
+// A document that does not parse may hold them too: it is left out.
+QByteArray WithoutDrafts(const QByteArray& data) {
+    const QJsonDocument parsed = QJsonDocument::fromJson(data);
+    if (!parsed.isObject()) {
+        return QByteArrayLiteral("[roost: not a JSON object; left out]\n");
+    }
+    QJsonObject document = parsed.object();
+    if (!document.contains(QLatin1StringView("drafts"))) {
+        return data;
+    }
+    document.remove(QLatin1StringView("drafts"));
+    return QJsonDocument(document).toJson();
+}
 
 std::array<quint32, 256> MakeCrcTable() {
     std::array<quint32, 256> table{};
@@ -298,6 +317,9 @@ std::expected<QByteArray, QString> ReadFile(const BugReportFile& file,
     }
     if (cut > 0) {
         data.prepend(CutMarker(cut));
+    }
+    if (file.Name == CHAT_SETTINGS) {
+        return WithoutDrafts(data);
     }
     return data;
 }

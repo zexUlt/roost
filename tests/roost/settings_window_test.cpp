@@ -5610,6 +5610,59 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // The second switch of the page Chat: `settings.expandThoughts`, off
+    // without a key, written beside the other key, reset to off, and followed
+    // from the document.
+    void TheChatPageHasTheSwitchThatExpandsThoughts() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddBuiltIn(*Daemon_, "chat"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains("Chat"),
+                                 TIMEOUT_MS);
+        Choose(*window, "plugin:chat");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("expandThoughtsSwitch") != nullptr, TIMEOUT_MS);
+        QQuickItem* check = window->Find("expandThoughtsSwitch");
+        QQuickItem* reset = window->Find("expandThoughtsReset");
+        QVERIFY(reset);
+        QVERIFY(!check->property("checked").toBool());
+        QVERIFY(!reset->isVisible());
+
+        Click(*window, window->Find("openInChatSwitch"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("openInChatSwitch")->property("checked").toBool(),
+            TIMEOUT_MS);
+        check->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(check->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("chat").value("settings").toObject(),
+            (QJsonObject{{"openInChat", true}, {"expandThoughts", true}}),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            check->property("checked").toBool() && reset->isVisible(),
+            TIMEOUT_MS);
+
+        Click(*window, reset);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document("chat").value("settings").toObject(),
+            (QJsonObject{{"openInChat", true}, {"expandThoughts", false}}),
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!check->property("checked").toBool(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Focused(*window), check);
+
+        // A change of the document from elsewhere is shown.
+        const QFuture<rpc::Result> writing = window->Api->Store().Set(
+            "chat",
+            QJsonObject{{"settings", QJsonObject{{"expandThoughts", true}}}});
+        QVERIFY(WaitFor(writing));
+        QTRY_VERIFY_WITH_TIMEOUT(check->property("checked").toBool(),
+                                 TIMEOUT_MS);
+    }
+
     // The reset of a plugin's page: "Modified" shows with the change, the reset
     // brings the default back (the document too), and the keyboard goes to the
     // control of the row when the button had it.

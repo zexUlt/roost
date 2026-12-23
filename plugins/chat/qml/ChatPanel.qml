@@ -33,6 +33,9 @@ import "AdapterDownload.js" as Download
 //    list shows a question, the help or a refill. There are no approve or deny
 //    buttons: the keys that answer a prompt are not verified (ADR 015).
 //
+// The unsent draft of each session (the text, the pasted pictures, the answer
+// on a card) is in the singleton ChatDrafts, which outlives the panel.
+//
 // Keyboard: the panel is a focus scope that holds the input (or the first
 // button of the line), so that the focus commands of the layout land there.
 // Enter sends, Shift+Enter is a new line, PageUp and PageDown in the input
@@ -63,11 +66,15 @@ FocusScope {
         dialogError = "";
         const model = chat;
         const ref = openedRef;
+        const key = shownDraftKey;
         Roost.commands.run(ref.agent + ".chat.answer", {
             "session": ref.id,
             "dialog": dialogId,
             "answer": answer
         }, error => {
+            if (!error) {
+                ChatDrafts.setCard(key, null);
+            }
             if (chat !== model) {
                 return;
             }
@@ -117,7 +124,8 @@ FocusScope {
             Accessible.announce(actionError, Accessible.Assertive);
         }
     }
-    property bool sending: false
+    // A send of the shown session is not answered yet (ChatDrafts.send).
+    readonly property bool sending: ChatDrafts.sending[shownDraftKey] === true
     // A picture of a message opens in the system viewer (as the Files panel opens a file). Off in a test.
     property bool openExternally: true
     signal imageOpened(url file)
@@ -128,8 +136,8 @@ FocusScope {
         }
     }
     // The pictures pasted into the input and not sent yet: {mime, data
-    // (base64), bytes}. The window keeps them in memory; the backend writes the
-    // files.
+    // (base64), bytes}; those of the draft of the shown session. The window
+    // keeps them in memory; the backend writes the files.
     property var images: []
     // What one message carries (the backend refuses more): the frame of the
     // protocol is 16 MiB, and base64 is a third larger.
@@ -142,6 +150,61 @@ FocusScope {
     property int epoch: 0
     // The feed is at its end and stays there when items come.
     property bool following: true
+
+    // `settings.expandThoughts` of the plugin's document: every thought of the
+    // feed shows its whole text.
+    property bool expandThoughts: false
+
+    // Asked before `open`: roostd answers store.get itself and in order, so the
+    // rows are made already unfolded.
+    function readSettings() {
+        Roost.store.get(pluginId, (error, result) => {
+            if (!error) {
+                applyDocument(result.document);
+            }
+        });
+    }
+
+    // Folds or unfolds every thought. What the person reads keeps its place,
+    // and a feed at its end stays there.
+    function applyDocument(document) {
+        const expand = document?.settings?.expandThoughts === true;
+        if (expand === expandThoughts) {
+            return;
+        }
+        const atEnd = following || feed.isAtEnd();
+        let row = feed.indexAt(0, feed.contentY + 1);
+        if (row < 0) {
+            row = feed.indexAt(0, feed.contentY + 1 + feed.spacing);
+        }
+        const item = row >= 0 ? feed.itemAtIndex(row) : null;
+        const offset = item ? feed.contentY - item.y : 0;
+        expandThoughts = expand;
+        feed.forceLayout();
+        if (atEnd) {
+            following = true;
+            feed.positionViewAtEnd();
+        } else if (item) {
+            feed.positionViewAtIndex(row, ListView.Beginning);
+            feed.contentY += Math.min(offset, feed.itemAtIndex(row)?.height ?? 0);
+            // A feed that now ends in the view follows again.
+            following = feed.isAtEnd();
+        }
+        // A page of history on its way comes back to the place as it is now.
+        if (feed.anchorRow >= 0) {
+            feed.captureAnchor();
+        }
+    }
+
+    Connections {
+        target: Roost.store
+
+        function onChanged(plugin, document) {
+            if (plugin === root.pluginId) {
+                root.applyDocument(document);
+            }
+        }
+    }
 
     readonly property string state: chat ? chat.state : ""
     readonly property string runtimeState: chat ? chat.runtimeState : ""
@@ -231,32 +294,61 @@ FocusScope {
     }
 
     onWantedChanged: sync()
-    // The unsent text of each session, by draftKey(): the input shows the
-    // draft of the shown session only. Kept in the window, not in roostd.
-    property var drafts: ({})
+    // The session whose draft is in the input, and whether the input is being
+    // set from the draft, which is no edit.
     property string shownDraftKey: ""
+    property bool loadingDraft: false
+    // The draft changed under the panel; the card of the feed takes its part.
+    signal draftLoaded
 
     function draftKey(ref) {
         return ref ? String(ref.agent) + "\n" + String(ref.id) : "";
     }
 
-    // The input gets the draft of the session that is shown now; the text it
-    // had goes to the draft of the session before.
+    // The input gets the draft of the session that is shown now; the draft of
+    // the session before has every edit already.
     function switchDraft() {
         const key = draftKey(session);
         if (key === shownDraftKey) {
             return;
         }
-        if (shownDraftKey !== "") {
-            if (input.text !== "") {
-                drafts[shownDraftKey] = input.text;
-            } else {
-                delete drafts[shownDraftKey];
+        shownDraftKey = key;
+        loadDraft();
+        ChatDrafts.flush();
+    }
+
+    function loadDraft() {
+        const text = ChatDrafts.text(shownDraftKey);
+        images = ChatDrafts.images(shownDraftKey);
+        if (input.text !== text) {
+            loadingDraft = true;
+            input.text = text;
+            input.cursorPosition = input.length;
+            loadingDraft = false;
+        }
+    }
+
+    Connections {
+        target: ChatDrafts
+
+        // Another panel of the session, the answer of the store, a send.
+        function onChanged(key, source) {
+            if (key === root.shownDraftKey && source !== root) {
+                root.loadDraft();
+                root.draftLoaded();
             }
         }
-        shownDraftKey = key;
-        input.text = key !== "" && drafts[key] !== undefined ? drafts[key] : "";
-        input.cursorPosition = input.length;
+
+        function onSendFinished(key, error) {
+            if (key === root.shownDraftKey && error) {
+                // `unconfirmed`: the message may have gone, and the text says so.
+                root.actionError = (error.data && error.data.unconfirmed === true ? "" : "Not sent: ") + root.errorText(error);
+            }
+        }
+    }
+
+    onUnloadingChanged: if (unloading) {
+        ChatDrafts.flush();
     }
 
     onSessionChanged: {
@@ -290,8 +382,8 @@ FocusScope {
         openError = "";
         noChat = false;
         actionError = "";
-        sending = false;
         following = true;
+        readSettings();
         model.historyRequested.connect(before => requestHistory(model, ref, before));
         const prefix = ref.agent + ".chat.";
         try {
@@ -351,13 +443,10 @@ FocusScope {
         openError = "";
         noChat = false;
         actionError = "";
-        sending = false;
         // The commands are the session's own.
         slashCommands = [];
         slashBegun = false;
         slashAsked++;
-        // The pictures were pasted for this session, not for the next one.
-        images = [];
         if (model !== null) {
             model.destroy();
         }
@@ -396,12 +485,9 @@ FocusScope {
         if (!canSend) {
             return;
         }
-        sending = true;
         actionError = "";
-        const model = chat;
         const ref = openedRef;
         const sentImages = images;
-        const sentKey = shownDraftKey;
         const args = {
             "session": ref.id
         };
@@ -415,32 +501,7 @@ FocusScope {
                         "data": image.data
                     }));
         }
-        Roost.commands.run(ref.agent + ".chat.send", args, error => {
-            if (chat !== model) {
-                // The session was left (and may be shown again, with its
-                // draft back in the field): the text that went leaves the
-                // field when it is there, else the draft of its session.
-                if (!error) {
-                    if (sentKey === shownDraftKey && input.text === text) {
-                        input.clear();
-                    } else if (drafts[sentKey] === text) {
-                        delete drafts[sentKey];
-                    }
-                }
-                return;
-            }
-            sending = false;
-            if (error) {
-                actionError = "Not sent: " + errorText(error);
-            } else {
-                // The thumbnails that went, whatever the text is now; a picture
-                // pasted while the send was on stays.
-                images = images.filter(image => sentImages.indexOf(image) < 0);
-                if (input.text === text) {
-                    input.clear();
-                }
-            }
-        });
+        ChatDrafts.send(ref, shownDraftKey, args, text, sentImages);
     }
 
     function mebibytes(bytes) {
@@ -463,12 +524,12 @@ FocusScope {
             actionError = "Image not added: a message takes up to " + maxImages + " images and " + mebibytes(maxImagesBytes) + " together. Remove one or send first.";
         } else {
             actionError = "";
-            images = images.concat([image]);
+            ChatDrafts.setImages(shownDraftKey, images.concat([image]));
         }
     }
 
     function removeImage(index) {
-        images = images.filter((image, at) => at !== index);
+        ChatDrafts.setImages(shownDraftKey, images.filter((image, at) => at !== index));
         input.forceActiveFocus();
     }
 
@@ -1458,6 +1519,16 @@ FocusScope {
                         busy: root.answeringDialog
                         error: root.dialogError
                         onAnswered: (dialog, answer) => root.answerDialog(dialog, answer)
+                        kept: () => ChatDrafts.card(root.shownDraftKey)
+                        onDrafted: state => ChatDrafts.setCard(root.shownDraftKey, state)
+
+                        Connections {
+                            target: root
+
+                            function onDraftLoaded() {
+                                dialogCard.restore();
+                            }
+                        }
                         onDialogIdChanged: {
                             // The card takes the keyboard only from a chat that
                             // had it: no focus stealing.
@@ -1756,18 +1827,31 @@ FocusScope {
 
                             readonly property Item pillItem: thought
                             readonly property bool foldable: text !== ""
-                            // The person unfolded it.
-                            property bool unfolded: false
+                            // As the setting says, until the person folds or unfolds it.
+                            property bool unfolded: root.expandThoughts
 
                             width: ListView.view.width
                             implicitHeight: thought.height + 8 + (thoughtBody.active ? Roost.theme.spaceSmall + thoughtBody.height : 0)
 
-                            // A pooled row is reused for another thought: it is folded again.
+                            // A pooled row is reused for another thought: what the person did to it goes.
                             ListView.onPooled: {
                                 leaveTheKeyboard();
-                                unfolded = false;
+                                unfolded = root.expandThoughts;
                             }
                             ListView.onReused: leaveTheKeyboard()
+
+                            Connections {
+                                target: root
+
+                                function onExpandThoughtsChanged() {
+                                    // The keyboard of a text that goes stays on its line.
+                                    if (!root.expandThoughts && thoughtBody.focus) {
+                                        thoughtBody.focus = false;
+                                        thought.focus = true;
+                                    }
+                                    thinkingRow.unfolded = root.expandThoughts;
+                                }
+                            }
 
                             // The Loader is a focus scope: its own focus is cleared too. The
                             // keyboard moves only when the row has it, not another panel.
@@ -1817,7 +1901,7 @@ FocusScope {
                                 Accessible.name: thinkingText.text
                                 Accessible.focusable: thinkingRow.foldable
                                 Accessible.expandable: thinkingRow.foldable
-                                Accessible.expanded: thinkingRow.unfolded
+                                Accessible.expanded: thinkingRow.unfolded && thinkingRow.foldable
                                 // As the pill: the press action only while it can unfold.
                                 property bool pressConnected: false
                                 function syncPress() {
@@ -2815,7 +2899,12 @@ FocusScope {
                             // The frame is the field's.
                             background: null
 
-                            onTextChanged: root.slashEdited()
+                            onTextChanged: {
+                                if (!root.loadingDraft && root.shownDraftKey !== "") {
+                                    ChatDrafts.setText(root.shownDraftKey, text, root);
+                                }
+                                root.slashEdited();
+                            }
 
                             // Tab leaves the field (a TextArea would type a tab);
                             // with a command chosen in the list it takes it.

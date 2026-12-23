@@ -1,5 +1,7 @@
 #include "claude/backend/chat_dialogs.hpp"
 
+#include "claude/backend/session_files.hpp"
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -37,6 +39,28 @@ QString KindOf(const QString& tool) {
         return K("plan");
     }
     return K("permission");
+}
+
+// Whether a file is at `path` now; nullopt where the backend does not look (a
+// link, a path that would make macOS ask the person for access).
+std::optional<bool> FileIsThere(const QString& path, const QString& cwd) {
+    const QString clean = QDir::cleanPath(path);
+    if (!QDir::isAbsolutePath(clean)) {
+        return std::nullopt;
+    }
+    const std::vector<Volume> volumes = MountedVolumes();
+    const QString folder = QDir::cleanPath(cwd);
+    for (const QString& home :
+         {QDir::cleanPath(QDir::homePath()), QDir::home().canonicalPath()}) {
+        if (AsksPermission(clean, home, folder, volumes, GUARDED_FOLDERS)) {
+            return std::nullopt;
+        }
+    }
+    const QFileInfo file(clean);
+    if (file.isSymLink()) {
+        return std::nullopt;
+    }
+    return file.exists();
 }
 
 // What one suggestion of the request does, as a person reads it.
@@ -116,17 +140,31 @@ std::optional<QJsonObject> CardOfRequest(const QJsonObject& request) {
         }
     } else if (tool == K("Edit")) {
         summary = path;
+        if (input.value(K("replace_all")).toBool()) {
+            card.insert(K("replaceAll"), true);
+        }
         diffs.append(Diff(path, input.value(K("old_string")).toString(),
                           input.value(K("new_string")).toString(), tooLong));
     } else if (tool == K("MultiEdit")) {
         summary = path;
         for (const QJsonValue& edit : input.value(K("edits")).toArray()) {
+            if (edit.toObject().value(K("replace_all")).toBool()) {
+                card.insert(K("replaceAll"), true);
+            }
             diffs.append(Diff(
                 path, edit.toObject().value(K("old_string")).toString(),
                 edit.toObject().value(K("new_string")).toString(), tooLong));
         }
     } else if (tool == K("Write")) {
         summary = path;
+        // The diff is all additions: what Write drops is not on the card.
+        const std::optional<bool> there =
+            FileIsThere(path, request.value(K("cwd")).toString());
+        if (!there) {
+            card.insert(K("mayReplaceFile"), true);
+        } else if (*there) {
+            card.insert(K("replacesFile"), true);
+        }
         diffs.append(
             Diff(path, {}, input.value(K("content")).toString(), tooLong));
     } else if (card.value(K("kind")).toString() == K("permission")) {

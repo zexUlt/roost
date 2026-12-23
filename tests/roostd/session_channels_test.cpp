@@ -1786,6 +1786,19 @@ private slots:
             TIMEOUT_MS);
     }
 
+    // What the chat sends after pictures with no text: a paste of one space
+    // with the Enter.
+    void APasteOfOneSpaceWithEnterGoesAsBytes() {
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        QVERIFY(OpenReadyForPaste(window));
+        QVERIFY(window->Call("session.send",
+                             SendParams("s1", " ", QJsonArray{"Enter"})));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            DaemonShows("s1", "\\x1b[200~ \\x1b[201~\\x0d"), TIMEOUT_MS);
+    }
+
     void AnEscapeInsideAPasteDoesNotEndIt() {
         QVERIFY(Start());
         Window* window = Connect();
