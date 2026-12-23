@@ -19,12 +19,16 @@ qt_add_qml_module(artifacts_qml
     VERSION 1.0
     OUTPUT_DIRECTORY ${ROOST_ARTIFACTS_PLUGIN_DIR}/qml/RoostArtifacts
     SOURCES
+        module/chat_markdown_foreign.cpp
+        module/chat_markdown_foreign.hpp
         qml_types/artifact_files.cpp
         qml_types/artifact_files.hpp
     NO_CACHEGEN
 )
-target_include_directories(artifacts_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/qml_types)
-target_link_libraries(artifacts_qml PRIVATE Qt6::Qml)
+target_include_directories(artifacts_qml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/module
+    ${CMAKE_CURRENT_SOURCE_DIR}/qml_types)
+target_link_libraries(artifacts_qml PRIVATE roost_plugin_markdown
+    Qt6::Qml Qt6::Quick Qt6::Gui)
 
 # What the build tree holds, minus the .qrc that is a build artefact: the
 # manifest, the panel, qmldir and qmltypes of the module, and its library.

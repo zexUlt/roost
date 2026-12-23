@@ -19,8 +19,9 @@ import RoostArtifacts
 // not.
 //
 // The viewer is chosen by the extension: an image (png, jpg, jpeg, gif, svg)
-// with zoom and pan, Markdown rendered, txt, log, json and csv as read-only
-// monospace text, anything else (html, pdf) only offers the default app. The
+// with zoom and pan, Markdown rendered in the theme (ChatMarkdown, the
+// renderer of the chat, with the pictures beside the file), txt, log, json and
+// csv as read-only monospace text, anything else (html, pdf) only offers the default app. The
 // keys are commands of the plugin (`when: artifacts.view`): artifacts.zoomIn,
 // zoomOut, fit, actualSize, openExternal, reveal.
 FocusScope {
@@ -161,6 +162,11 @@ FocusScope {
     // The text of a text or Markdown file, and what is to be said of it.
     property string viewText: ""
     property string viewNote: ""
+    // The Markdown to render and the folder its pictures lie in, "" for another
+    // kind: apart from `viewText`, so that a change of the chosen file never
+    // renders the text of the one before.
+    property string viewMarkdown: ""
+    property string viewFolder: ""
 
     // The scale of the image on screen: Fit only scales a large picture down.
     property bool fitMode: true
@@ -205,6 +211,26 @@ FocusScope {
             return "markdown";
         }
         return textExtensions.indexOf(extension) >= 0 ? "text" : "external";
+    }
+
+    // The HTML of the Markdown file: raw HTML is off, a remote picture is cut,
+    // so a document asks nothing of the network.
+    function markdownHtml(revision) {
+        const colors = {
+            "comment": Roost.theme.textSecondary,
+            "keyword": Roost.theme.accent,
+            "string": Roost.theme.stateWorking,
+            "number": Roost.theme.warning,
+            "deleted": Roost.theme.error,
+            "inserted": Roost.theme.stateWorking,
+            "link": Roost.theme.accent,
+            "heading": Roost.theme.textStrong
+        };
+        return ChatMarkdown.html(viewMarkdown, Roost.theme.rowFont, Roost.theme.terminalFont, colors, codePadding, codeLabelHeight, {
+            "baseDir": viewFolder,
+            "headingFont": Roost.theme.groupFont,
+            "subheadingFont": Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold)
+        });
     }
 
     function fileUrl(path) {
@@ -480,7 +506,9 @@ FocusScope {
         fitMode = true;
         zoom = 1;
         viewText = "";
+        viewMarkdown = "";
         viewNote = "";
+        markdownView.contentY = 0;
         if (selected === null || (viewerKind !== "text" && viewerKind !== "markdown")) {
             return;
         }
@@ -490,6 +518,10 @@ FocusScope {
             return;
         }
         viewText = read.text;
+        if (viewerKind === "markdown") {
+            viewFolder = directoryOf(selected.path);
+            viewMarkdown = read.text;
+        }
         viewNote = read.truncated ? "Shown: the first " + (maxTextBytes / 1024) + " KiB." : "";
     }
 
@@ -568,6 +600,16 @@ FocusScope {
 
         font: Roost.theme.rowFont
     }
+
+    FontMetrics {
+        id: labelMetrics
+
+        font: Roost.theme.metaFont
+    }
+
+    // The room of the card of a block of code, as in the chat.
+    readonly property int codePadding: 12 * Math.max(1, Math.round(metrics.height / 16))
+    readonly property real codeLabelHeight: 4 * Math.ceil(Math.max(labelMetrics.height, 24) / 4)
 
     // The title of the empty state.
     readonly property string emptyText: !session ? "No session" : openError !== "" ? openError : "No files yet"
@@ -1240,22 +1282,94 @@ FocusScope {
 
                         ScrollBar.vertical: ScrollBar {}
 
-                        Text {
+                        TextEdit {
                             id: markdown
 
                             objectName: "artifactsMarkdown"
-                            x: Roost.theme.panelPadding
+                            // The line is not longer than `readableColumns`
+                            // letters, in the middle of a wider viewer.
+                            readonly property real most: Math.ceil(Roost.theme.readableColumns * metrics.averageCharacterWidth)
+                            x: Math.max(Roost.theme.panelPadding, Math.round((markdownView.width - width) / 2))
                             y: Roost.theme.panelPadding
-                            width: markdownView.width - 2 * Roost.theme.panelPadding
-                            wrapMode: Text.Wrap
-                            textFormat: Text.MarkdownText
+                            width: Math.min(most, markdownView.width - 2 * Roost.theme.panelPadding)
+                            textFormat: TextEdit.RichText
+                            wrapMode: TextEdit.Wrap
                             font: Roost.theme.rowFont
                             color: Roost.theme.text
-                            linkColor: Roost.theme.accent
-                            // Relative pictures and links lie beside the file.
-                            baseUrl: root.selected === null ? "" : root.fileUrl(root.directoryOf(root.selected.path)) + "/"
-                            text: root.viewerKind === "markdown" ? root.viewText : ""
+                            readOnly: true
+                            selectByMouse: true
+                            selectByKeyboard: true
+                            // As in the chat: a plain click leaves the keys of
+                            // the panel where they are, a selection takes the
+                            // keyboard, so that Copy reaches it.
+                            activeFocusOnPress: false
+                            persistentSelection: true
+                            cursorVisible: false
+                            selectionColor: Roost.theme.selection
+                            selectedTextColor: Roost.theme.textStrong
+                            // `revision` grows when code has been coloured: it
+                            // is read so that the binding runs again.
+                            text: root.viewMarkdown === "" ? "" : root.markdownHtml(ChatMarkdown.revision)
+                            onSelectedTextChanged: if (selectedText !== "") {
+                                forceActiveFocus();
+                            }
                             onLinkActivated: link => Qt.openUrlExternally(root.linkUrl(link))
+
+                            // The cards of the blocks of code: the plate behind
+                            // the text and the language, no Copy.
+                            readonly property var codeBlocks: ChatMarkdown.codeBlocks(markdown.textDocument, markdown.text, markdown.width, markdown.contentWidth, markdown.contentHeight, root.codePadding, root.codeLabelHeight)
+                            // A layout drops the margin of the first block and
+                            // the last one.
+                            topPadding: codeBlocks.reduce((most, block) => Math.max(most, -block.y), 0)
+                            bottomPadding: codeBlocks.reduce((most, block) => Math.max(most, block.y + block.height - contentHeight), 0)
+
+                            // The count is the model: a new width does not remake
+                            // the cards.
+                            Repeater {
+                                model: markdown.codeBlocks.length
+
+                                delegate: Rectangle {
+                                    id: card
+
+                                    required property int index
+                                    readonly property var block: markdown.codeBlocks[index] ?? ({
+                                            "language": "",
+                                            "x": 0,
+                                            "y": 0,
+                                            "width": 0,
+                                            "height": 0
+                                        })
+                                    // Without a language there is no line of
+                                    // its own: the plate starts at the code.
+                                    readonly property real skipped: block.language === "" ? root.codeLabelHeight + root.codePadding / 3 - root.codePadding : 0
+
+                                    objectName: "artifactsCodeBackground"
+                                    x: block.x
+                                    y: block.y + markdown.topPadding + skipped
+                                    z: -1
+                                    width: block.width
+                                    height: block.height - skipped
+                                    radius: Roost.theme.radiusControl
+                                    color: Roost.theme.codeBackground
+
+                                    Label {
+                                        x: root.codePadding
+                                        y: root.codePadding
+                                        width: card.width - 2 * root.codePadding
+                                        height: root.codeLabelHeight
+                                        verticalAlignment: Text.AlignVCenter
+                                        visible: card.block.language !== ""
+                                        text: card.block.language
+                                        elide: Text.ElideRight
+                                        font: Roost.theme.metaFont
+                                        color: Roost.theme.textSecondary
+                                    }
+                                }
+                            }
+
+                            HoverHandler {
+                                cursorShape: markdown.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                            }
                         }
                     }
 

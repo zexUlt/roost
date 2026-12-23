@@ -10,25 +10,36 @@
 // in ms, size, kind: "plan" only for a plan}]}. The files are in a temporary
 // directory, which is the cwd of the sessions. Every warning fails a case.
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontInfo>
 #include <QFontMetricsF>
+#include <QGuiApplication>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlExtensionPlugin>
 #include <QQmlIncubator>
 #include <QQmlProperty>
 #include <QQuickItem>
+#include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QSet>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextDocument>
 
 #include <memory>
 #include <optional>
@@ -86,6 +97,44 @@ const QByteArray MARKDOWN_TABLE = [] {
 const QByteArray LOG_TEXT =
     "2025-10-09T12:00:00 start\n2025-10-09T12:00:01 step one done\n"
     "2025-10-09T12:00:02 finished\n";
+
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38", "promptBackground": "#1c2f4d",
+    "controlBorder": "#6b7a89", "divider": "#2b3540",
+    "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
+
+// A document with everything the viewer draws.
+const QByteArray DOCUMENT =
+    "# Backup report\n\n"
+    "The last five backups were started by hand. Two were missed, and the "
+    "archive grew by a third in a month, so the next one is not going to fit "
+    "into the hour that the job has at night unless something changes.\n\n"
+    "## What takes the time\n\n"
+    "- Attachments are packed again on every run, changed or not.\n"
+    "- `archive.cpp` compresses in one thread.\n\n"
+    "| Run | Time | Size |\n|---|---|---|\n| 2 Dec | 4 min | 1.1 GB |\n"
+    "| 9 Dec | 6 min | 1.3 GB |\n\n"
+    "![Time of a run](chart.png)\n\n"
+    "## How to check\n\n"
+    "Run the command below and compare the sizes. The steps are in the "
+    "[setup guide](guide.md).\n\n"
+    "```sh\nif notes backup --dry-run; then echo \"ok\"; fi\n```\n\n"
+    "```\nno language here\n```\n";
 
 // A picture filled with a gradient, so that a screenshot shows a picture.
 bool SavePicture(const QString& path, int width, int height) {
@@ -419,6 +468,69 @@ private:
         QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
     }
 
+    // The document of the Markdown viewer.
+    QTextDocument* Document() {
+        QQuickItem* item = In("artifactsMarkdown");
+        auto* quick =
+            item == nullptr
+                ? nullptr
+                : item->property("textDocument").value<QQuickTextDocument*>();
+        return quick == nullptr ? nullptr : quick->textDocument();
+    }
+
+    // The format of the first fragment of the document with this text.
+    QTextCharFormat FormatOf(const QString& text) {
+        QTextDocument* document = Document();
+        for (QTextBlock block = document == nullptr ? QTextBlock()
+                                                    : document->begin();
+             block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                if (it.fragment().text().contains(text)) {
+                    return it.fragment().charFormat();
+                }
+            }
+        }
+        return {};
+    }
+
+    // The addresses of the pictures of the document.
+    QStringList Pictures() {
+        QStringList names;
+        QTextDocument* document = Document();
+        for (QTextBlock block = document == nullptr ? QTextBlock()
+                                                    : document->begin();
+             block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                if (it.fragment().charFormat().isImageFormat()) {
+                    names.append(
+                        it.fragment().charFormat().toImageFormat().name());
+                }
+            }
+        }
+        return names;
+    }
+
+    // A value as the QML of the panel sees it.
+    QVariant InQml(const QString& expression) {
+        QQmlExpression evaluated(qmlContext(Panel()), Panel(), expression);
+        return evaluated.evaluate();
+    }
+
+    // The file `name` of the cwd with `content` is shown, rendered.
+    void ShowMarkdown(const QByteArray& content) {
+        QVERIFY(WriteFile(Work("doc.md"), content));
+        // The picture that DOCUMENT names.
+        QVERIFY(SavePicture(Work("chart.png"), 900, 300));
+        Boot(Files(
+            {Entry(Work("doc.md"), QDateTime::currentMSecsSinceEpoch())}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Choose("doc.md");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsMarkdown"), TIMEOUT_MS);
+    }
+
     // One file of each kind under the cwd, `age` seconds older than now each,
     // the newest first in the order given. Returns the entries.
     QJsonArray Fixture(const QStringList& names, bool planFirst = false) {
@@ -661,11 +773,10 @@ private slots:
         QCOMPARE(face.horizontalAdvance(u'i'), face.horizontalAdvance(u'W'));
         // Markdown is rendered as Markdown.
         Choose("e.md");
-        QCOMPARE(In("artifactsMarkdown")->property("textFormat").toInt(),
-                 static_cast<int>(Qt::MarkdownText));
-        QTRY_COMPARE_WITH_TIMEOUT(
-            In("artifactsMarkdown")->property("text").toString(),
-            QString::fromUtf8(MARKDOWN), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Document() != nullptr &&
+                Document()->firstBlock().text() == "Release notes",
+            TIMEOUT_MS);
         // A file with no view offers the default app.
         Choose("k.pdf");
         QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpen"), TIMEOUT_MS);
@@ -1558,26 +1669,7 @@ private slots:
         std::optional<ScopedEnv> themeFile;
         QJsonObject settings;
         if (look == "dark") {
-            const QByteArray dark = R"({
-    "windowBackground": "#11161c", "windowText": "#e6edf3",
-    "controlBackground": "#1b222a", "inputBackground": "#151b22",
-    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
-    "text": "#e6edf3", "textStrong": "#e6edf3",
-    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
-    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
-    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
-    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
-    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
-    "line": "#2b3540", "selectedBackground": "#1c2f4d",
-    "focus": "#7fb0ff", "primary": "#3d78d8",
-    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
-    "pressedBackground": "#2a3542", "codeBackground": "#232d38", "promptBackground": "#1c2f4d",
-    "controlBorder": "#6b7a89", "divider": "#2b3540",
-    "stateWorking": "#6fcf8a",
-    "primaryText": "#ffffff", "terminalBackground": "#11161c",
-    "terminalForeground": "#d6dde4"
-})";
-            QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), dark));
+            QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), DARK_THEME));
             settings["theme"] = "test";
             themeFile.emplace("ROOST_TEST_THEME_FILE",
                               Dir_->filePath("dark-theme.json").toUtf8());
@@ -1663,6 +1755,223 @@ private slots:
             }
         }
         shot("7-least-tab-focus");
+    }
+
+    // The colours and fonts of a Markdown file are those of the theme.
+    void AMarkdownFileIsDrawnInTheTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+    void AMarkdownFileIsDrawnInTheTheme() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), DARK_THEME));
+            QVERIFY(WriteFile(Dir_->filePath("config/settings.json"),
+                              R"({"theme":"test"})"));
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        ShowMarkdown(DOCUMENT);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(FormatOf("setup guide").isAnchor(),
+                                 TIMEOUT_MS);
+        const QColor accent = InQml("Roost.theme.accent").value<QColor>();
+        QVERIFY(accent.isValid());
+        QCOMPARE(FormatOf("setup guide").foreground().color(), accent);
+
+        const QFontMetricsF code(
+            FormatOf("archive.cpp").font().resolve(Document()->defaultFont()));
+        QCOMPARE(code.horizontalAdvance(u'i'), code.horizontalAdvance(u'W'));
+
+        // Level 1 is groupFont, the ones below rowFont in DemiBold.
+        const auto size = [this](const QFont& font) {
+            return QFontInfo(font.resolve(Document()->defaultFont()))
+                .pixelSize();
+        };
+        const QFont group = InQml("Roost.theme.groupFont").value<QFont>();
+        const QFont row = InQml("Roost.theme.rowFont").value<QFont>();
+        QCOMPARE(size(FormatOf("Backup report").font()), size(group));
+        QCOMPARE(size(FormatOf("How to check").font()), size(row));
+        QCOMPARE(FormatOf("How to check").fontWeight(),
+                 static_cast<int>(QFont::DemiBold));
+        QCOMPARE(FormatOf("How to check").foreground().color(),
+                 InQml("Roost.theme.textStrong").value<QColor>());
+
+        // The code is coloured when its thread is done, and lies on a plate.
+        QTRY_COMPARE_WITH_TIMEOUT(FormatOf("then").foreground().color(), accent,
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("artifactsCodeBackground").size(),
+                                  2, TIMEOUT_MS);
+    }
+
+    void TheLineOfADocumentIsNotLongerThanTheReadableColumns() {
+        ShowMarkdown(DOCUMENT);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Window()->resize(1800, 720);
+        QQuickItem* const view = In("artifactsMarkdownView");
+        const QFontMetricsF row(InQml("Roost.theme.rowFont").value<QFont>());
+        const double most =
+            std::ceil(Theme::readableColumns() * row.averageCharWidth());
+        QTRY_VERIFY_WITH_TIMEOUT(view->width() > most + 100, TIMEOUT_MS);
+        QQuickItem* const text = In("artifactsMarkdown");
+        // FontMetrics of QML rounds as QFontMetricsF does, to a letter.
+        QTRY_VERIFY_WITH_TIMEOUT(text->width() <= most + 1, TIMEOUT_MS);
+        QVERIFY(text->width() > most - 2);
+        // In the middle of the viewer.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            std::abs(text->x() - (view->width() - text->width()) / 2) <= 1,
+            TIMEOUT_MS);
+    }
+
+    // A picture beside the file is shown, a remote one is not asked for.
+    void APictureBesideTheFileIsShownAndARemoteOneIsNotAsked() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray remote =
+            "127.0.0.1:" + QByteArray::number(server.serverPort());
+        QVERIFY(QDir().mkpath(Work("shots")));
+        QVERIFY(SavePicture(Work("shots/time of run.png"), 2000, 200));
+        ShowMarkdown("![a](shots/time%20of%20run.png)\n\n![b](http://" +
+                     remote + "/x.png)\n\n![c](//" + remote +
+                     "/y.png)\n\n![d][far]\n\n![e](missing.png)\n\n"
+                     "<img src=\"http://" +
+                     remote + "/z.png\">\n\nend\n\n[far]: http://" + remote +
+                     "/w.png\n");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Pictures(),
+            (QStringList{
+                QUrl::fromLocalFile(Canonical(Work("shots/time of run.png")))
+                    .toString(QUrl::FullyEncoded)}),
+            TIMEOUT_MS);
+        // The local picture is loaded and laid out, no wider than the line:
+        // 2000 x 200 as it is would be 200 high.
+        QQuickItem* const text = In("artifactsMarkdown");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            text->property("contentWidth").toReal() <= text->width() &&
+                text->property("contentHeight").toReal() > 40,
+            TIMEOUT_MS);
+        NextFrame();
+        QVERIFY(!server.hasPendingConnections());
+    }
+
+    // The text is selected and copied by the keys.
+    void TheTextOfADocumentIsSelectedAndCopied() {
+        ShowMarkdown("Copy **this** line.\n");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const text = In("artifactsMarkdown");
+        QVERIFY(text->property("readOnly").toBool());
+        QVERIFY(text->property("selectByMouse").toBool());
+        QGuiApplication::clipboard()->clear();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Document() != nullptr &&
+                Document()->toPlainText() == "Copy this line.",
+            TIMEOUT_MS);
+        // A selection by the mouse takes the keyboard, so Copy reaches it.
+        const QPoint from = text->mapToScene(QPointF(1, 6)).toPoint();
+        const QPoint to =
+            text->mapToScene(QPointF(text->width() - 1, 6)).toPoint();
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier, from);
+        QTest::mouseMove(Window(), to);
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier, to);
+        QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keySequence(Window(), QKeySequence::Copy);
+        QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(),
+                                  QString("Copy this line."), TIMEOUT_MS);
+    }
+
+    // The renderer is a static library in two plugins: both modules load in
+    // one process, each colours code, and nothing warns.
+    void BothModulesOfTheRendererColourCode() {
+        ShowMarkdown("x\n");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQmlComponent component(qmlEngine(Panel()));
+        component.setData(R"(
+import QtQuick
+import RoostChat as Chat
+import RoostArtifacts as Artifacts
+QtObject {
+    readonly property var colors: ({"keyword": "#ff0000"})
+    function html(renderer, revision) {
+        return renderer.html("```sh\nif true; then :; fi\n```", Qt.application.font, Qt.application.font, colors, 12, 24);
+    }
+    readonly property string chat: html(Chat.ChatMarkdown, Chat.ChatMarkdown.revision)
+    readonly property string artifacts: html(Artifacts.ChatMarkdown, Artifacts.ChatMarkdown.revision)
+}
+)",
+                          QUrl("qrc:/both.qml"));
+        const std::unique_ptr<QObject> both(component.create());
+        QVERIFY2(both != nullptr, qPrintable(component.errorString()));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            both->property("chat").toString().contains("#ff0000"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            both->property("artifacts").toString().contains("#ff0000"),
+            TIMEOUT_MS);
+    }
+
+    // Pictures of a document in ROOST_TEST_SNAPSHOTS, for a person to look
+    // at; nothing is checked.
+    void PicturesOfADocument_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<int>("font");
+        QTest::newRow("light") << false << 0;
+        QTest::newRow("dark") << true << 0;
+        QTest::newRow("light-big") << false << 26;
+        QTest::newRow("dark-big") << true << 26;
+    }
+    void PicturesOfADocument() {
+        QFETCH(bool, dark);
+        QFETCH(int, font);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), DARK_THEME));
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        if (font != 0) {
+            settings["uiFontSize"] = font;
+        }
+        QVERIFY(WriteFile(Dir_->filePath("config/settings.json"),
+                          QJsonDocument(settings).toJson()));
+        ShowMarkdown(DOCUMENT);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto shot = [&](const QString& step, int width, int height) {
+            Window()->resize(width, height);
+            QTRY_COMPARE_WITH_TIMEOUT(Window()->contentItem()->width(),
+                                      double(width), TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(
+                ItemsNamed("artifactsCodeBackground").size(), 2, TIMEOUT_MS);
+            NextFrame();
+            NextFrame();
+            QVERIFY(SaveSnapshot(
+                Window(),
+                QString::fromLatin1(QTest::currentDataTag()) + "-" + step));
+        };
+        shot("usual", 1280, 900);
+        shot("wide", 1900, 900);
+        // The slot of the list is at least its minimum, which grows with the
+        // font: the rest is the least of the panel.
+        const int least =
+            int(std::ceil(SlotByInstance("list")->width() +
+                          Panel()->property("minimumWidth").toReal())) +
+            1;
+        shot("least", least, 900);
     }
 
     // Pictures of the panel in ROOST_TEST_SNAPSHOTS, for a person to look at;
