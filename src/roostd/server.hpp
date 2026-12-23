@@ -85,6 +85,17 @@ public:
     explicit Server(QObject* parent = nullptr);
     ~Server() override;
 
+    struct SocketProblem {
+        QString Reason;
+        // A person has to change something: a repeat fails the same way.
+        bool Permanent = true;
+    };
+
+    // The first part of Listen: the path is absolute and short enough, the
+    // directory is there (made if missing) and is this user's alone.
+    static std::expected<void, SocketProblem> PrepareSocket(
+        const QString& socketPath);
+
     // Prepares the socket directory, takes the single-instance lock next to
     // the socket and listens. The directory is created with mode 0700 if
     // missing; an existing one must belong to this user and be closed to

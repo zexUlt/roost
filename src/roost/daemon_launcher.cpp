@@ -2,13 +2,22 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QList>
 #include <QLockFile>
+#include <QPointer>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QTemporaryFile>
 #include <QtLogging>
 
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <utility>
@@ -19,6 +28,38 @@ namespace roost {
 
 namespace {
 constexpr int STOP_POLL_MS = 50;
+// How much of the end of what a start added to the start log is read.
+constexpr qint64 MAX_REASON_BYTES = 64LL * 1024;
+// The most of a line that goes into the banner.
+constexpr qsizetype MAX_REASON_CHARS = 1000;
+
+// Whether `path` opens for appending as a regular file of this user, not
+// through a link; `flags` may add O_CREAT.
+bool OpensOwnFile(const QString& path, int flags) {
+    const int fd = ::open(
+        QFile::encodeName(path).constData(),
+        O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | flags,
+        S_IRUSR | S_IWUSR);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat info{};
+    const bool own = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+                     info.st_uid == ::geteuid();
+    ::close(fd);
+    return own;
+}
+
+// Whether the directory of `path` is this user's; made if only it is missing,
+// as roostd makes it.
+bool InOwnDirectory(const QString& path) {
+    const QByteArray directory =
+        QFile::encodeName(QFileInfo(path).absolutePath());
+    ::mkdir(directory.constData(), S_IRWXU);
+    struct stat info{};
+    return ::lstat(directory.constData(), &info) == 0 &&
+           S_ISDIR(info.st_mode) && info.st_uid == ::geteuid();
+}
 }  // namespace
 
 DaemonLauncher::Command DaemonLauncher::DefaultCommand(
@@ -48,7 +89,8 @@ DaemonLauncher::Command DaemonLauncher::CommandFor(
 
 std::expected<void, QString> DaemonLauncher::StartDetached(
     const Command& command) {
-    QProcess process;
+    auto owned = std::make_unique<QProcess>();
+    QProcess& process = *owned;
     process.setProgram(command.Program);
     process.setArguments(command.Arguments);
     process.setWorkingDirectory(QDir::homePath());
@@ -69,9 +111,26 @@ std::expected<void, QString> DaemonLauncher::StartDetached(
                        QProcess::UnixProcessFlag::CloseFileDescriptors |
                        QProcess::UnixProcessFlag::ResetSignalHandlers;
     process.setUnixProcessParameters(parameters);
-    if (!process.startDetached()) {
+    process.start();
+    if (!process.waitForStarted()) {
         return std::unexpected(process.errorString());
     }
+    // ~QProcess kills a running child, and roostd has to outlive the window:
+    // the object is let go and deletes itself only after the child has ended.
+    // The list keeps it reachable for the leak checker.
+    static auto* const RUNNING = new QList<QProcess*>;
+    QProcess* child = owned.release();
+    RUNNING->append(child);
+    QObject::connect(child, &QProcess::finished, child,
+                     [child, exited = command.Exited, pid = child->processId()](
+                         int code, QProcess::ExitStatus status) {
+                         RUNNING->removeOne(child);
+                         child->deleteLater();
+                         if (exited) {
+                             exited(status == QProcess::NormalExit ? code : -1,
+                                    pid);
+                         }
+                     });
     return {};
 }
 
@@ -99,6 +158,7 @@ DaemonLauncher::DaemonLauncher(
     connect(&Timeout_, &QTimer::timeout, this, &DaemonLauncher::OnTimeout);
     connect(&api, &api::Api::NoListener, this, &DaemonLauncher::OnNoListener);
     const auto answered = [this] {
+        GaveUp_ = false;
         SetFailure({});
         SetStarting(false);
     };
@@ -108,7 +168,7 @@ DaemonLauncher::DaemonLauncher(
 
 void DaemonLauncher::OnNoListener() {
     // A restart starts the new roostd itself, when the old one has gone.
-    if (Starting_ || Restarting_) {
+    if (Starting_ || Restarting_ || GaveUp_) {
         return;
     }
     BeginStart();
@@ -131,6 +191,17 @@ bool DaemonLauncher::StartProcess() {
     if (Login_ != nullptr) {
         command.Environment = Login_->Environment();
     }
+    GaveUp_ = false;
+    ExitReason_.clear();
+    command.StartLog = StartLogPath();
+    LogPath_ = command.StartLog;
+    LogOffset_ = QFileInfo(LogPath_).size();
+    command.Exited = [self = QPointer(this), start = ++StartNumber_](
+                         int exitCode, qint64 pid) {
+        if (self) {
+            self->OnExited(start, exitCode, pid);
+        }
+    };
     if (const auto started = Start_(command); !started) {
         qWarning("roost: cannot start %s: %s; the window shows the failure",
                  qPrintable(Command_.Program), qPrintable(started.error()));
@@ -266,13 +337,93 @@ void DaemonLauncher::OnTimeout() {
         return;  // still reading the environment; the start has not begun
     }
     QString failure = QStringLiteral("roostd did not start");
-    if (!Command_.StartLog.isEmpty() &&
-        QFileInfo(Command_.StartLog).dir().exists()) {
-        failure += QStringLiteral("; see %1").arg(Command_.StartLog);
+    if (!ExitReason_.isEmpty()) {
+        failure += QStringLiteral(": ") + ExitReason_;
+    }
+    if (QFileInfo::exists(LogPath_)) {
+        failure += QStringLiteral("; see %1").arg(LogPath_);
+    }
+    if (failure != Failure_) {
+        qWarning("roost: %s", qUtf8Printable(failure));
     }
     // Before the end of the start, so that the banner changes once.
     SetFailure(std::move(failure));
     SetStarting(false);
+}
+
+QString DaemonLauncher::StartLogPath() {
+    const QString& wanted = Command_.StartLog;
+    if (wanted.isEmpty() ||
+        (InOwnDirectory(wanted) && OpensOwnFile(wanted, O_CREAT))) {
+        return wanted;
+    }
+    // One file for all the starts of this window. mkstemp makes it anew, 0600.
+    if (!OpensOwnFile(FallbackLog_, 0)) {
+        QTemporaryFile file(QDir::tempPath() +
+                            QStringLiteral("/roostd.start.XXXXXX.log"));
+        file.setAutoRemove(false);
+        FallbackLog_ = file.open() ? file.fileName() : QString();
+    }
+    return FallbackLog_;
+}
+
+void DaemonLauncher::OnExited(int start, int exitCode, qint64 pid) {
+    // Not the start in flight: a roostd that served and ended later, or one
+    // that was given up on. A clean exit says nothing.
+    if (start != StartNumber_ || !Starting_ || exitCode == 0) {
+        return;
+    }
+    ExitReason_ = StartLogReason(pid);
+    if (exitCode != protocol::DAEMON_EXIT_REFUSED) {
+        return;  // may pass: the timeout ends the start, the next one tries
+    }
+    GaveUp_ = true;
+    QString failure = QStringLiteral("roostd did not start");
+    if (!ExitReason_.isEmpty()) {
+        failure += QStringLiteral(": ") + ExitReason_;
+    } else if (QFileInfo::exists(LogPath_)) {
+        failure += QStringLiteral(": see %1").arg(LogPath_);
+    }
+    failure += u'.';
+    if (!ExitReason_.endsWith(QLatin1String(protocol::DAEMON_RESTART_ROOST))) {
+        failure += QStringLiteral(" Then press Retry.");
+    }
+    qWarning("roost: %s", qUtf8Printable(failure));
+    SetFailure(failure);
+    SetStarting(false);
+}
+
+QString DaemonLauncher::StartLogReason(qint64 pid) const {
+    QFile log(LogPath_);
+    if (!log.open(QIODevice::ReadOnly) ||
+        !log.seek(std::max(LogOffset_, log.size() - MAX_REASON_BYTES))) {
+        return {};
+    }
+    // The line of core/log_sink.hpp; roostd starts its message with its name.
+    static const QRegularExpression RECORD(QStringLiteral(
+        "^\\S+ pid=(\\d+) ([DIWCF]) (?:[\\w.]+: )?(?:roostd: )?(.*)$"));
+    QString last;
+    QString reason;
+    for (const QString& line :
+         QString::fromUtf8(log.readAll()).split(u'\n', Qt::SkipEmptyParts)) {
+        if (const auto match = RECORD.match(line); match.hasMatch()) {
+            // Another window's roostd appends to the same file.
+            if (match.captured(1).toLongLong() != pid) {
+                continue;
+            }
+            if (match.captured(2) == u"C" || match.captured(2) == u"F") {
+                reason = match.captured(3);
+            }
+        }
+        last = line;
+    }
+    return (reason.isEmpty() ? last : reason).left(MAX_REASON_CHARS);
+}
+
+void DaemonLauncher::AllowStart() {
+    if (std::exchange(GaveUp_, false)) {
+        SetFailure({});
+    }
 }
 
 void DaemonLauncher::SetStarting(bool starting) {
