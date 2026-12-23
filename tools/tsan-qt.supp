@@ -1,8 +1,9 @@
 # ThreadSanitizer suppressions for the nightly run against a Qt built with
 # TSan (test preset tsan-qt). Only races whose top frame on both sides is in
 # Qt, each with a link to the Qt source that shows the bug
-# (.claude/rules/threads.md). Always race_top: a plain race: entry matches any
-# frame, and Qt calls roost's items synchronously from these functions.
+# (.claude/rules/threads.md). Use race_top: a plain race: entry matches any
+# frame, and Qt calls roost's items synchronously from these functions; each
+# race: entry says why it cannot hide a race of roost.
 
 # Qt 6.8, software scene graph, threaded render loop: on every expose the GUI
 # thread writes QSGSoftwareRenderThread::exposedWindow with no lock, while the
@@ -50,3 +51,29 @@ race:QFseventsFileSystemWatcherEngine
 # Pop:  https://github.com/qt/qtbase/blob/v6.12.0/src/corelib/thread/qthread_unix.cpp#L484
 # Alloc: https://github.com/apple-oss-distributions/libpthread/blob/libpthread-539.100.4/src/pthread.c#L679-L690
 race_top:QThreadPrivate::start
+
+# Qt 6.12, pixmap reader thread: when the last reference to a picture that is
+# still loading goes away, the GUI thread clears reply->data and deletes the
+# picture's data without the lock the reader thread holds; the reader reads
+# job->data and writes frameCount through it. Only the GUI side is named, so a
+# use-after-free whose top frame is operator delete is still reported.
+# Write: https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/util/qquickpixmapcache.cpp#L1489-L1512
+# Read:  https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/util/qquickpixmapcache.cpp#L712-L719
+race_top:QQuickPixmapData::release
+
+# Qt 6.12, the same class: inCache and fromSpecialDevice are bit fields of one
+# byte. The GUI thread writes inCache in removeFromCache, the reader thread reads
+# fromSpecialDevice with no common lock.
+# Write: https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/util/qquickpixmapcache.cpp#L1556
+# Read:  https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/util/qquickpixmapcache.cpp#L1033
+race_top:QQuickPixmapData::removeFromCache
+
+# Qt 6.12: ~QObject of a QQuickPixmapReply calls a virtual of its sender, a
+# QNetworkReply that the reader thread is destroying. The receiver's lock holds
+# the sender back only in its ~QObject, after the derived destructors have
+# rewritten the vptr. `race:`, not `race_top:`: the top frame is
+# QObject::~QObject, common to every QObject, and a race_top rule on it would
+# hide races of roost.
+# Call: https://github.com/qt/qtbase/blob/v6.12.1/src/corelib/kernel/qobject.cpp#L1127-L1136
+# Reply: https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/util/qquickpixmapcache.cpp#L1428
+race:QQuickPixmapReply::~QQuickPixmapReply
