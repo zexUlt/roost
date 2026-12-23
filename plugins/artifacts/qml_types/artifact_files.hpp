@@ -21,6 +21,12 @@ public:
     // {text, truncated: more is in the file, error: "" or why it is not read}.
     Q_INVOKABLE QVariantMap readText(const QString& path, int maxBytes) const;
 
+    // The file that a relative link of a document in `folder` names: percents
+    // decoded, `?` and `#` dropped, symbolic links followed to the file they
+    // end at. "" for a scheme, `//host`, an absolute path or no regular file.
+    Q_INVOKABLE QString linkedFile(const QString& folder,
+                                   const QString& link) const;
+
     // The path with symlinks resolved (the backend sends such paths), the
     // path itself when it does not exist.
     Q_INVOKABLE QString canonicalPath(const QString& path) const;
