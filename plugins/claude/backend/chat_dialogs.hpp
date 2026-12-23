@@ -10,9 +10,9 @@
 
 // The dialogs of a session that the chat answers through the
 // `PermissionRequest` hook of the roost plugin of Claude Code (design.md §7,
-// "Диалоги в чате"). Pure functions over the JSON of the hook: the request the
-// helper passes, the card the window shows, and the decision the person's
-// answer makes.
+// "Диалоги в чате"). Functions over the JSON of the hook: the request the
+// helper passes, the card the window shows (that of a Write looks at the disk),
+// and the decision the person's answer makes.
 namespace roost::claude {
 
 // The longest text of a card field (a command, one side of a diff, a plan). A
@@ -29,6 +29,9 @@ inline constexpr int MAX_CARD_TOTAL = 50'000;
 // MAX_CARD_TEXT or texts over MAX_CARD_TOTAL together:
 //   {kind: permission | question | plan, tool, summary, description?,
 //    noSandbox?, inBackground? (a Bash with those flags on),
+//    replaceAll? (an edit of every occurrence),
+//    replacesFile? | mayReplaceFile? (a Write over a file that is there, or
+//    where the backend does not look),
 //    diffs?: [{path, oldText, newText}],
 //    suggestions: [string: "<behavior> <rule> in <destination>"],
 //    questions?: [{question, header, multiSelect, options: [{label,

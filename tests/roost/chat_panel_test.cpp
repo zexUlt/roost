@@ -27,6 +27,7 @@
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlExtensionPlugin>
 #include <QQmlIncubator>
 #include <QQmlProperty>
@@ -45,6 +46,7 @@
 #include <memory>
 #include <optional>
 
+#include "helpers/announcements.hpp"
 #include "helpers/chat_fixture.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
@@ -2818,9 +2820,31 @@ private slots:
         QCOMPARE(Calls("send").size(), 1);
     }
 
+    // "Not sent: " is put before an error, but not before one that cannot
+    // tell whether the message went.
+    void ASendThatFailsKeepsTheTextAndSaysWhy_data() {
+        QTest::addColumn<QJsonObject>("failure");
+        QTest::addColumn<QString>("shown");
+        QTest::newRow("not sent")
+            << Failure("nothing to send to") << "Not sent: nothing to send to";
+        const QString maybe =
+            "May not have been sent: Claude asks a question in the terminal. "
+            "Check there before you send it again.";
+        QTest::newRow("unconfirmed")
+            << QJsonObject{{"error",
+                            QJsonObject{
+                                {"code", -32603},
+                                {"message", maybe},
+                                {"data", QJsonObject{{"unconfirmed", true}}}}}}
+            << maybe;
+    }
+
     void ASendThatFailsKeepsTheTextAndSaysWhy() {
+        QFETCH(QJsonObject, failure);
+        QFETCH(QString, shown);
+        const testing::Announcements announcements;
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
-              {"send", Failure("nothing to send to")}});
+              {"send", failure}});
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -2829,12 +2853,10 @@ private slots:
         Type("hi");
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Shown(In("chatActionError")) && In("chatActionError")
-                                                ->property("text")
-                                                .toString()
-                                                .contains("nothing to send to"),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatActionError")), TIMEOUT_MS);
+        QCOMPARE(In("chatActionError")->property("text").toString(), shown);
+        QTRY_VERIFY_WITH_TIMEOUT(announcements.Texts().contains(shown),
+                                 TIMEOUT_MS);
         QCOMPARE(In("chatInput")->property("text").toString(), QString("hi"));
     }
 
@@ -3929,6 +3951,30 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_edit"));
     }
 
+    // The answer on the card is a draft of the session too: another session
+    // and back, the picks and the text are there.
+    void TheAnswerOnACardOutlivesASwitchOfSession() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(QuestionDialog(), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 4,
+                                  TIMEOUT_MS);
+        Click(ItemsNamed("chatDialogOption").at(1));
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
+                                  TIMEOUT_MS);
+        ClickWhenStill(ItemsNamed("chatDialogOption").at(2));
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
+        Open(TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(Card()), TIMEOUT_MS);
+        Open(ONE);
+        ShowDialog(QuestionDialog(), 3);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
+        QCOMPARE(Card()->property("shown").toInt(), 1);
+    }
+
     // A question: Submit waits for an answer of each question; a single select
     // takes one option, a multi select several, Other takes free text.
     void AQuestionCardSendsItsAnswers() {
@@ -4735,6 +4781,65 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatDialogInBackground")),
                                  TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_long_command"));
+    }
+
+    // What a file tool does beyond its diff is a line of the card.
+    void AFileCardSaysWhatItsDiffDoesNot_data() {
+        QTest::addColumn<QString>("flag");
+        QTest::addColumn<QString>("line");
+        QTest::addColumn<QString>("shown");
+        QTest::addColumn<bool>("dark");
+        for (const bool dark : {false, true}) {
+            const QByteArray theme = dark ? " dark" : " light";
+            QTest::newRow("replace all" + theme)
+                << "replaceAll" << "chatDialogReplaceAll"
+                << "Replaces every occurrence (replace_all)" << dark;
+            QTest::newRow("existing file" + theme)
+                << "replacesFile" << "chatDialogReplacesFile"
+                << "Replaces the existing file" << dark;
+            QTest::newRow("unknown file" + theme)
+                << "mayReplaceFile" << "chatDialogReplacesFile"
+                << "Creates or replaces the file" << dark;
+        }
+    }
+
+    void AFileCardSaysWhatItsDiffDoesNot() {
+        QFETCH(QString, flag);
+        QFETCH(QString, line);
+        QFETCH(QString, shown);
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+            QVERIFY(WriteSettings({{"theme", "test"}}));
+        }
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const bool edit = flag == "replaceAll";
+        ShowDialog(
+            {{"id", "3"},
+             {"kind", "permission"},
+             {"tool", edit ? "Edit" : "Write"},
+             {"summary", "/work/p1/a.txt"},
+             {"suggestions", QJsonArray{"mode acceptEdits"}},
+             {"diffs", QJsonArray{QJsonObject{{"path", "/work/p1/a.txt"},
+                                              {"oldText", edit ? "one\n" : ""},
+                                              {"newText", "three\n"}}}},
+             {flag, true}},
+            2);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In(qPrintable(line))), TIMEOUT_MS);
+        QCOMPARE(In(qPrintable(line))->property("text").toString(), shown);
+        QVERIFY(testing::SaveSnapshot(
+            Window(),
+            QStringLiteral("dialog_%1_%2").arg(flag, dark ? "dark" : "light")));
     }
 
     // One choice is a radio button, several are check boxes.
@@ -6435,14 +6540,24 @@ private slots:
         NextFrame();
         QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
-        QVERIFY(Panel()->setProperty("sending", true));
+        {
+            QQmlExpression set(qmlContext(Panel()), Panel(),
+                               "ChatDrafts.setSending(shownDraftKey, true)");
+            set.evaluate();
+            QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+        }
         QTRY_COMPARE_WITH_TIMEOUT(In("chatSend")->property("tip").toString(),
                                   QString("Sending…"), TIMEOUT_MS);
         NextFrame();
         QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
         QVERIFY(testing::SaveSnapshot(Window(), "width_sending"));
-        QVERIFY(Panel()->setProperty("sending", false));
+        {
+            QQmlExpression set(qmlContext(Panel()), Panel(),
+                               "ChatDrafts.setSending(shownDraftKey, false)");
+            set.evaluate();
+            QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+        }
         Publish(ONE + ".status", {{"rev", 2}, {"state", "working"}});
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInterrupt")), TIMEOUT_MS);
         NextFrame();

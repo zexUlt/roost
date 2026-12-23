@@ -54,7 +54,8 @@ QList<BugReportFile> LogFiles(const QString& logDirectory,
 
 // The store's own files in `configDirectory`: "<plugin id>.json" with a valid
 // id (the keymap included), as "settings/<name>". Nothing else of the
-// directory, plugins/ included.
+// directory, plugins/ included. From chat.json the report leaves `drafts`
+// out, so its Size may be over what goes in.
 QList<BugReportFile> SettingsFiles(const QString& configDirectory);
 
 // The first lines of about.txt, "roost: <VersionString()>" and "Qt (runtime):

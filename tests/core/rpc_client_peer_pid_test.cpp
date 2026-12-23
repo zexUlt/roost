@@ -1,10 +1,12 @@
-// The pid of the process at the other end of the connection (RpcClient::
+// RpcClient over a local socket: the last request before a Disconnect, and
+// the pid of the process at the other end of the connection (RpcClient::
 // PeerPid): the window signals only the roostd that refused it. Here the
 // server is in this process, so the peer is this process.
 
 #include <QCoreApplication>
 #include <QJsonObject>
 #include <QLocalServer>
+#include <QLocalSocket>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -33,6 +35,25 @@ private slots:
         auto hello = client.Connect(dir.filePath("peer.sock"));
         QTRY_VERIFY(client.IsConnected());
         QCOMPARE(client.PeerPid(), QCoreApplication::applicationPid());
+    }
+
+    // What was asked just before the connection is closed reaches the server:
+    // a window that closes writes its last draft this way.
+    void ARequestMadeJustBeforeTheDisconnectIsSent() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QLocalServer server;
+        QVERIFY(server.listen(dir.filePath("peer.sock")));
+        RpcClient client;
+        auto hello = client.Connect(dir.filePath("peer.sock"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            client.IsConnected() && server.hasPendingConnections(), 10000);
+        QLocalSocket* peer = server.nextPendingConnection();
+        auto last = client.Request(QStringLiteral("last.word"), QJsonValue());
+        client.Disconnect();
+        QByteArray read;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (read += peer->readAll()).contains("last.word"), 10000);
     }
 
     // The refusal carries the peer in its data, next to what the server sent.

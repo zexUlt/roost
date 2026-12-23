@@ -520,7 +520,7 @@ rpc::Result SessionChannels::WriteSend(const SendRequest& request,
         }
         paste = *encoded;
     }
-    QList<QByteArray> keys;
+    QByteArray keys;
     for (const EKey key : request.Keys) {
         auto encoded = session->EncodeKey(key);
         if (!encoded) {
@@ -528,12 +528,9 @@ rpc::Result SessionChannels::WriteSend(const SendRequest& request,
         }
         keys.append(*encoded);
     }
-    if (request.Paste) {
-        session->Write(paste);
-    }
-    for (const QByteArray& bytes : keys) {
-        session->Write(bytes);
-    }
+    // One write: a paste with its Enter is not pulled apart here, as an Enter
+    // on its own would approve a permission prompt that opened meanwhile.
+    session->Write(paste + keys);
     Pool_.Touch(session);
     return QJsonValue();
 }

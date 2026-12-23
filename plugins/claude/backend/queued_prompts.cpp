@@ -112,6 +112,7 @@ void QueuedPrompts::Reset() {
     Usage_.reset();
     WideWindow_ = false;
     Turns_ = 0;
+    Received_ = 0;
     Compactions_ = 0;
     Work_.Clear();
     Skills_.clear();
@@ -261,6 +262,7 @@ void QueuedPrompts::FeedQueueOperation(QByteArrayView line) {
             text.startsWith(QStringLiteral("<agent-message"))) {
             return;
         }
+        ++Received_;
         Waiting_.append(text.left(MAX_WAITING_TEXT));
         if (Waiting_.size() > MAX_WAITING) {
             Waiting_.removeFirst();
@@ -287,6 +289,7 @@ void QueuedPrompts::FeedQueueOperation(QByteArrayView line) {
 void QueuedPrompts::FeedUserSource(QByteArrayView line) {
     const QString source = After(line, "\"promptSource\":\"");
     if (source == QStringLiteral("typed")) {
+        ++Received_;
         Waiting_.clear();
         Absorbed_.clear();
     } else if (source == QStringLiteral("queued")) {
@@ -322,6 +325,21 @@ void QueuedPrompts::Feed(QByteArrayView line) {
     if (line.contains("\"promptSource\":\"") &&
         line.contains("\"type\":\"user\"")) {
         FeedUserSource(line);
+    }
+    // A slash command that was run has no `promptSource`.
+    if (line.contains("<command-name>") && line.contains("\"type\":\"user\"")) {
+        const QJsonObject record =
+            QJsonDocument::fromJson(line.toByteArray()).object();
+        const QString content = record.value(Key("message"))
+                                    .toObject()
+                                    .value(Key("content"))
+                                    .toString();
+        if (record.value(Key("type")).toString() == QStringLiteral("user") &&
+            !record.value(Key("isMeta")).toBool() &&
+            !record.value(Key("isSidechain")).toBool() &&
+            content.startsWith(QStringLiteral("<command-"))) {
+            ++Received_;
+        }
     }
     // The mode is the last `permissionMode` of a `permission-mode` record or
     // of a `user` one: some sessions have only the latter. `"type":"user"`

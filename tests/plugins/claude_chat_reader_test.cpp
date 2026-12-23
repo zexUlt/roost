@@ -2184,6 +2184,125 @@ private slots:
         QCOMPARE(Backend_.Sends.size(), 2);
     }
 
+    void ADialogThatTookTheMessageIsNotSent_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("waitingFor");
+        QTest::addColumn<QByteArray>("written");
+        QTest::addColumn<bool>("sent");
+        // Written only after the first look at the transcript.
+        QTest::addColumn<bool>("late");
+        const QByteArray typed =
+            R"({"type":"user","promptSource":"typed","message":)"
+            R"({"role":"user","content":"hi"}})"
+            "\n";
+        const QByteArray queued =
+            R"({"type":"queue-operation","operation":"enqueue",)"
+            R"("content":"hi"})"
+            "\n";
+        const QByteArray notification =
+            R"({"type":"queue-operation","operation":"enqueue",)"
+            R"("content":"<task-notification>x</task-notification>"})"
+            "\n";
+        // A message that Claude takes from its queue is an earlier one.
+        const QByteArray taken =
+            R"({"type":"user","promptSource":"queued","message":)"
+            R"({"role":"user","content":"before"}})"
+            "\n";
+        const QByteArray absorbed =
+            R"({"parentUuid":"a","type":"attachment","uuid":"b","attachment":)"
+            R"({"type":"queued_command","prompt":"before","commandMode":)"
+            R"("prompt","origin":{"kind":"human"}}})"
+            "\n";
+        // By hand, after the record Claude Code writes for a slash command
+        // that ran: a string content with these tags and no `promptSource`.
+        const QByteArray command =
+            R"({"type":"user","message":{"role":"user","content":)"
+            R"("<command-name>/compact</command-name>"}})"
+            "\n";
+        const QByteArray meta =
+            R"({"type":"user","isMeta":true,"message":{"role":"user",)"
+            R"("content":"<command-name>/compact</command-name>"}})"
+            "\n";
+        const QString permission = "permission prompt";
+        const auto row =
+            [&](const char* name, const char* text, const QString& waitingFor,
+                const QByteArray& written, bool sent, bool late = false) {
+                QTest::newRow(name)
+                    << text << waitingFor << written << sent << late;
+            };
+        row("no record", "hi", permission, {}, false);
+        row("a notification", "hi", permission, notification, false);
+        row("typed", "hi", permission, typed, true);
+        row("typed, written late", "hi", permission, typed, true, true);
+        row("queued", "hi", permission, queued, true);
+        row("an earlier one taken", "hi", permission, taken, false);
+        row("an earlier one absorbed", "hi", permission, absorbed, false);
+        row("command with a dialog of its own", "/model", "dialog open", {},
+            true);
+        row("command into a permission prompt", "/compact", permission, {},
+            false);
+        row("command that ran", "/compact", permission, command, true);
+        row("command record of a meta", "/compact", permission, meta, false);
+    }
+
+    // A dialog that opened between the listing and the write: an error unless
+    // the transcript got the message.
+    void ADialogThatTookTheMessageIsNotSent() {
+        QFETCH(QString, text);
+        QFETCH(QString, waitingFor);
+        QFETCH(QByteArray, written);
+        QFETCH(bool, sent);
+        QFETCH(bool, late);
+        // Long enough for the late record to be there at the second look.
+        QVERIFY(StartBackend({"--poll-ms", "600000", "--arrival-settle-ms",
+                              late ? "2000" : "1"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const qsizetype runs = AgentsRuns();
+        Backend_.HoldSends = true;
+        const qint64 id = Backend_.Send(
+            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", text}});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        // The text and Enter are one request.
+        QCOMPARE(Backend_.Sends.at(0),
+                 (QJsonObject{{"agent", "claude"},
+                              {"session", "s1"},
+                              {"paste", text},
+                              {"keys", QJsonArray{"Enter"}}}));
+        if (!late) {
+            AppendTo(Transcript(Dir_->path(), SID1), written);
+        }
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1", waitingFor)});
+        Backend_.HoldSends = false;
+        Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
+        if (late) {
+            // The status goes out with the second listing, which the first
+            // look follows at once.
+            QTRY_VERIFY_WITH_TIMEOUT(
+                !Backend_.Of("claude.chat.s1.status").isEmpty() &&
+                    Backend_.Of("claude.chat.s1.status")
+                            .last()
+                            .value("detail")
+                            .toString() == waitingFor,
+                TIMEOUT_MS);
+            AppendTo(Transcript(Dir_->path(), SID1), written);
+        }
+        const QJsonObject result = Backend_.Await(id);
+        QCOMPARE(result.contains("error"), !sent);
+        if (!sent) {
+            const QJsonObject error = result.value("error").toObject();
+            QCOMPARE(error.value("message").toString(),
+                     "May not have been sent: Claude asks for permission in "
+                     "the terminal. Check there before you send it again.");
+            QCOMPARE(error.value("data").toObject(),
+                     (QJsonObject{{"unconfirmed", true}}));
+        }
+        // One listing before the write, one after it. While a late record is
+        // awaited, the change of the transcript brings more.
+        if (!late) {
+            QCOMPARE(AgentsRuns(), runs + 2);
+        }
+    }
+
     // The bytes of a PNG are of no matter to the backend: a name for each.
     static QJsonObject Image(const QByteArray& bytes) {
         return {{"mime", "image/png"},
@@ -2255,8 +2374,9 @@ private slots:
         QCOMPARE(Backend_.Sends.at(0).value("paste").toString(), "hi");
     }
 
-    // Pictures with no text: each is pasted as a path, then only Enter.
-    void PicturesAloneEndWithEnterAndNoPaste() {
+    // Pictures with no text: each is pasted as a path, then a space with its
+    // Enter in one request, as a bare Enter approves a permission prompt.
+    void PicturesAloneEndWithASpaceAndEnter() {
         const QString images = Path("pics");
         QVERIFY(
             StartBackend({"--images-dir", images, "--paste-settle-ms", "1"}));
@@ -2280,6 +2400,7 @@ private slots:
             QCOMPARE(Backend_.Sends.at(2),
                      (QJsonObject{{"agent", "claude"},
                                   {"session", "s1"},
+                                  {"paste", " "},
                                   {"keys", QJsonArray{"Enter"}}}));
         }
     }

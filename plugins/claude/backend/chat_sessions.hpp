@@ -89,6 +89,9 @@ struct ChatOptions {
     // is ready; replace it when one appears (the `[Image #N]` mark in the
     // input of the session, or a state of the listing).
     std::chrono::milliseconds PasteSettle{1'000};
+    // How long a send that found a dialog and no record of its message waits
+    // before it reads the transcript again and says so.
+    std::chrono::milliseconds ArrivalSettle{400};
     // A run of the status line command longer than this is killed.
     std::chrono::milliseconds StatusLineTimeout{5'000};
     // The managed settings of an organisation, where the status line is read
@@ -236,6 +239,20 @@ private:
     // that of the first failure or of the last.
     void SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                     Reply reply);
+
+    // Where the transcript of a session ends before a send.
+    struct TranscriptMark {
+        QString Path;
+        qint64 Size = 0;
+    };
+    static TranscriptMark MarkTranscript(const Session& session);
+    static bool ArrivedSince(const TranscriptMark& mark,
+                             const Session& session);
+    // The reply of a send that roostd took: an error if a dialog is open and
+    // the transcript did not get the message. `command`: the text is a slash
+    // command.
+    void ConfirmArrived(const QString& id, const TranscriptMark& mark,
+                        bool command, bool pictured, Reply reply);
 
     QJsonObject OpenResult(const Chat& chat) const;
     QJsonObject StatusOf(const Chat& chat) const;

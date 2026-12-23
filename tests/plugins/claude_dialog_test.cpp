@@ -591,6 +591,62 @@ private slots:
         Answer(*helper, {{"choice", "deny"}});
     }
 
+    void AnEditOfEveryOccurrenceSaysSo() {
+        QVERIFY(OpenChat());
+        const QJsonObject every{{"old_string", "one"},
+                                {"new_string", "two"},
+                                {"replace_all", true}};
+        const QJsonObject once{{"old_string", "one"}, {"new_string", "two"}};
+        const auto with = [](QJsonObject input) {
+            input.insert("file_path", "/work/p1/a.txt");
+            return input;
+        };
+        const QList<QPair<QJsonObject, bool>> cases{
+            {Request("Edit", with(every)), true},
+            {Request("Edit", with(once)), false},
+            {Request("MultiEdit", with({{"edits", QJsonArray{once, every}}})),
+             true}};
+        for (const auto& [request, replaceAll] : cases) {
+            const auto helper = OpenDialog(request);
+            QVERIFY(helper);
+            QCOMPARE(Backend_.Dialog().value("replaceAll").toBool(),
+                     replaceAll);
+            Answer(*helper, {{"choice", "deny"}});
+            QTRY_VERIFY_WITH_TIMEOUT(Backend_.Dialog().isEmpty(), TIMEOUT_MS);
+        }
+    }
+
+    // The diff of a Write is all additions, so the card says when a file goes.
+    void AWriteSaysWhenItReplacesAFile() {
+        QVERIFY(OpenChat());
+        QFile there(Path("there.txt"));
+        QVERIFY(there.open(QIODevice::WriteOnly));
+        there.close();
+        QVERIFY(QFile::link(Path("there.txt"), Path("link.txt")));
+        // {path, replacesFile, mayReplaceFile}
+        QList<std::tuple<QString, bool, bool>> cases{
+            {Path("there.txt"), true, false},
+            {Path("new.txt"), false, false},
+            // Not followed.
+            {Path("link.txt"), false, true},
+            {"relative.txt", false, true}};
+#ifdef Q_OS_DARWIN
+        // macOS would ask for access: the backend does not look.
+        cases.append({Path("home/Documents/a.txt"), false, true});
+#endif
+        for (const auto& [path, replaces, may] : cases) {
+            const auto helper = OpenDialog(
+                Request("Write", {{"file_path", path}, {"content", "x"}}));
+            QVERIFY(helper);
+            const QJsonObject card = Backend_.Dialog();
+            QVERIFY2(card.value("replacesFile").toBool() == replaces &&
+                         card.value("mayReplaceFile").toBool() == may,
+                     qUtf8Printable(path));
+            Answer(*helper, {{"choice", "deny"}});
+            QTRY_VERIFY_WITH_TIMEOUT(Backend_.Dialog().isEmpty(), TIMEOUT_MS);
+        }
+    }
+
     void AQuestionReturnsItsAnswers() {
         QVERIFY(OpenChat());
         const QJsonObject input{

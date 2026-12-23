@@ -68,6 +68,9 @@ int main(int argc, char** argv) {
         "paste-settle-ms",
         "Milliseconds between the last pasted picture and the text of a send.",
         "ms");
+    const QCommandLineOption arrivalSettleMs(
+        "arrival-settle-ms",
+        "Milliseconds before the second look for the record of a send.", "ms");
     const QCommandLineOption statusLineTimeoutMs(
         "status-line-timeout-ms",
         "Milliseconds a run of the status line command may take before it is "
@@ -130,6 +133,7 @@ int main(int argc, char** argv) {
                        acpTimeoutMs,
                        interruptGapMs,
                        pasteSettleMs,
+                       arrivalSettleMs,
                        statusLineTimeoutMs,
                        warmChatMs,
                        maxWarmChats});
@@ -201,6 +205,8 @@ int main(int argc, char** argv) {
         parser.value(acpTimeoutMs), options.Reading.Reader.Timeout);
     options.Reading.PasteSettle = roost::plugin::Milliseconds(
         parser.value(pasteSettleMs), options.Reading.PasteSettle);
+    options.Reading.ArrivalSettle = roost::plugin::Milliseconds(
+        parser.value(arrivalSettleMs), options.Reading.ArrivalSettle);
     options.Reading.WarmFor = roost::plugin::Milliseconds(
         parser.value(warmChatMs), options.Reading.WarmFor);
     if (parser.isSet(maxWarmChats)) {
