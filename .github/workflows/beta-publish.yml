@@ -56,7 +56,10 @@ jobs:
           echo "DMG=$name" >> "$GITHUB_ENV"
 
       # A re-run of an old run must not replace a newer beta with an older one:
-      # when the commit of the beta that is out is ahead of this one, stop.
+      # when the commit of the beta that is out is ahead of this one, stop. Nor
+      # does the version ever go back (beta.yml overtakes ci.yml on a commit, or
+      # waits for a runner while the next commit builds): a window that offers
+      # the newer version refuses an older one in its place.
       - name: Is this commit older than the beta that is out
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,6 +72,15 @@ jobs:
             if [ "$status" = behind ]; then
               echo "::notice::the beta that is out is newer than $GITHUB_SHA: nothing published"
               echo "STALE=true" >> "$GITHUB_ENV"
+            else
+              # The title is "roost v<version>"; a tag without a release has none.
+              out=$(gh api "repos/$REPO/releases?per_page=100" --jq '.[] | select(.tag_name == "beta" and (.draft | not)) | .name')
+              out=${out#roost v}
+              if [ -n "$out" ] && [ "$out" != "$VERSION" ] &&
+                [ "$(printf '%s\n' "$out" "$VERSION" | sort -V | tail -n 1)" = "$out" ]; then
+                echo "::notice::the beta that is out, $out, is newer than $VERSION: nothing published"
+                echo "STALE=true" >> "$GITHUB_ENV"
+              fi
             fi
           elif grep -q 'HTTP 404' "$err"; then
             echo "no beta yet"

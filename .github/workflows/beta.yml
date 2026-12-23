@@ -5,15 +5,15 @@ name: Beta
 #
 #   gh workflow run beta.yml -R zexUlt/roost
 #
-# ci.yml still publishes a beta after its checks on every trunk push. The one of
-# the same commit replaces this one; its stamp may be older, and the updater
-# then offers nothing.
+# ci.yml still publishes a beta after its checks on every trunk push, but never
+# one with an older version than the beta that is out (beta-publish.yml).
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Keep in step with ci.yml.
 env:
   QT_VERSION: 6.12.1
   ZIG_VERSION: 0.17.1
