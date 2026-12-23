@@ -272,7 +272,7 @@ for library in QtQuick/Controls/Fusion/libqtquickcontrols2fusionstyleplugin.so \
         fail "usr/qml/$library is missing"
 done
 for file in plugins/codex/plugin.json plugins/codex/backend/codex-adapter \
-    plugins/claude/backend/claude-adapter plugins/claude/claude-marketplace/.claude-plugin/marketplace.json plugins/claude/claude-marketplace/roost/hooks/hooks.json plugins/sessions/qml/RoostSessions/qmldir \
+    plugins/claude/backend/claude-adapter plugins/claude/claude-marketplace/.claude-plugin/marketplace.json plugins/claude/claude-marketplace/roost/hooks/hooks.json plugins/claude/claude-marketplace/roost/skills/show/SKILL.md plugins/sessions/qml/RoostSessions/qmldir \
     plugins/sessions/qml/RoostSessions/libsessions_qml.so plugins/claude/plugin.json \
     plugins/logs/plugin.json plugins/logs/qml/RoostLogs/qmldir \
     plugins/logs/qml/RoostLogs/liblogs_qml.so \
@@ -289,6 +289,8 @@ for file in plugins/codex/plugin.json plugins/codex/backend/codex-adapter \
     plugins/pulls/qml/RoostPulls/qmldir plugins/pulls/qml/RoostPulls/PullsPopup.qml plugins/pulls/qml/RoostPulls/PullsFeed.qml plugins/pulls/qml/RoostPulls/PullsButton.qml; do
     [ -e "$appdir/usr/lib/roost/$file" ] || fail "usr/lib/roost/$file is missing"
 done
+[ -x "$appdir/usr/lib/roost/plugins/claude/claude-marketplace/roost/bin/roost-show" ] ||
+    fail "roost-show of the claude plugin is missing or not executable"
 # linuxdeploy --library leaves a copy of each such module in usr/lib
 # (tools/package_linux.sh removes them): the window loads the one in the
 # plugin directory, and a second copy is a second library with its own state.

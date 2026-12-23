@@ -761,7 +761,8 @@ target_compile_definitions(chat_items_test PRIVATE
 roost_add_qt_test(session_files_test plugins/session_files_test.cpp
     claude_adapter_lib)
 target_compile_definitions(session_files_test PRIVATE
-    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    MARKETPLACE_DIR="${PROJECT_SOURCE_DIR}/plugins/claude/marketplace")
 
 # The commands of the Claude plugin: the adapter binary behind a fake `claude`,
 # and the manifest of the built plugin through the real roostd.
@@ -1703,8 +1704,20 @@ add_dependencies(chat_panel_test roostd fake_tui fixture_backend claude-adapter
     codex-adapter sessions_qml chat_qml logs_qml notifications-backend
     pulls-backend keepawake-backend)
 # The chat panel starts the thread of the colours of code (AsyncHighlighter,
-# QThread) at its first fence with a language; the jobs cross by Qt's queue.
-set_tests_properties(chat_panel_test PROPERTIES LABELS threads)
+# QThread) at its first fence with a language; the jobs cross by Qt's queue, and
+# pictures are decoded in Qt's reader thread. The whole binary takes over three
+# hours under TSan, so only the cases that use those threads carry `threads`.
+add_test(NAME chat_panel_test_threads
+    COMMAND chat_panel_test
+    TheCodeOfAFenceThatNamesALanguageIsColoured
+    ASelectionSurvivesTheColoursOfCodeComingInSomewhere
+    ABlockOpeningWhileTheMessageStreamsKeepsTheTextEditAndTheSelection
+    TheFeedShowsThePictureOfAUserMessage
+    TheBubbleOfAPictureFollowsThePicture
+    ABigPictureIsDecodedAtTheSizeItIsShown)
+set_tests_properties(chat_panel_test_threads PROPERTIES
+    ENVIRONMENT "${ROOST_TEST_ENVIRONMENT}"
+    LABELS threads)
 
 # The panel artifacts.view of the plugin artifacts: the real built plugin and
 # the real window with the sessions list beside the panel, against the real

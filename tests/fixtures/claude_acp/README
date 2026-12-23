@@ -84,3 +84,12 @@ its result (4-5), and the final text that names probe-report.md by its absolute
 path in a code span, `stop_reason` "end_turn" (6). It is read by
 session_files_test, which says where a case changes a record: there is no
 captured record of a subagent's reply or of a reply with another `cwd`.
+
+show_real.jsonl and show_subagent_real.jsonl are captured from real background
+sessions of Claude Code 2.1.355 (no adapter), anonymized: paths are
+/home/user/project, the branch is trunk, the ids are fresh, and the probe
+plugin `roost-probe` is renamed to `roost`. show_real holds the `Bash` call
+that shows two files and its result (0-1), then the `Skill` call of
+`roost:show` and a `Bash` call with one file, with their results (2-5), from two
+sessions. show_subagent_real holds the call of a subagent and its result. Both
+are read by session_files_test.

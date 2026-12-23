@@ -63,6 +63,18 @@ private:
                          __LINE__);
             return nullptr;
         }
+        // The program has read the answers to its queries: a key sent before
+        // that may come to it in one read with them, and fake_tui takes `k`
+        // only alone.
+        if (!QTest::qWaitFor(
+                [&] {
+                    return ScreenOf("terminal").contains("answers da1=1 cpr=1");
+                },
+                TIMEOUT_MS)) {
+            QTest::qFail(qPrintable(ScreenReport("terminal")), __FILE__,
+                         __LINE__);
+            return nullptr;
+        }
         terminal->forceActiveFocus();
         if (!QTest::qWaitFor([&] { return terminal->hasActiveFocus(); },
                              TIMEOUT_MS)) {
@@ -208,8 +220,9 @@ private slots:
         // send it at once, before or after the terminal took the flags, and
         // the bytes would come at either place of the later checks.
         QTest::keyPress(Window(), Qt::Key_K);
-        QTRY_VERIFY_WITH_TIMEOUT(ScreenOf("terminal").contains("kitty 7"),
-                                 TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(ScreenOf("terminal").contains("kitty 7"),
+                                  qPrintable(ScreenReport("terminal")),
+                                  TIMEOUT_MS);
         QTest::keyRelease(Window(), Qt::Key_K);
         ExpectInput(KITTY_RELEASE_OF_K, KITTY_RELEASE_OF_K_BYTES);
         int total = KITTY_RELEASE_OF_K_BYTES;
