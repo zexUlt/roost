@@ -8,11 +8,13 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
-// The files that a session produced in its working directory (design.md §7,
-// "Файлы сессии"): the paths that its tool calls and their results name,
-// kept if the file is there, under the cwd and not older than the record.
+// The files that a session produced (design.md §7, "Файлы сессии"): the paths
+// that its tool calls and their results name, kept if the file is there, under
+// the cwd and not older than the record, and what its replies to the person
+// name, in the cwd or not.
 namespace roost::claude {
 
 // The extensions of the files the session lists, lower case, no dot. The one
@@ -32,6 +34,32 @@ bool IsTranscriptId(const QString& text);
 // no transcript id.
 QString FindTranscriptFile(const QString& cwd, const QString& id, bool scan);
 
+// A mounted volume; not local is a network share and the like.
+struct Volume {
+    QString Path;
+    bool Local = true;
+};
+
+// The mount table, without asking any volume.
+// shortcut: macOS only; on Linux it is empty, so a file of a network mount out
+// of the cwd is read, and one of a dead mount holds up the list.
+std::vector<Volume> MountedVolumes();
+
+#ifdef Q_OS_DARWIN
+inline constexpr bool GUARDED_FOLDERS = true;
+#else
+inline constexpr bool GUARDED_FOLDERS = false;
+#endif
+
+// Reading `path` (absolute and clean) may make macOS ask the person for a
+// permission, or wait for a network: it is out of `cwd` and, with
+// `guardedFolders`, in ~/Desktop, ~/Documents, ~/Downloads, ~/Library,
+// /Volumes or /Network (in any case of letters), or the longest of `volumes`
+// that holds it is not local. No disk is touched.
+bool AsksPermission(const QString& path, const QString& home,
+                    const QString& cwd, const std::vector<Volume>& volumes,
+                    bool guardedFolders);
+
 struct SessionFile {
     QString Path;
     // Milliseconds since the epoch.
@@ -42,8 +70,8 @@ struct SessionFile {
     // For a file of the job folder of the session: its path inside it, else
     // empty.
     QString JobPath;
-    // What the session has for the person: a plan, or a file that a reply
-    // names (design.md §7, "Результаты").
+    // What the session has for the person: a plan, a file that a reply names
+    // or a picture of a folder it names (design.md §7, "Результаты").
     bool Result = false;
     bool operator==(const SessionFile&) const = default;
 };
@@ -60,6 +88,9 @@ public:
     // names ago (a `find` that lists thousands) is not listed until a record
     // names it again; the list starts over with a new transcript.
     static constexpr qsizetype MAX_CHECKED = 2'000;
+    // The pictures of all the named folders together, so that they leave room
+    // for the files the tools name.
+    static constexpr qsizetype MAX_FOLDER_PICTURES = 50;
 
     void Clear();
 
@@ -69,7 +100,8 @@ public:
     // a reply: a `text` block of an `assistant` record that is not a
     // subagent's and has a `stop_reason` other than "tool_use". Of its text,
     // without the fenced code blocks, a whole inline code span, the target of
-    // a link and a bare word outside such a span are names.
+    // a link and a bare word outside such a span are names. The strings of the
+    // input of `AskUserQuestion` (not a subagent's) are read the same way.
     void Feed(QByteArrayView line);
 
     // The named files that are there now: regular, under `cwd` after
@@ -77,7 +109,14 @@ public:
     // an mtime not earlier than the first record that names them. Newest
     // first, at most MAX_FILES, the results kept first. A name of a reply is
     // taken against the cwd of its record and then `cwd`, and its file may be
-    // as old as the first record fed. A Markdown file of `configDir`/plans (the
+    // as old as the first record fed. Such a file may lie out of `cwd`, unless
+    // a part of its canonical path starts with a dot (the pair
+    // `.claude/worktrees` of a worktree apart). A folder a reply names gives
+    // the pictures directly in it by the same rules, MAX_FOLDER_PICTURES of
+    // all folders, the folder named last and the newest first; `/`, the home,
+    // the cwd and `configDir` give none. No file out of `cwd` that
+    // AsksPermission is touched; `volumes` is MountedVolumes() unless a test
+    // gives its own. A Markdown file of `configDir`/plans (the
     // folder of plans of Claude Code, the same rules) is kept too, whatever
     // its place to the cwd, and is a Plan. Nothing else under `configDir` is
     // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude), but
@@ -91,9 +130,10 @@ public:
     // `cd sub &&`, a file copied with `cp -p` (old mtime), a path with a
     // space and a path built by another variable or `~user` are not found; the
     // list starts over with a new transcript.
-    std::vector<SessionFile> List(const QString& cwd,
-                                  const QString& configDir = {},
-                                  const QString& jobId = {}) const;
+    std::vector<SessionFile> List(
+        const QString& cwd, const QString& configDir = {},
+        const QString& jobId = {},
+        const std::optional<std::vector<Volume>>& volumes = {});
 
 private:
     // The time of the first record that names a path (the file is not older
@@ -109,6 +149,19 @@ private:
     // cap nor MAX_CHECKED drops them: {the path as written, the cwd of the
     // record} to the time of the last reply that has it. At most MAX_CHECKED.
     QHash<std::pair<QString, QString>, qint64> Replies_;
+    // The same for the names with no listed extension, the possible folders:
+    // apart, so that the other code spans of the replies drop no file.
+    QHash<std::pair<QString, QString>, qint64> Folders_;
+    // The pictures of a folder as last read, good while its mtime stays.
+    struct Listing {
+        qint64 Mtime = 0;
+        // The files looked at; not Whole if the budget ended the read.
+        qsizetype Looked = 0;
+        bool Whole = false;
+        QStringList Pictures;
+    };
+    // By canonical path; only the folders of the last List.
+    QHash<QString, Listing> Listings_;
     // The time of the first record fed that has one.
     qint64 Started_ = 0;
     // Calls of tools whose results only list paths (Read, Grep, Glob).

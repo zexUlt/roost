@@ -320,8 +320,9 @@ FocusScope {
     // The header and the key of the folder of a file: `plans` for the plans,
     // `job` (`job/<sub>`) for the job folder, which lies in
     // ~/.claude/jobs/<id>, a long path that tells nothing (`jobPath` is the
-    // path inside it). For the rest the folder relative to the cwd, the cwd itself under its own name, the
-    // home as "~" outside it. The backend sends canonical paths, so the cwd is
+    // path inside it). For the rest the folder relative to the cwd, the cwd
+    // itself under its own name, and "in <folder>" outside it (`outside`), the
+    // home as "~". The backend sends canonical paths, so the cwd is
     // taken canonical too.
     function placeOf(path, kind, jobPath) {
         if (kind === "plan") {
@@ -352,9 +353,12 @@ FocusScope {
             };
         }
         const home = ArtifactFiles.homePath();
+        const shown = home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/")) ? "~" + directory.slice(home.length) : directory;
+        // Without a cwd nothing is known to be outside it.
         return {
-            "group": home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/")) ? "~" + directory.slice(home.length) : directory,
-            "key": directory
+            "group": cwd !== "" ? "in " + shown : shown,
+            "key": directory,
+            "outside": cwd !== ""
         };
     }
 
@@ -384,6 +388,7 @@ FocusScope {
                 "size": Number(file.size ?? 0),
                 "time": shownTime(Number(file.mtime)),
                 "plan": file.kind === "plan",
+                "outside": place.outside === true,
                 "result": file.result === true
             });
         }
@@ -1209,6 +1214,8 @@ FocusScope {
                             // second line.
                             readonly property bool planResult: modelData.plan && root.tab === "results"
                             readonly property string title: planResult ? "Plan" : modelData.name
+                            // All files says the place in the header.
+                            readonly property string detail: planResult ? modelData.name : root.tab === "results" && modelData.outside ? modelData.group : ""
 
                             objectName: "artifactsRow"
                             width: ListView.view.width
@@ -1281,11 +1288,11 @@ FocusScope {
                                     Label {
                                         objectName: "artifactsDetail"
                                         Layout.fillWidth: true
-                                        visible: row.planResult
+                                        visible: row.detail !== ""
                                         elide: Text.ElideMiddle
                                         font: Roost.theme.metaFont
                                         color: Roost.theme.textSecondary
-                                        text: row.planResult ? row.modelData.name : ""
+                                        text: row.detail
                                     }
                                 }
 

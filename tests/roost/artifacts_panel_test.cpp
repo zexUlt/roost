@@ -1373,6 +1373,108 @@ private slots:
         QVERIFY(KeyboardIn() != "artifactsTab");
     }
 
+    // A file out of the cwd says its folder, under its name in Results (no
+    // groups there) and as the header in All files; it is read as any other,
+    // and so is a picture beside it.
+    void AFileOutOfTheCwdSaysWhereItIs() {
+        const QString folder = Dir_->filePath("home/work/ops-notes");
+        const QString report = folder + "/report.md";
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(SavePicture(Dir_->filePath("home/work/ops-notes/chart.png"), 48,
+                            30));
+        QVERIFY(WriteFile(report, "# Outside\n\n![run](chart.png)\n"));
+        const QJsonArray inside = Fixture({"b.md"});
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Boot(Files(
+            {Result(Entry(report, now)), Result(inside.at(0).toObject())}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names(), (QStringList{"report.md", "b.md"}),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows("artifactsDetail"),
+                                  (QStringList{"in ~/work/ops-notes"}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("artifactsMarkdown")
+                                     ->property("text")
+                                     .toString()
+                                     .contains("chart.png"),
+                                 TIMEOUT_MS);
+        ClickTab("all");
+        WaitGroups({"in ~/work/ops-notes", "work"});
+        QTRY_VERIFY_WITH_TIMEOUT(Rows("artifactsDetail").isEmpty(), TIMEOUT_MS);
+    }
+
+    void PicturesOfAFileOutOfTheCwd_data() {
+        QTest::addColumn<QString>("look");
+        QTest::newRow("light") << QString("light");
+        QTest::newRow("dark") << QString("dark");
+    }
+    void PicturesOfAFileOutOfTheCwd() {
+        QFETCH(QString, look);
+        std::optional<ScopedEnv> themeFile;
+        if (look == "dark") {
+            QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), DARK_THEME));
+            QVERIFY(WriteFile(Dir_->filePath("config/settings.json"),
+                              R"({"theme":"test"})"));
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        const QString folder = Dir_->filePath("home/work/ops-notes");
+        const QString chart = folder + "/chart.png";
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(SavePicture(Dir_->filePath("home/work/ops-notes/chart.png"),
+                            480, 300));
+        const QString report = folder + "/incident-report.md";
+        QVERIFY(WriteFile(report, "# Outside\n\n![run](chart.png)\n"));
+        const QString deep = Dir_->filePath(
+            "home/work/ops-notes/2026/december/nightly-backup/summary.md");
+        QVERIFY(WriteFile(deep, MARKDOWN));
+        QVERIFY(WriteFile(Work("b.md"), MARKDOWN));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Boot(
+            Files({Result(Entry(report, now)), Result(Entry(chart, now - 1000)),
+                   Result(Entry(deep, now - 2000)),
+                   Result(Entry(Work("b.md"), now - 3000))}));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Window()->resize(1040, 720);
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 4, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows("artifactsDetail").size(), 3,
+                                  TIMEOUT_MS);
+        const auto shot = [&](const QString& step) {
+            QTRY_VERIFY_WITH_TIMEOUT(
+                [&] {
+                    for (QQuickItem* icon : ItemsNamed("artifactsIcon")) {
+                        if (icon->isVisible() &&
+                            icon->property("status").toInt() != 1) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }(),
+                TIMEOUT_MS);
+            NextFrame();
+            NextFrame();
+            QVERIFY(SaveSnapshot(Window(), "outside-" + look + "-" + step));
+        };
+        shot("1-results");
+        ClickTab("all");
+        WaitGroups({"in ~/work/ops-notes",
+                    "in ~/work/ops-notes/2026/december/nightly-backup",
+                    "work"});
+        shot("2-all");
+        Window()->resize(int(SlotByInstance("list")->width() + 1 +
+                             Panel()->property("minimumWidth").toDouble()),
+                         Window()->height());
+        shot("3-all-least");
+        ClickTab("results");
+        shot("4-results-least");
+    }
+
     // Results is the tab of a panel with nothing kept: the files the backend
     // marks, newest first, with no groups and no filter.
     void ResultsIsTheDefault() {

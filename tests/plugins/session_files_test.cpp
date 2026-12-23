@@ -7,7 +7,9 @@
 // mtimes between the timestamps of a call and of its result. A case that the
 // real session has no record for says so and names the real record that it
 // changes. The plan cases use plan_mode_real.jsonl, a captured session too.
-// The cases of the results use reply_real.jsonl, also captured.
+// The cases of the results use reply_real.jsonl, also captured. The call of
+// AskUserQuestion is record 2 of question_rejected.jsonl, which capture.py
+// wrote after the live run of #374: not a captured record.
 
 #include <QDateTime>
 #include <QDir>
@@ -22,6 +24,9 @@
 
 #include <algorithm>
 #include <memory>
+
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "claude/backend/files_sessions.hpp"
 #include "claude/backend/session_files.hpp"
@@ -219,15 +224,60 @@ private:
         return names;
     }
 
+    // The paths, under the root of the test, of the files that are results.
+    QStringList InRoot(const std::vector<SessionFile>& list) const {
+        const qsizetype skip = QDir(Root_->path()).canonicalPath().size() + 1;
+        QStringList paths;
+        for (const SessionFile& file : list) {
+            if (file.Result) {
+                paths.append(file.Path.mid(skip));
+            }
+        }
+        paths.sort();
+        return paths;
+    }
+
+    // The session after its prompt, then a reply that says `text`.
+    std::vector<SessionFile> Replied(const QString& text,
+                                     const QString& config = {}) const {
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply(text));
+        return files.List(Cwd(), config);
+    }
+
+    // The mtime of a folder, set by hand: its own depends on the tick of the
+    // clock of the filesystem.
+    static void SetFolderTime(const QString& folder, qint64 seconds) {
+        const timespec times[2]{{seconds, 0}, {seconds, 0}};
+        QCOMPARE(::utimensat(AT_FDCWD, QFile::encodeName(folder).constData(),
+                             times, 0),
+                 0);
+    }
+
+    // The files of the list that are under `folder` of the root of the test.
+    qsizetype CountIn(const std::vector<SessionFile>& list,
+                      const QString& folder) const {
+        return InRoot(list).filter(folder + "/").size();
+    }
+
     std::unique_ptr<QTemporaryDir> Root_;
+    QByteArray Home_;
 
 private slots:
     void init() {
         Root_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Root_->isValid());
+        // A home of the test, for `~/`.
+        Home_ = qgetenv("HOME");
+        QVERIFY(QDir().mkpath(Root_->path() + "/home"));
+        qputenv("HOME", (Root_->path() + "/home").toUtf8());
     }
 
-    void cleanup() { qunsetenv("CLAUDE_CONFIG_DIR"); }
+    void cleanup() {
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        qputenv("HOME", Home_);
+    }
 
     // The whole real session: the CSV that a Bash command redirects to and its
     // result names, the copy, the Write of a document. icon.png, the source of
@@ -435,6 +485,307 @@ private slots:
         QCOMPARE(list.size(), SessionFiles::MAX_FILES);
         QCOMPARE(Results(list), (QStringList{"made.md"}));
         QVERIFY(list.back().Result);
+    }
+
+    // A folder named by a span, a link or an absolute or home word: the
+    // pictures directly in it, not older than the transcript. A relative bare
+    // word is no folder.
+    void AFolderOfAReplyGivesItsPicturesOnly() {
+        for (const char* name :
+             {"span/a.png", "span/b.SVG", "span/notes.md", "span/nested/c.png",
+              "link/d.jpg", "bare/e.gif", "word/f.png"}) {
+            Make(Cwd() + "/" + name, AfterStart(5000));
+        }
+        Make(Cwd() + "/span/old.png", AfterStart(-60'000));
+        Make(Root_->path() + "/home/shots/g.jpeg", AfterStart(5000));
+        QCOMPARE(InRoot(Replied(
+                     QStringLiteral(
+                         "`span/`, [shots](link), in %1/bare. And ~/shots, not "
+                         "word/")
+                         .arg(Cwd()))),
+                 (QStringList{"home/shots/g.jpeg", "project/bare/e.gif",
+                              "project/link/d.jpg", "project/span/a.png",
+                              "project/span/b.SVG"}));
+    }
+
+    // The lines of such a reply hold no listed extension.
+    void TheCwdTheHomeAndTheRootAreNoFolders() {
+        Make(Cwd() + "/a.png", AfterStart(5000));
+        Make(Root_->path() + "/home/b.png", AfterStart(5000));
+        Make(Config() + "/c.png", AfterStart(5000));
+        Make(Cwd() + "/shots/d.png", AfterStart(5000));
+        QCOMPARE(InRoot(Replied(
+                     QStringLiteral("`%1` `.` `~/` `~` `/` `%2` and `shots`")
+                         .arg(Cwd(), Config()),
+                     Config())),
+                 (QStringList{"project/shots/d.png"}));
+    }
+
+    void AFileOfAReplyOutOfTheCwdIsAResult() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        Make(Elsewhere() + "/report.md", AfterStart(5000));
+        Make(Elsewhere() + "/shots/a.png", AfterStart(5000));
+        QCOMPARE(
+            InRoot(Replied(
+                QStringLiteral("`%1/report.md` `%1/shots`").arg(Elsewhere()))),
+            (QStringList{"elsewhere/report.md", "elsewhere/shots/a.png"}));
+    }
+
+    // Out of the cwd the config dir and whatever is hidden stay closed, by the
+    // canonical path: a link does not open them.
+    void HiddenAndConfigFilesOutOfTheCwdStayClosed() {
+        for (const QString& path :
+             {Config() + "/secret.json", Config() + "/shots/a.png",
+              Elsewhere() + "/.ssh/key.txt", Elsewhere() + "/.aws/b.png",
+              Elsewhere() + "/.env.json"}) {
+            Make(path, AfterStart(5000));
+        }
+        QVERIFY(QFile::link(Config() + "/secret.json",
+                            Elsewhere() + "/config.json"));
+        QVERIFY(QFile::link(Elsewhere() + "/.ssh", Elsewhere() + "/keys"));
+        QVERIFY(QDir().mkpath(Elsewhere() + "/pictures"));
+        QVERIFY(QFile::link(Elsewhere() + "/.aws/b.png",
+                            Elsewhere() + "/pictures/b.png"));
+        const QString reply =
+            QStringLiteral(
+                "`%1/secret.json` `%1/shots` `%2/.ssh/key.txt` `%2/.aws` "
+                "`%2/.env.json` `%2/config.json` `%2/keys/key.txt` "
+                "`%2/pictures`")
+                .arg(Config(), Elsewhere());
+        QCOMPARE(InRoot(Replied(reply, Config())), QStringList{});
+    }
+
+    void AFileOutOfTheCwdThatOnlyAToolNamesIsNotListed() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        // Now: newer than the record of the call.
+        Make(Elsewhere() + "/made.md");
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(WithCommand(0, "cp " + Elsewhere() + "/made.md ."));
+        QVERIFY(files.List(Cwd()).empty());
+    }
+
+    // The question is for the person, though its message calls a tool.
+    void ANameInAQuestionIsAResult() {
+        Make(Cwd() + "/draft.md", AfterStart(5000));
+        Make(Elsewhere() + "/shots/a.png", AfterStart(5000));
+        QFile file(
+            QStringLiteral(FIXTURES_DIR "/claude_acp/question_rejected.jsonl"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray record = file.readAll().split('\n').at(1);
+        record.replace("Neutral question?",
+                       "Keep draft.md and " + Elsewhere().toUtf8() + "/shots?");
+        record.replace(
+            "2026-01-01T00:00:02.000Z",
+            AfterStart(1000).toUTC().toString(Qt::ISODateWithMs).toUtf8());
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(record);
+        QCOMPARE(InRoot(files.List(Cwd())),
+                 (QStringList{"elsewhere/shots/a.png", "project/draft.md"}));
+    }
+
+    // The pictures of a folder are newer than the files a tool, a reply and
+    // the plan name: they take MAX_FOLDER_PICTURES places and no more.
+    void ALargeFolderDoesNotPushOutNamedFiles() {
+        for (int i = 0; i < SessionFiles::MAX_FILES + 50; ++i) {
+            Make(Cwd() + QStringLiteral("/img/%1.png").arg(i),
+                 Time(2028).addSecs(i));
+        }
+        Make(Cwd() + "/made.md", AfterStart(5000));
+        Make(Cwd() + "/tool.md", AfterStart(5000));
+        Make(Plans() + "/plan-how-to-add-vectorized-cook.md", Time(2027));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("made.md and `img`"));
+        files.Feed(WithCommand(0, "touch tool.md"));
+        FeedPlan(files, Plans());
+        const std::vector<SessionFile> list = files.List(Cwd(), Config());
+        QVERIFY(std::ranges::any_of(list, &SessionFile::Plan));
+        QVERIFY(InRoot(list).contains("project/made.md"));
+        QVERIFY(Names(list).contains("tool.md"));
+        QCOMPARE(CountIn(list, "img"), SessionFiles::MAX_FOLDER_PICTURES);
+        // The newest ones.
+        QVERIFY(InRoot(list).contains("project/img/249.png"));
+        QVERIFY(!InRoot(list).contains("project/img/199.png"));
+    }
+
+    // The folder named last gives its pictures first, though they are older.
+    void TheFolderNamedLastComesFirst() {
+        const qsizetype half = SessionFiles::MAX_FOLDER_PICTURES - 10;
+        for (int i = 0; i < half; ++i) {
+            Make(Cwd() + QStringLiteral("/a/%1.png").arg(i), Time(2028));
+            Make(Cwd() + QStringLiteral("/b/%1.png").arg(i), Time(2027));
+        }
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("`a`"));
+        files.Feed(Reply(
+            "`b`", {{"timestamp",
+                     AfterStart(60'000).toUTC().toString(Qt::ISODateWithMs)}}));
+        const std::vector<SessionFile> list = files.List(Cwd());
+        QCOMPARE(CountIn(list, "b"), half);
+        QCOMPARE(CountIn(list, "a"), 10);
+    }
+
+    // A folder is read again only when its mtime changes, the files of it
+    // every time.
+    void AFolderIsReadAgainWhenItsMtimeChanges() {
+        const QString folder = Cwd() + "/shots";
+        Make(folder + "/a.png", AfterStart(5000));
+        SetFolderTime(folder, 1'000'000);
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("`shots`"));
+        QCOMPARE(InRoot(files.List(Cwd())),
+                 (QStringList{"project/shots/a.png"}));
+        Make(folder + "/b.png", AfterStart(5000));
+        Make(folder + "/a.png", AfterStart(9000));
+        SetFolderTime(folder, 1'000'000);
+        const std::vector<SessionFile> same = files.List(Cwd());
+        QCOMPARE(InRoot(same), (QStringList{"project/shots/a.png"}));
+        QCOMPARE(same.front().Mtime, AfterStart(9000).toMSecsSinceEpoch());
+        SetFolderTime(folder, 2'000'000);
+        QCOMPARE(InRoot(files.List(Cwd())),
+                 (QStringList{"project/shots/a.png", "project/shots/b.png"}));
+        // Cleared, nothing of the old read is left.
+        Make(folder + "/c.png", AfterStart(5000));
+        SetFolderTime(folder, 2'000'000);
+        files.Clear();
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("`shots`"));
+        QCOMPARE(InRoot(files.List(Cwd())).size(), 3);
+    }
+
+    // A closed folder is not walked: its files take nothing of the budget of
+    // the folder named before it.
+    void AClosedFolderIsNotWalked() {
+        Make(Cwd() + "/shots/a.png", AfterStart(5000));
+        for (int i = 0; i < SessionFiles::MAX_CHECKED; ++i) {
+            Make(Elsewhere() + QStringLiteral("/.cache/%1.txt").arg(i));
+        }
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("`shots`"));
+        files.Feed(Reply("`" + Elsewhere() + "/.cache`",
+                         {{"timestamp", AfterStart(60'000).toUTC().toString(
+                                            Qt::ISODateWithMs)}}));
+        QCOMPARE(InRoot(files.List(Cwd())),
+                 (QStringList{"project/shots/a.png"}));
+    }
+
+    // Of the hidden places out of the cwd only a worktree is open.
+    void AWorktreeOutOfTheCwdIsOpen() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        const QString trees = Elsewhere() + "/repo/.claude/worktrees";
+        for (const char* name :
+             {"w/a.md", "w/shots/b.png", "w/.env.json", "w/.git/c.md",
+              ".w/d.md", "e.md", "../f.md", "../agents/g.md"}) {
+            Make(trees + "/" + name, AfterStart(5000));
+        }
+        Make(Config() + "/.claude/worktrees/w/h.md", AfterStart(5000));
+        QString reply;
+        for (const char* name :
+             {"w/a.md", "w/shots", "w/.env.json", "w/.git/c.md", ".w/d.md",
+              "e.md", "../f.md", "../agents/g.md"}) {
+            reply += QStringLiteral("`%1/%2` ").arg(trees, name);
+        }
+        reply += "`" + Config() + "/.claude/worktrees/w/h.md`";
+        QCOMPARE(
+            InRoot(Replied(reply, Config())),
+            (QStringList{"elsewhere/repo/.claude/worktrees/w/a.md",
+                         "elsewhere/repo/.claude/worktrees/w/shots/b.png"}));
+    }
+
+    void APathThatAsksForAPermission_data() {
+        QTest::addColumn<QString>("path");
+        QTest::addColumn<QString>("cwd");
+        QTest::addColumn<bool>("folders");
+        QTest::addColumn<bool>("asks");
+        const auto row = [](const char* path, bool asks,
+                            const char* cwd = "/u/me/work",
+                            bool folders = true) {
+            QTest::addRow("%s in %s %d", path, cwd, folders)
+                << QString(path) << QString(cwd) << folders << asks;
+        };
+        row("/u/me/Desktop", true);
+        row("/u/me/Desktop/a.png", true);
+        row("/u/me/documents/a.png", true);
+        row("/U/ME/DOWNLOADS/a.png", true);
+        row("/u/me/Library/x/a.png", true);
+        row("/Volumes/disk/a.png", true);
+        row("/network/a.png", true);
+        row("/System/Volumes/Data/u/me/Desktop/a.png", true);
+        row("/u/me/Desktop-old/a.png", false);
+        row("/u/me/work/a.png", false);
+        row("/u/other/Desktop/a.png", false);
+        // In the cwd, though the cwd is in such a folder.
+        row("/u/me/Desktop/p/a.png", false, "/u/me/Desktop/p");
+        row("/u/me/Desktop/q/a.png", true, "/u/me/Desktop/p");
+        row("/u/me/Desktop/pp/a.png", true, "/u/me/Desktop/p");
+        // The longest volume that holds it decides.
+        row("/mnt/share/a.png", true);
+        row("/MNT/SHARE/a.png", true);
+        row("/mnt/share/disk/a.png", false);
+        row("/mnt/shared/a.png", false);
+        row("/mnt/share/a.png", false, "/mnt/share");
+        row("/mnt/share/a.png", true, "/u/me/work", false);
+        row("/u/me/Desktop/a.png", false, "/u/me/work", false);
+    }
+    void APathThatAsksForAPermission() {
+        QFETCH(QString, path);
+        QFETCH(QString, cwd);
+        QFETCH(bool, folders);
+        QFETCH(bool, asks);
+        const std::vector<Volume> volumes{
+            {"/", true}, {"/mnt/share", false}, {"/mnt/share/disk", true}};
+        QCOMPARE(AsksPermission(path, "/u/me", cwd, volumes, folders), asks);
+    }
+
+    // Out of the cwd a volume that is not local is not read, by the name a
+    // reply or a tool gives or by where a link leads.
+    void AShareOutOfTheCwdIsNotRead() {
+        const QString share = Elsewhere() + "/share";
+        for (const char* name : {"a.md", "b.md", "shots/c.png"}) {
+            Make(share + "/" + name);
+        }
+        QVERIFY(QDir().mkpath(Cwd()));
+        QVERIFY(QFile::link(share + "/a.md", Cwd() + "/link.md"));
+        QVERIFY(QFile::link(share + "/shots", Cwd() + "/linked"));
+        QVERIFY(QDir().mkpath(Elsewhere() + "/pictures"));
+        QVERIFY(QFile::link(share + "/shots/c.png",
+                            Elsewhere() + "/pictures/c.png"));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(
+            Reply(QStringLiteral("`%1/a.md` `%1/shots` `link.md` `linked` `%2`")
+                      .arg(share, Elsewhere() + "/pictures")));
+        files.Feed(WithCommand(0, "cat " + share + "/b.md"));
+        const std::vector<Volume> volumes{
+            {"/", true}, {QDir(share).canonicalPath(), false}, {share, false}};
+        QVERIFY(files.List(Cwd(), {}, {}, volumes).empty());
+        QCOMPARE(files.List(Cwd(), {}, {}, std::vector<Volume>{}).size(), 2);
+        // A session on the share lists its own files.
+        QCOMPARE(files.List(share, {}, {}, volumes).size(), 3);
+    }
+
+    // ~/Desktop and the like are read only for a session that works there.
+    void AGuardedFolderOutOfTheCwdIsNotRead() {
+        if (!GUARDED_FOLDERS) {
+            QSKIP("macOS asks for no permission here");
+        }
+        const QString desktop = Root_->path() + "/home/Desktop";
+        Make(desktop + "/a.md");
+        Make(desktop + "/shots/b.png");
+        QVERIFY(QDir().mkpath(Cwd()));
+        QVERIFY(QFile::link(desktop + "/a.md", Cwd() + "/link.md"));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(
+            Reply("`~/Desktop/a.md` `~/Desktop/shots` `link.md` "
+                  "`~/x/../Desktop/a.md`"));
+        QVERIFY(files.List(Cwd()).empty());
+        QCOMPARE(files.List(desktop).size(), 2);
     }
 
     // The CSV is written between the call (0) and its result (1), so the
