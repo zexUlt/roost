@@ -1777,7 +1777,8 @@ add_dependencies(logs_test roostd)
 # The `session` property of TerminalItem: the item opens, draws and feeds a
 # session of the real roostd by itself.
 roost_add_qt_test(terminal_item_session_test qml_api/terminal_item_session_test.cpp
-    roost_qml_api roost_qml_apiplugin roost_test_terminal_helpers Qt6::Qml Qt6::Quick)
+    roost_qml_api roost_qml_apiplugin roost_test_helpers roost_test_terminal_helpers
+    Qt6::Qml Qt6::Quick)
 target_compile_definitions(terminal_item_session_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"

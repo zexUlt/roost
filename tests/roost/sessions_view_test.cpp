@@ -1541,6 +1541,21 @@ private slots:
         QVERIFY2(text + 12 > theme->rowHeight(),
                  qPrintable(QString::number(text)));
 
+        // A row has its height as soon as it is made: made again and read with
+        // no frame in between. The list makes at once only the rows in view, so
+        // the window gets the height for all of them first.
+        const auto content = [&] {
+            return ListView()->property("contentHeight").toReal();
+        };
+        const qreal chrome = Window()->height() - ListView()->height();
+        Window()->setHeight(static_cast<int>(chrome + content()) + 1);
+        QTRY_VERIFY_WITH_TIMEOUT(ListView()->height() >= content(), TIMEOUT_MS);
+        const QVariant model = ListView()->property("model");
+        ListView()->setProperty("model", QVariant());
+        QTRY_VERIFY_WITH_TIMEOUT(ViewItem(0) == nullptr, TIMEOUT_MS);
+        ListView()->setProperty("model", model);
+        QVERIFY(QMetaObject::invokeMethod(ListView(), "forceLayout"));
+
         for (int row = 0; row < rows; ++row) {
             QQuickItem* item = ViewItem(row);
             QVERIFY(item != nullptr);

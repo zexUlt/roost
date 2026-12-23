@@ -24,6 +24,7 @@
 #include "api/api.hpp"
 #include "helpers/channels_left.hpp"
 #include "helpers/roostd_process.hpp"
+#include "helpers/window_teardown.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "qml_api/terminal_item.hpp"
 #include "terminal/renderer.hpp"
@@ -222,6 +223,8 @@ private:
         if (Page_) {
             Page_->setParentItem(nullptr);
         }
+        // Without this ~QQuickWindow may wait forever for its render thread.
+        roost::testing::QuiesceWindow(Window_.get());
         Window_.reset();
         Item_ = nullptr;
         Page_.reset();
