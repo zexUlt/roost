@@ -313,6 +313,10 @@ struct ChatSessions::Chat {
     QElapsedTimer LastEnd;
     qint64 LastMilliseconds = 0;
     std::vector<Reply> Waiters;
+    // Not 0: a warm chat that grew a lot is being opened. The reads to land
+    // before the waiters are answered; until then no event goes, the answer
+    // has it all.
+    int CatchUp = 0;
     QJsonObject LastStatus;
     // The card of the hook's request that waits for the person. `Seen`: the
     // listing has shown the dialog open since, so that its end is told by the
@@ -626,7 +630,7 @@ void ChatSessions::PublishEvent(Chat& chat, const QString& kind,
                                 QJsonObject payload) {
     // A warm chat has no client: its changes are in the list, and the open
     // that wakes it answers with them.
-    if (chat.Opens == 0) {
+    if (chat.Opens == 0 || chat.CatchUp > 0) {
         return;
     }
     payload.insert(Key("rev"), static_cast<qint64>(++chat.Rev));
@@ -760,6 +764,7 @@ void ChatSessions::SetProblem(Chat& chat, const QString& problem) {
 }
 
 void ChatSessions::AnswerWaiters(Chat& chat) {
+    chat.CatchUp = 0;
     std::vector<Reply> waiters = std::exchange(chat.Waiters, {});
     for (Reply& reply : waiters) {
         reply(OpenResult(chat));
@@ -893,6 +898,10 @@ void ChatSessions::ScheduleRead(Chat& chat, bool immediately) {
     if (!immediately) {
         wait = std::max<qint64>(wait, MIN_READ_PAUSE.count());
     }
+    // An open waits for this read: no pause.
+    if (chat.CatchUp > 0) {
+        wait = 0;
+    }
     chat.Timer.start(std::chrono::milliseconds(wait));
 }
 
@@ -955,7 +964,13 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
         case AcpRead::EKind::Retry:
             break;
     }
-    AnswerWaiters(chat);
+    // The read that was going at the open may have started before the growth.
+    // A read over the line limit has no next one.
+    if (chat.CatchUp > 1 && !chat.TooLarge) {
+        --chat.CatchUp;
+    } else {
+        AnswerWaiters(chat);
+    }
     if (chat.Dirty) {
         ScheduleRead(chat, false);
     }
@@ -1079,6 +1094,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found,
         ++chat.Generation;
         chat.Reading = false;
         chat.Dirty = false;
+        chat.CatchUp = std::min(chat.CatchUp, 1);
         chat.Timer.stop();
         chat.Path.clear();
         chat.Queued = {};
@@ -1255,15 +1271,6 @@ void ChatSessions::Open(const QString& id, Reply reply) {
             QStringLiteral("session %1 is not in the listing").arg(id)));
         return;
     }
-    if (const auto it = Chats_.find(id); it != Chats_.end() &&
-                                         it->second->Opens == 0 &&
-                                         GrewTooMuch(*it->second)) {
-        // The catch-up would publish more than a cold open answers with: the
-        // warm state goes, and the adapter stays for the open.
-        std::erase(Warm_, id);
-        Reader_.Forget(it->second->TranscriptId);
-        Chats_.erase(it);
-    }
     std::unique_ptr<Chat>& slot = Chats_[id];
     if (!slot) {
         slot = std::make_unique<Chat>();
@@ -1300,6 +1307,11 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         warm.LastStatus = {};
         MakeStatusLine(warm);
         ApplyListing(warm, found, Applied_);
+        // Events of a catch-up this big would be more than the answer: the
+        // open waits for the read.
+        if (Ready() && IsTranscriptId(warm.TranscriptId) && GrewTooMuch(warm)) {
+            warm.CatchUp = warm.Reading ? 2 : 1;
+        }
         ++warm.Opens;
         SyncWatcher();
         ScheduleRead(warm, true);
@@ -1315,7 +1327,8 @@ void ChatSessions::Open(const QString& id, Reply reply) {
     }
     Chat& chat = *slot;
     AdoptHeld(chat);
-    if (!Ready() || chat.Loaded || !IsTranscriptId(chat.TranscriptId)) {
+    if (!Ready() || (chat.Loaded && chat.CatchUp == 0) ||
+        !IsTranscriptId(chat.TranscriptId)) {
         reply(OpenResult(chat));
         return;
     }

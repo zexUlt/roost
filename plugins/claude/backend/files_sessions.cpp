@@ -40,10 +40,18 @@ struct FilesSessions::Entry {
     // A burst of writes is one check, of this session only; it runs at most
     // DEBOUNCE_MS after the first change, however many come after.
     QTimer Debounce;
+    // A closed session goes when this runs out.
+    QTimer Expire;
 };
 
-FilesSessions::FilesSessions(Publish publish, QObject* parent)
-    : QObject(parent), Publish_(std::move(publish)) {
+FilesSessions::FilesSessions(Publish publish, std::size_t maxWarm,
+                             std::chrono::milliseconds warmFor, QObject* parent)
+    : QObject(parent),
+      Publish_(std::move(publish)),
+      // A child, so that moveToThread takes it along.
+      Watcher_(this),
+      MaxWarm_(maxWarm),
+      WarmFor_(warmFor) {
     const auto changed = [this](const QString& path) { OnChanged(path); };
     connect(&Watcher_, &QFileSystemWatcher::fileChanged, this, changed);
     connect(&Watcher_, &QFileSystemWatcher::directoryChanged, this, changed);
@@ -136,6 +144,9 @@ void FilesSessions::SyncWatcher() {
     QSet<QString> wanted;
     const QString projects = ConfigDirectory() + QStringLiteral("/projects");
     for (const auto& [id, entry] : Entries_) {
+        if (entry->Opens == 0) {
+            continue;
+        }
         QSet<QString> own;
         if (entry->Path.isEmpty()) {
             // Not above projects/: the folder of the config dir holds more
@@ -181,6 +192,7 @@ void FilesSessions::OnListing(const std::vector<Session>& sessions) {
     for (auto it = Entries_.begin(); it != Entries_.end();) {
         const auto found = std::ranges::find(Listing_, it->first, &Session::Id);
         if (found == Listing_.end()) {
+            std::erase(Warm_, it->first);
             it = Entries_.erase(it);
             continue;
         }
@@ -195,7 +207,9 @@ void FilesSessions::OnListing(const std::vector<Session>& sessions) {
             entry.Main = {};
             entry.Subagents.clear();
         }
-        Refresh(entry, true);
+        if (entry.Opens > 0) {
+            Refresh(entry, true);
+        }
         ++it;
     }
     SyncWatcher();
@@ -222,23 +236,53 @@ plugin::jsonrpc::Result FilesSessions::Open(const QString& id) {
             // A file that was replaced is no longer watched by its name.
             SyncWatcher();
         });
+        slot->Expire.setSingleShot(true);
+        // Queued: the entry, with this timer, goes in Drop. A close between
+        // the two starts the timer again.
+        connect(
+            &entry->Expire, &QTimer::timeout, this,
+            [this, id] {
+                const auto it = Entries_.find(id);
+                if (it != Entries_.end() && it->second->Opens == 0 &&
+                    !it->second->Expire.isActive()) {
+                    Drop(id);
+                }
+            },
+            Qt::QueuedConnection);
+    }
+    if (slot->Opens++ == 0) {
+        // A new one, or a closed one that reads only what was added since.
+        slot->Expire.stop();
+        std::erase(Warm_, id);
         Refresh(*slot, false);
         SyncWatcher();
     }
-    ++slot->Opens;
     return slot->Last;
 }
 
 bool FilesSessions::Close(const QString& id) {
     const auto it = Entries_.find(id);
-    if (it == Entries_.end()) {
+    if (it == Entries_.end() || it->second->Opens == 0) {
         return false;
     }
-    if (--it->second->Opens <= 0) {
-        Entries_.erase(it);
-        SyncWatcher();
+    Entry& entry = *it->second;
+    if (--entry.Opens > 0) {
+        return true;
     }
+    entry.Debounce.stop();
+    entry.Watched.clear();
+    entry.Expire.start(WarmFor_);
+    Warm_.push_back(id);
+    while (Warm_.size() > MaxWarm_) {
+        Drop(Warm_.front());
+    }
+    SyncWatcher();
     return true;
+}
+
+void FilesSessions::Drop(QString id) {
+    std::erase(Warm_, id);
+    Entries_.erase(id);
 }
 
 }  // namespace roost::claude
