@@ -208,6 +208,30 @@ private slots:
                  QByteArray("{\"s\":2}"));
     }
 
+    // The unsent messages of the chats are in the document of the plugin chat:
+    // they are not settings.
+    void TheDraftsOfTheChatsDoNotGoIn() {
+        Write(Dir_.filePath("config/chat.json"),
+              R"({"settings":{"openInChat":true},)"
+              R"("drafts":{"claude\nid":{"text":"my secret draft"}}})");
+        BugReportRequest request = Request();
+        request.IncludeSettings = true;
+        auto zip = CreateBugReport(request);
+        QVERIFY2(zip.has_value(), qPrintable(zip ? QString() : zip.error()));
+        QByteArray chat = Content(*zip, "settings/chat.json");
+        QVERIFY(chat.contains("openInChat"));
+        QVERIFY(!chat.contains("secret"));
+        QVERIFY(!chat.contains("drafts"));
+
+        // A broken document may hold them too.
+        Write(Dir_.filePath("config/chat.json"),
+              R"({"drafts":{"x":{"text":"my secret draft")");
+        zip = CreateBugReport(request);
+        QVERIFY2(zip.has_value(), qPrintable(zip ? QString() : zip.error()));
+        chat = Content(*zip, "settings/chat.json");
+        QVERIFY(!chat.contains("secret"));
+    }
+
     void ASettingsFlagWithoutAConfigDirectoryIsFine() {
         BugReportRequest request = Request();
         request.IncludeSettings = true;
