@@ -5,7 +5,7 @@
 #   2. macdeployqt copies the Qt frameworks and plugins into roost.app and
 #      the QML modules the window and the plugins import into
 #      Contents/Resources/qml
-#   3. ad-hoc codesign with the hardened runtime and the entitlements, inside out
+#   3. codesign (ad hoc, or ROOST_SIGN_IDENTITY) with the hardened runtime and the entitlements, inside out
 #   4. hdiutil: roost.app, a link to /Applications and the licences
 #
 # `macdeployqt` and `qmake` come from the PATH: the Qt the build was configured
@@ -14,6 +14,10 @@
 # and the .dmg.
 #
 # Usage: tools/package_macos.sh <build dir> <out dir>
+#
+# ROOST_SIGN_IDENTITY is what `codesign --sign` takes; unset or `-` is ad hoc (a
+# local build, a run of a fork). CI passes the identity of the
+# roost certificate, whose keychain tools/macos_signing.sh makes.
 set -euo pipefail
 
 build=${1:?usage: tools/package_macos.sh <build dir> <out dir>}
@@ -103,11 +107,13 @@ done < <(find "$app" -type f -print0)
 # Inside out: a signature of a container covers what is in it, so each part is
 # signed before what holds it. Loose code first (plugins, helpers), then the
 # frameworks, then the app. --force replaces the signatures that macdeployqt or
-# install_name_tool left invalid; there is no identity ("-" is ad hoc), so
-# this is not a Developer ID signature and Gatekeeper still asks.
+# install_name_tool left invalid. Neither ad hoc nor the self-signed
+# certificate of roost is a Developer ID, so Gatekeeper still asks. The
+# certificate makes the designated requirement name it instead of the hash of
+# one build, so macOS keeps the permissions a user gave across updates.
 #
 # The hardened runtime (--options runtime) makes dyld refuse a library of
-# another Team ID than the process, and an ad-hoc signature has none: without
+# another Team ID than the process, and neither signature has one: without
 # com.apple.security.cs.disable-library-validation the window and roostd would
 # not load the Qt frameworks of their own bundle, let alone a plugin. The
 # entitlements (packaging/macos/roost.entitlements) go on every executable of
@@ -116,7 +122,7 @@ done < <(find "$app" -type f -print0)
 echo "== codesign"
 entitlements=$root/packaging/macos/roost.entitlements
 sign() {
-    codesign --force --sign - --timestamp=none --options runtime "$@" 2>&1 | { grep -v "replacing existing signature" || true; }
+    codesign --force --sign "${ROOST_SIGN_IDENTITY:--}" --timestamp=none --options runtime "$@" 2>&1 | { grep -v "replacing existing signature" || true; }
 }
 while IFS= read -r -d '' file; do
     # Code inside a framework is signed with the framework.

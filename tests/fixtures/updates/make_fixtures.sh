@@ -31,8 +31,9 @@ digest=$(shasum -a 256 "$scratch/asset.bin" | cut -d' ' -f1)
 # The macOS package of the install test: a .dmg with a roost.app that is as
 # much of a bundle as the installer looks at (Info.plist with the version, the
 # window and the daemon executables) and a file that says it is the new one.
-# It is signed ad hoc, as tools/package_macos.sh signs the release (the daemon
-# first, then the bundle): the installer verifies the signature of the copy.
+# It is signed ad hoc, in the order of tools/package_macos.sh (the daemon
+# first, then the bundle): the installer verifies the signature of the copy,
+# whoever signed it.
 # Needs hdiutil and codesign: run this script on a Mac.
 #   make_dmg <name> <short version> <more plist keys>
 make_dmg() {
