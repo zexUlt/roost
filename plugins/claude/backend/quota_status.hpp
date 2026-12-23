@@ -89,6 +89,9 @@ public:
     // with it: no restart now, but the backoff goes on, so that a reader that
     // crashes in a loop does not start `claude` each time at once.
     void Lost();
+    // No chat is open: the process goes and nothing is asked until Begin. The
+    // last limits and the backoff stay.
+    void Release();
     // Starts the adapter, after the wait of the backoff if there was a
     // failure; nothing if it runs, or has none of the capability.
     void Begin();
@@ -138,6 +141,8 @@ private:
     // The adapter advertised no `quota`: it is not started until Stop.
     bool Disabled_ = false;
     bool StatusWanted_ = true;
+    // Inside Release: Reset keeps the limits.
+    bool Releasing_ = false;
     // The Info lines are once for a process of the adapter (Reset).
     bool LoggedNoWindows_ = false;
     bool LoggedFailed_ = false;

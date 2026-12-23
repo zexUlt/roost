@@ -307,12 +307,18 @@ struct ChatSessions::Chat {
     QTimer Expire;
     // Counts the closes to warm: a queued drop is of the one that queued it.
     quint64 WarmEpoch = 0;
-    // The size of the file when the chat went warm.
-    qint64 SizeAtWarm = 0;
+    // The size of the file at the start of the going read, and of the last
+    // one that landed in the list.
+    qint64 ReadSize = 0;
+    qint64 ListSize = 0;
     QElapsedTimer ReadStarted;
     QElapsedTimer LastEnd;
     qint64 LastMilliseconds = 0;
     std::vector<Reply> Waiters;
+    // Not 0: a warm chat that grew a lot is being opened. The reads to land
+    // before the waiters are answered; until then no event goes, the answer
+    // has it all.
+    int CatchUp = 0;
     QJsonObject LastStatus;
     // The card of the hook's request that waits for the person. `Seen`: the
     // listing has shown the dialog open since, so that its end is told by the
@@ -626,7 +632,7 @@ void ChatSessions::PublishEvent(Chat& chat, const QString& kind,
                                 QJsonObject payload) {
     // A warm chat has no client: its changes are in the list, and the open
     // that wakes it answers with them.
-    if (chat.Opens == 0) {
+    if (chat.Opens == 0 || chat.CatchUp > 0) {
         return;
     }
     payload.insert(Key("rev"), static_cast<qint64>(++chat.Rev));
@@ -760,6 +766,7 @@ void ChatSessions::SetProblem(Chat& chat, const QString& problem) {
 }
 
 void ChatSessions::AnswerWaiters(Chat& chat) {
+    chat.CatchUp = 0;
     std::vector<Reply> waiters = std::exchange(chat.Waiters, {});
     for (Reply& reply : waiters) {
         reply(OpenResult(chat));
@@ -893,6 +900,10 @@ void ChatSessions::ScheduleRead(Chat& chat, bool immediately) {
     if (!immediately) {
         wait = std::max<qint64>(wait, MIN_READ_PAUSE.count());
     }
+    // An open waits for this read: no pause.
+    if (chat.CatchUp > 0) {
+        wait = 0;
+    }
     chat.Timer.start(std::chrono::milliseconds(wait));
 }
 
@@ -903,6 +914,7 @@ void ChatSessions::StartRead(Chat& chat) {
     chat.Reading = true;
     chat.Dirty = false;
     chat.ReadStarted.start();
+    chat.ReadSize = chat.Path.isEmpty() ? 0 : QFileInfo(chat.Path).size();
     const QString id = chat.Id;
     const quint64 generation = chat.Generation;
     Reader_.Read(
@@ -931,6 +943,7 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
         case AcpRead::EKind::Updates:
             chat.NoFile = false;
             ApplyRead(chat, read);
+            chat.ListSize = chat.ReadSize;
             SetProblem(chat, {});
             PublishStatus(chat);
             break;
@@ -939,6 +952,7 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
             chat.NoFile = true;
             AcpRead empty;
             ApplyRead(chat, empty);
+            chat.ListSize = 0;
             SetProblem(chat, {});
             PublishStatus(chat);
             break;
@@ -955,7 +969,13 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
         case AcpRead::EKind::Retry:
             break;
     }
-    AnswerWaiters(chat);
+    // The read that was going at the open may have started before the growth.
+    // A read over the line limit has no next one.
+    if (chat.CatchUp > 1 && !chat.TooLarge) {
+        --chat.CatchUp;
+    } else {
+        AnswerWaiters(chat);
+    }
     if (chat.Dirty) {
         ScheduleRead(chat, false);
     }
@@ -1079,9 +1099,11 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found,
         ++chat.Generation;
         chat.Reading = false;
         chat.Dirty = false;
+        chat.CatchUp = std::min(chat.CatchUp, 1);
         chat.Timer.stop();
         chat.Path.clear();
         chat.Queued = {};
+        chat.ListSize = 0;
         chat.HookWindow.reset();
         chat.HookModel.clear();
         chat.Inode = 0;
@@ -1255,15 +1277,6 @@ void ChatSessions::Open(const QString& id, Reply reply) {
             QStringLiteral("session %1 is not in the listing").arg(id)));
         return;
     }
-    if (const auto it = Chats_.find(id); it != Chats_.end() &&
-                                         it->second->Opens == 0 &&
-                                         GrewTooMuch(*it->second)) {
-        // The catch-up would publish more than a cold open answers with: the
-        // warm state goes, and the adapter stays for the open.
-        std::erase(Warm_, id);
-        Reader_.Forget(it->second->TranscriptId);
-        Chats_.erase(it);
-    }
     std::unique_ptr<Chat>& slot = Chats_[id];
     if (!slot) {
         slot = std::make_unique<Chat>();
@@ -1300,7 +1313,15 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         warm.LastStatus = {};
         MakeStatusLine(warm);
         ApplyListing(warm, found, Applied_);
+        // Events of a catch-up this big would be more than the answer: the
+        // open waits for the read.
+        if (Ready() && IsTranscriptId(warm.TranscriptId) && GrewTooMuch(warm)) {
+            warm.CatchUp = warm.Reading ? 2 : 1;
+        }
         ++warm.Opens;
+        // The limits stopped with the last close; the status line was fed
+        // before the count.
+        SyncQuota();
         SyncWatcher();
         ScheduleRead(warm, true);
     } else {
@@ -1315,7 +1336,8 @@ void ChatSessions::Open(const QString& id, Reply reply) {
     }
     Chat& chat = *slot;
     AdoptHeld(chat);
-    if (!Ready() || chat.Loaded || !IsTranscriptId(chat.TranscriptId)) {
+    if (!Ready() || (chat.Loaded && chat.CatchUp == 0) ||
+        !IsTranscriptId(chat.TranscriptId)) {
         reply(OpenResult(chat));
         return;
     }
@@ -1343,14 +1365,21 @@ void ChatSessions::MakeStatusLine(Chat& chat) {
     });
 }
 
-// The second adapter runs only for a status line or for the commands of a chat:
-// with neither, no second adapter and no `claude` of its own.
+// The second adapter runs only for a status line or for the commands of a chat,
+// and only while a chat is open: else no second adapter and no `claude` of its
+// own.
 void ChatSessions::SyncQuota() {
+    bool open = false;
     bool wanted = false;
     bool line = false;
     for (const auto& [id, chat] : Chats_) {
+        open = open || chat->Opens > 0;
         line = line || chat->LineConfigured;
         wanted = wanted || chat->LineConfigured || chat->CommandsAsked;
+    }
+    if (!open) {
+        Quota_.Release();
+        return;
     }
     Quota_.SetStatusWanted(line);
     if (!wanted) {
@@ -1418,7 +1447,6 @@ void ChatSessions::MakeWarm(Chat& chat) {
     chat.Line.reset();
     chat.LastStatus = {};
     ++chat.WarmEpoch;
-    chat.SizeAtWarm = chat.Path.isEmpty() ? 0 : QFileInfo(chat.Path).size();
     Warm_.push_back(chat.Id);
     chat.Expire.start(Options_.WarmFor);
     SyncWatcher();
@@ -1428,13 +1456,12 @@ void ChatSessions::MakeWarm(Chat& chat) {
     SyncQuota();
 }
 
-// shortcut: the size is what the file has now against what it had at the close;
-// a change that the last read did not see is not counted. Enough for a bound.
+// shortcut: sizes, not what is in them: a rewrite that grows little is not
+// counted. Enough for a bound.
 bool ChatSessions::GrewTooMuch(Chat& chat) {
     FindTranscript(chat);
     return !chat.Path.isEmpty() &&
-           QFileInfo(chat.Path).size() - chat.SizeAtWarm >
-               MAX_WARM_GROWTH_BYTES;
+           QFileInfo(chat.Path).size() - chat.ListSize > MAX_WARM_GROWTH_BYTES;
 }
 
 void ChatSessions::DropWarm(QString id, std::optional<quint64> epoch) {

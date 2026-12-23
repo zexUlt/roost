@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QThread>
 #include <QUrl>
 
 #include <algorithm>
@@ -716,7 +717,8 @@ void ReadNewLines(const QString& path, TailState& state,
     bool skipping = false;
     std::int64_t partial = 0;
     std::int64_t consumed = 0;
-    for (;;) {
+    // The backend that ends does not wait for the rest of a long read.
+    while (!QThread::currentThread()->isInterruptionRequested()) {
         const QByteArray chunk = file.read(CHUNK_BYTES);
         if (chunk.isEmpty()) {
             break;
