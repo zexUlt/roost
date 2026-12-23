@@ -7,6 +7,7 @@
 // mtimes between the timestamps of a call and of its result. A case that the
 // real session has no record for says so and names the real record that it
 // changes. The plan cases use plan_mode_real.jsonl, a captured session too.
+// The cases of the results use reply_real.jsonl, also captured.
 
 #include <QDateTime>
 #include <QDir>
@@ -154,6 +155,61 @@ private:
         }
     }
 
+    // The records of reply_real.jsonl, with the cwd of the test: the prompt
+    // (0), a text in the message of a Write (1), the Write of probe-report.md
+    // and its result (2-3), the Write of probe-notes.md and its result (4-5),
+    // the final text that names probe-report.md (6).
+    QList<QByteArray> ReplyLines() const {
+        QFile file(QStringLiteral(FIXTURES_DIR "/claude_acp/reply_real.jsonl"));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QByteArray text = file.readAll();
+        text.replace("/home/user/project", Cwd().toUtf8());
+        QList<QByteArray> lines = text.split('\n');
+        lines.removeAll({});
+        return lines;
+    }
+
+    // Records first..last of reply_real.jsonl.
+    void FeedReply(SessionFiles& files, int first, int last) const {
+        const QList<QByteArray> lines = ReplyLines();
+        QVERIFY(lines.size() == 7);
+        for (int i = first; i <= last; ++i) {
+            files.Feed(lines.at(i));
+        }
+    }
+
+    // The time `ms` after the first record of reply_real.jsonl.
+    QDateTime AfterStart(qint64 ms) const {
+        return StampOf(ReplyLines().first()).addMSecs(ms);
+    }
+
+    // The final text of reply_real.jsonl (record 6) saying `text`, with
+    // `changes` to the record: there is no captured record of a subagent's
+    // reply or of another cwd.
+    QByteArray Reply(const QString& text,
+                     const QJsonObject& changes = {}) const {
+        QJsonObject record =
+            QJsonDocument::fromJson(ReplyLines().at(6)).object();
+        QJsonObject message = record.value("message").toObject();
+        message.insert("content", QJsonArray{QJsonObject{{"type", "text"},
+                                                         {"text", text}}});
+        record.insert("message", message);
+        for (auto it = changes.begin(); it != changes.end(); ++it) {
+            record.insert(it.key(), it.value());
+        }
+        return QJsonDocument(record).toJson(QJsonDocument::Compact);
+    }
+
+    // The names, of the cwd, of the files of the list that are results.
+    QStringList Results(const std::vector<SessionFile>& list) const {
+        std::vector<SessionFile> results;
+        std::ranges::copy_if(list, std::back_inserter(results),
+                             &SessionFile::Result);
+        return Names(results);
+    }
+
     QStringList Names(const std::vector<SessionFile>& list) const {
         QStringList names;
         for (const SessionFile& file : list) {
@@ -188,6 +244,121 @@ private slots:
         Feed(files, 0, 17);
         QCOMPARE(Names(files.List(Cwd())),
                  (QStringList{"notes.md", "out/chart.csv", "out/shot.png"}));
+    }
+
+    // The captured session: the reply names probe-report.md, only a tool
+    // touches probe-notes.md.
+    void AFileNamedInAReplyIsAResult() {
+        Make(Cwd() + "/probe-report.md", AfterStart(5000));
+        Make(Cwd() + "/probe-notes.md", AfterStart(6000));
+        SessionFiles files;
+        FeedReply(files, 0, 6);
+        const std::vector<SessionFile> list = files.List(Cwd());
+        QCOMPARE(Names(list),
+                 (QStringList{"probe-notes.md", "probe-report.md"}));
+        QCOMPARE(Results(list), (QStringList{"probe-report.md"}));
+    }
+
+    // Record 1 names the file in the message of a tool call: its stop_reason
+    // is "tool_use", so it is no reply.
+    void ATextBeforeAToolCallIsNotAReply() {
+        Make(Cwd() + "/probe-report.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 3);
+        const std::vector<SessionFile> list = files.List(Cwd());
+        QCOMPARE(Names(list), (QStringList{"probe-report.md"}));
+        QCOMPARE(Results(list), QStringList{});
+    }
+
+    void ASubagentsTextIsNotAReply() {
+        Make(Cwd() + "/probe-report.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 3);
+        files.Feed(Reply("See probe-report.md", {{"isSidechain", true}}));
+        QCOMPARE(Results(files.List(Cwd())), QStringList{});
+        files.Feed(Reply("See probe-report.md"));
+        QCOMPARE(Results(files.List(Cwd())), (QStringList{"probe-report.md"}));
+    }
+
+    // The session has moved into a worktree: its names are of the cwd of the
+    // record; one that is not there is of the cwd of the session.
+    void ARelativeNameOfAReplyUsesTheCwdOfItsRecord() {
+        Make(Cwd() + "/wt/a.md", AfterStart(5000));
+        Make(Cwd() + "/a.md", AfterStart(5000));
+        Make(Cwd() + "/b.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("`a.md` and `b.md`", {{"cwd", Cwd() + "/wt"}}));
+        QCOMPARE(Results(files.List(Cwd())), (QStringList{"b.md", "wt/a.md"}));
+    }
+
+    // No tool names the file (a script wrote it): the reply does, and the
+    // file may be as old as the first record, here one with no file name in
+    // it. An older file is not taken.
+    void AFileNamedOnlyInAReplyIsNotOlderThanTheTranscript() {
+        QJsonObject first =
+            QJsonDocument::fromJson(ReplyLines().at(0)).object();
+        first.insert("message", QJsonObject{{"role", "user"},
+                                            {"content", "Make the report"}});
+        Make(Cwd() + "/new.md", AfterStart(1));
+        Make(Cwd() + "/old.md", AfterStart(-60'000));
+        SessionFiles files;
+        files.Feed(QJsonDocument(first).toJson(QJsonDocument::Compact));
+        files.Feed(Reply("Wrote new.md, kept old.md"));
+        const std::vector<SessionFile> list = files.List(Cwd());
+        QCOMPARE(Names(list), (QStringList{"new.md"}));
+        QCOMPARE(Results(list), (QStringList{"new.md"}));
+    }
+
+    // A code span may hold spaces, a link is decoded, a place in the file is
+    // dropped, a fenced block is not read.
+    void TheFormsOfANameInAReply() {
+        for (const char* name :
+             {"with space.md", "angle one.md", "coded two.md", "url.md",
+              "line.md", "bare.md", "fenced.md", "after.md"}) {
+            Make(Cwd() + "/" + name, AfterStart(5000));
+        }
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply(
+            QStringLiteral("`with space.md:12`, [a](<angle one.md>), "
+                           "[b](coded%20two.md#L10 \"title\"), "
+                           "[c](file://%1/url.md), [d](line.md:3) and "
+                           "bare.md.\n```sh\ncat fenced.md\n```\nafter.md")
+                .arg(Cwd())));
+        QCOMPARE(
+            Results(files.List(Cwd())),
+            (QStringList{"after.md", "angle one.md", "bare.md", "coded two.md",
+                         "line.md", "url.md", "with space.md"}));
+    }
+
+    // Neither the eviction of names nor MAX_CHECKED drops a name of a reply.
+    void ResultsSurviveTheEviction() {
+        Make(Cwd() + "/made.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("Wrote made.md"));
+        files.Feed(ManyNames(SessionFiles::MAX_NAMES + 100, 16, "o"));
+        QCOMPARE(Results(files.List(Cwd())), (QStringList{"made.md"}));
+    }
+
+    // The oldest file of 206 is the result: the cut to MAX_FILES keeps it.
+    void ResultsAreKeptFirstWhenTheListIsCut() {
+        QString command;
+        for (int i = 0; i < 205; ++i) {
+            const QString name = QStringLiteral("img/%1.png").arg(i);
+            Make(Cwd() + "/" + name, Time(2028).addSecs(i));
+            command += " " + name;
+        }
+        Make(Cwd() + "/made.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("Wrote made.md"));
+        files.Feed(WithCommand(0, command));
+        const std::vector<SessionFile> list = files.List(Cwd());
+        QCOMPARE(list.size(), SessionFiles::MAX_FILES);
+        QCOMPARE(Results(list), (QStringList{"made.md"}));
+        QVERIFY(list.back().Result);
     }
 
     // The CSV is written between the call (0) and its result (1), so the
@@ -261,6 +432,7 @@ private slots:
         const std::vector<SessionFile> list = files.List(Cwd(), Config());
         QCOMPARE(list.size(), 1U);
         QVERIFY(list[0].Plan);
+        QVERIFY(list[0].Result);
         QCOMPARE(QFileInfo(list[0].Path).fileName(),
                  "plan-how-to-add-vectorized-cook.md");
     }
@@ -588,6 +760,33 @@ private slots:
         QCOMPARE(list.at(0).toObject().value("kind").toString(), "job");
         QCOMPARE(list.at(0).toObject().value("jobPath").toString(),
                  "tmp/plan.md");
+    }
+
+    // The answer of the backend marks a result, and only it.
+    void TheAnswerMarksAResult() {
+        qputenv("CLAUDE_CONFIG_DIR", Config().toUtf8());
+        const QString transcript =
+            Config() + "/projects/" + MungedDirectory(Cwd()) +
+            "/00000000-0000-4000-8000-000000000001.jsonl";
+        Make(Cwd() + "/probe-report.md", AfterStart(5000));
+        Make(Cwd() + "/probe-notes.md", AfterStart(6000));
+        Make(transcript);
+        QFile file(transcript);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(ReplyLines().join('\n') + '\n');
+        QVERIFY(file.flush());
+        FilesSessions sessions([](const QString&, const QJsonObject&) {});
+        Session session;
+        session.Id = "s1";
+        session.WorkingDirectory = Cwd();
+        session.TranscriptId = "00000000-0000-4000-8000-000000000001";
+        sessions.OnListing({session});
+        const auto answer = sessions.Open("s1");
+        QVERIFY(answer.has_value());
+        const QJsonArray list = answer->toObject().value("files").toArray();
+        QCOMPARE(list.size(), 2);
+        QVERIFY(!list.at(0).toObject().contains("result"));
+        QCOMPARE(list.at(1).toObject().value("result"), QJsonValue(true));
     }
 
     // Not above projects/ of the config dir, which holds more than the
