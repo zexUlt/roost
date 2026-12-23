@@ -168,6 +168,11 @@ private:
                                   command) &&
                    WriteChatAnswers(FixDir(), {{"loaded", loaded}});
         });
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The panel has subscribed: what the test publishes reaches it.
+        WaitForEffects();
     }
 
     static QJsonObject Sessions(const QStringList& ids) {
@@ -179,6 +184,15 @@ private:
     bool Publish(const QString& agent, const QStringList& ids) {
         const QFuture<rpc::Result> sent =
             Api_->Bus().Publish(agent + ".chat.loaded", Sessions(ids));
+        return WaitFor([&] { return sent.isFinished(); }) &&
+               sent.result().has_value();
+    }
+
+    // What roostd publishes when the adapter of `agent` runs again.
+    bool Restarted(const QString& agent) {
+        const QFuture<rpc::Result> sent = Api_->Bus().Publish(
+            "session.adapterStarted",
+            QJsonObject{{"plugin", agent}, {"agents", QJsonArray{agent}}});
         return WaitFor([&] { return sent.isFinished(); }) &&
                sent.result().has_value();
     }
@@ -582,6 +596,49 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!Marked(C2), TIMEOUT_MS);
         QVERIFY(StartDaemon());
         QTRY_VERIFY_WITH_TIMEOUT(Marked(C1), TIMEOUT_MS);
+    }
+
+    void ANewAdapterOfAnotherAgentKeepsTheMarks() {
+        BootLoaded({{"result", Sessions({C1})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Marked(C1), TIMEOUT_MS);
+        QVERIFY(Publish("claude", {ALPHA}));
+        QTRY_VERIFY_WITH_TIMEOUT(Marked(ALPHA), TIMEOUT_MS);
+        // An answer of fixchat from now on is held.
+        QVERIFY(WriteChatAnswers(
+            FixDir(), {{"loaded", QJsonObject{{"holdUntilFile",
+                                               Dir_->filePath("never.go")},
+                                              {"result", Sessions({})}}}}));
+        QVERIFY(Restarted("claude"));
+        // The panel has had the event once the mark of claude is gone.
+        QTRY_VERIFY_WITH_TIMEOUT(!Marked(ALPHA), TIMEOUT_MS);
+        QVERIFY(Marked(C1));
+        QVERIFY(Restarted("fixchat"));
+        QTRY_VERIFY_WITH_TIMEOUT(!Marked(C1), TIMEOUT_MS);
+    }
+
+    void TheMarksStayUntilTheAnswerWhenThePluginsChange() {
+        BootLoaded({{"result", Sessions({C1})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Marked(C1), TIMEOUT_MS);
+        const QString gate = Dir_->filePath("loaded.go");
+        QVERIFY(WriteChatAnswers(
+            FixDir(), {{"loaded", QJsonObject{{"holdUntilFile", gate},
+                                              {"result", Sessions({C2})}}}}));
+        const qsizetype asked = ChatCalls(FixDir(), "loaded").size();
+        emit Api_->Plugins().Changed();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatCalls(FixDir(), "loaded").size() > asked,
+                                 TIMEOUT_MS);
+        QVERIFY(Marked(C1));
+        QFile release(gate);
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY_WITH_TIMEOUT(Marked(C2), TIMEOUT_MS);
+        QVERIFY(!Marked(C1));
     }
 
     void AnAgentWithNoCommandOrAFailedOneHasNoMarkAndNoError_data() {

@@ -636,6 +636,14 @@ private:
         return runs;
     }
 
+    // state.json of the session s1, which went on in the transcript `sid`.
+    void ResumedAs(const QString& sid) {
+        WriteFile(Path("home/jobs/s1/state.json"),
+                  QJsonDocument(QJsonObject{{"sessionId", SID1},
+                                            {"resumeSessionId", sid}})
+                      .toJson(QJsonDocument::Compact));
+    }
+
     // The limits run on the clock of a file (Clock below), not the machine's.
     bool StartBackend(const QStringList& flags = {}) {
         SetClock(CLOCK);
@@ -1327,6 +1335,94 @@ private slots:
                  "start");
     }
 
+    // With no process the listing names the first transcript of a session; the
+    // one it went on in is `resumeSessionId` of its state.json. Both the poll
+    // (the open) and the listing of a send take it.
+    void AnEndedSessionIsReadFromItsResumedTranscript() {
+        ResumedAs(SID2);
+        Script(SID2, QJsonArray{Play("tool_call.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "toolu-2");
+        QVERIFY(Backend_
+                    .Run("claude.chat.send",
+                         QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                    .contains("result"));
+        Touch(SID2);
+        QTRY_COMPARE_WITH_TIMEOUT(ReadsOf(SID2), 2, TIMEOUT_MS);
+        QCOMPARE(ReadsOf(SID1), 0);
+        QVERIFY(Backend_.Of("claude.chat.s1.reset").isEmpty());
+    }
+
+    void AProcessThatEndsKeepsTheChatOnItsTranscript() {
+        ResumedAs(SID2);
+        QJsonObject running = Entry("s1", "working", SID2);
+        running.insert("pid", 1);
+        Agents({running});
+        Script(SID2, QJsonArray{Play("tool_call.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        // The process has gone: the listing is back to the first id.
+        Agents({Entry("s1", "done", SID1)});
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        Touch(SID2);
+        QTRY_COMPARE_WITH_TIMEOUT(ReadsOf(SID2), 2, TIMEOUT_MS);
+        QCOMPARE(ReadsOf(SID1), 0);
+        QVERIFY(Backend_.Of("claude.chat.s1.reset").isEmpty());
+    }
+
+    // A state.json read half written does not take an open chat back to the
+    // first transcript.
+    void ATornStateFileKeepsTheChatOnItsTranscript() {
+        ResumedAs(SID2);
+        Script(SID2, QJsonArray{Play("tool_call.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "toolu-2");
+        WriteFile(Path("home/jobs/s1/state.json"), "{\"resumeSess");
+        // The new state comes from a listing made after the write.
+        Agents({Entry("s1", "failed", SID1)});
+        QVERIFY2(Backend_.WaitFor("claude.chat.s1.status", 1),
+                 qUtf8Printable(Backend_.Describe()));
+        Touch(SID2);
+        QTRY_COMPARE_WITH_TIMEOUT(ReadsOf(SID2), 2, TIMEOUT_MS);
+        QCOMPARE(ReadsOf(SID1), 0);
+        QVERIFY(Backend_.Of("claude.chat.s1.reset").isEmpty());
+    }
+
+    void TheListingIdStaysWithNoUsableResumedId_data() {
+        QTest::addColumn<QByteArray>("state");
+        QTest::addColumn<bool>("running");
+        // No raw strings: moc loses the class after one with a quote in it.
+        const QByteArray resumed =
+            "{\"resumeSessionId\":\"" + SID2.toLatin1() + "\"}";
+        QTest::newRow("no file") << QByteArray() << false;
+        QTest::newRow("not JSON") << QByteArray("{\"resumeSess") << false;
+        QTest::newRow("no key") << QByteArray("{\"state\":\"done\"}") << false;
+        QTest::newRow("no id")
+            << QByteArray("{\"resumeSessionId\":\"../x\"}") << false;
+        QTest::newRow("a process") << resumed << true;
+    }
+    void TheListingIdStaysWithNoUsableResumedId() {
+        QFETCH(QByteArray, state);
+        QFETCH(bool, running);
+        if (!state.isEmpty()) {
+            WriteFile(Path("home/jobs/s1/state.json"), state);
+        }
+        if (running) {
+            QJsonObject entry = Entry("s1", "working", SID1);
+            entry.insert("pid", 1);
+            Agents({entry});
+        }
+        QVERIFY(StartBackend());
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,c1");
+    }
+
     // The wait of the listing is one `items` and one `status`, and the adapter
     // is not read.
     void AWaitInTheListingIsOneItemsEvent() {
@@ -1729,6 +1825,20 @@ private slots:
         QVERIFY(Backend_.WaitFor("claude.chat.loaded", 2));
         QCOMPARE(LoadedEvents(), (QStringList{"s1", ""}));
         QCOMPARE(LoadedNow(), QString());
+    }
+
+    // `/clear` of a closed chat: the list of the old transcript is not kept.
+    void AWarmChatOfAReplacedTranscriptIsDropped() {
+        Script(SID2, QJsonArray{Play("tail.updates.ndjson")});
+        Touch(SID2);
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        Agents({Entry("s1", "working", SID2)});
+        QVERIFY(Backend_.WaitFor("claude.chat.loaded", 2));
+        QCOMPARE(LoadedEvents(), (QStringList{"s1", ""}));
+        const QJsonObject result = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(result.value("items").toArray()), "c0,toolu-2");
     }
 
     // At most MAX closed chats stay: the one closed first goes with its cursor.

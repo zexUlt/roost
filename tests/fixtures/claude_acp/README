@@ -73,3 +73,14 @@ that is not there (10-11), a Read of notes.md (12-13), a Glob `**/*.md`
 session_files_test and claude_chat_reader_test, which put the files of the
 records in a temp cwd with mtimes between the timestamps of a call and of its
 result. There is no real record of a successful Read of an image.
+
+reply_real.jsonl is captured from a real background session of Claude Code
+2.1.355 (no adapter, so no `.updates.ndjson`), anonymized: paths are
+/home/user/project, the branch is trunk, the ids are fresh and the two texts of
+the agent are put into English. Its 7 records are the prompt (0), a `text`
+block in the message of a Write, `stop_reason` "tool_use" (1), the Write of
+probe-report.md and its result (2-3), a Write of probe-notes.md with no text and
+its result (4-5), and the final text that names probe-report.md by its absolute
+path in a code span, `stop_reason` "end_turn" (6). It is read by
+session_files_test, which says where a case changes a record: there is no
+captured record of a subagent's reply or of a reply with another `cwd`.

@@ -132,8 +132,9 @@ public:
     void Open(const QString& id, Reply reply);
     // False for a session that is not open: there is nothing to count.
     bool Close(const QString& id);
-    // {sessions: [id, ...]}: those whose chat an open would now answer from
-    // memory, open or warm.
+    // {sessions: [id, ...]}: those whose chat is loaded, that is open or held
+    // in memory (warm). The transcript may have grown since: an open reads the
+    // growth from the cursor.
     QJsonObject LoadedSet() const;
     // {session, before, limit?} -> {rev, items, more}
     plugin::jsonrpc::Result History(const QJsonObject& args);

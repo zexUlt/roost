@@ -2133,8 +2133,10 @@ FocusScope {
     // The sessions whose chat is loaded (design.md §18), by agent:
     // {"<agent>": [id]}. From `<agent>.chat.loaded`, kept nowhere else.
     property var loadedChats: ({})
-    property var loadedSubscriptions: []
-    // Drops the answers and events of an ask that a newer one replaced.
+    // The last ask of each agent: {"<agent>": {subscription}}. The answers and
+    // events of a replaced ask are dropped.
+    property var loadedAsks: ({})
+    // Drops the lists of plugins that come after a disconnect.
     property int loadedGeneration: 0
 
     function setLoaded(agent, sessions) {
@@ -2143,41 +2145,69 @@ FocusScope {
         });
     }
 
-    function forgetLoaded() {
-        loadedGeneration++;
-        for (const id of loadedSubscriptions) {
-            Roost.bus.unsubscribe(id);
+    function forgetLoaded(agent) {
+        if (loadedAsks[agent] !== undefined) {
+            Roost.bus.unsubscribe(loadedAsks[agent].subscription);
+            delete loadedAsks[agent];
         }
-        loadedSubscriptions = [];
-        loadedChats = {};
+        setLoaded(agent, []);
+    }
+
+    function forgetAllLoaded() {
+        loadedGeneration++;
+        for (const agent of Object.keys(loadedAsks)) {
+            forgetLoaded(agent);
+        }
+    }
+
+    function askAgentLoaded(agent) {
+        if (loadedAsks[agent] !== undefined) {
+            Roost.bus.unsubscribe(loadedAsks[agent].subscription);
+        }
+        const ask = {};
+        loadedAsks[agent] = ask;
+        // An event that comes before the answer wins over it.
+        let told = false;
+        ask.subscription = Roost.bus.subscribe(agent + ".chat.loaded", root, (name, payload) => {
+            if (loadedAsks[agent] === ask) {
+                told = true;
+                setLoaded(agent, payload?.sessions);
+            }
+        });
+        runCommand(agent, "chat.loaded", {}, (error, result) => {
+            if (loadedAsks[agent] === ask && !told) {
+                setLoaded(agent, error ? [] : result?.sessions);
+            }
+        });
     }
 
     // Asks every agent that has the command. No command or a failed one: no
-    // marks and no message.
-    function askLoaded() {
-        forgetLoaded();
+    // marks and no message. `restarted`: the agents of a new adapter, whose
+    // marks are gone and who alone are asked. Without it every agent is asked
+    // and keeps its marks until the answer.
+    function askLoaded(restarted) {
         if (Roost.commands === null || Roost.bus === null || !Roost.connected) {
             return;
+        }
+        for (const agent of restarted ?? []) {
+            forgetLoaded(agent);
         }
         const mine = loadedGeneration;
         agentsWithCommand("chat.loaded", agents => {
             if (mine !== loadedGeneration) {
                 return;
             }
+            if (restarted === undefined) {
+                for (const agent of Object.keys(loadedAsks)) {
+                    if (!agents.has(agent)) {
+                        forgetLoaded(agent);
+                    }
+                }
+            }
             for (const agent of agents) {
-                // An event that comes before the answer wins over it.
-                let told = false;
-                loadedSubscriptions.push(Roost.bus.subscribe(agent + ".chat.loaded", root, (name, payload) => {
-                    if (mine === loadedGeneration) {
-                        told = true;
-                        setLoaded(agent, payload?.sessions);
-                    }
-                }));
-                runCommand(agent, "chat.loaded", {}, (error, result) => {
-                    if (mine === loadedGeneration && !told && !error) {
-                        setLoaded(agent, result?.sessions);
-                    }
-                });
+                if (restarted === undefined || restarted.includes(agent)) {
+                    askAgentLoaded(agent);
+                }
             }
         }, () => {});
     }
@@ -2195,7 +2225,7 @@ FocusScope {
         }
         if (Roost.bus !== null) {
             // A new adapter has no chats and sends no event of that.
-            Roost.bus.subscribe("session.adapterStarted", root, () => root.askLoaded());
+            Roost.bus.subscribe("session.adapterStarted", root, (name, payload) => root.askLoaded(Array.from(payload?.agents ?? [])));
         }
     }
 
@@ -2246,7 +2276,7 @@ FocusScope {
                 root.registerAgentCommands();
                 root.askLoaded();
             } else {
-                root.forgetLoaded();
+                root.forgetAllLoaded();
                 root.storeGeneration++;
                 sessionsList.storeLost();
             }

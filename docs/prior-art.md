@@ -220,7 +220,7 @@ Rust, Apache-2.0, TUI-мультиплексор с сервером, переж
 Что читает SDK (проверено):
 
 - `getSessionMessages(sessionId, {dir?, limit?, offset?, includeSystemMessages?})` / `get_session_messages` читают файл транскрипта `~/.claude/projects/<cwd, где каждый не-алфавитно-цифровой символ заменён на «-»>/<sessionId>.jsonl` (https://code.claude.com/docs/en/agent-sdk/sessions.md, `sdk.d.ts` пакета: `getSessionMessages`). Процесс `claude` для чтения не запускается: чтение отработало и после `npm install --omit=optional`, без нативного бинарника.
-- `sessionId` — поле `sessionId` из `claude agents --json` (36 символов). Поле `id` — его первые 8 символов (`sessionId.startsWith(id)` на всех 15 записях). Правило пути проверено: файл нашёлся у 21 из 22 записей `claude agents --json --all`.
+- `sessionId` — поле `sessionId` из `claude agents --json` (36 символов). Поле `id` — его первые 8 символов (`sessionId.startsWith(id)` на всех 15 записях). Правило пути проверено: файл нашёлся у 21 из 22 записей `claude agents --json --all`. Если транскрипт сессии сменился, у записи с `pid` `sessionId` — текущий id, а у записи без `pid` — исходный; текущий тогда лежит в `resumeSessionId` файла `~/.claude/jobs/<id>/state.json` (наблюдение на 2.1.355: 6 из 6 записей с процессом и 3 из 3 без него).
 - Поля записи `agents --json` в 2.1.325: `cwd, id, kind, name, pid, sessionId, startedAt, state, status`. Значения `state`: `working`, `blocked`, `done`. Поля `waitingFor` нет ни у одной из 15 записей; запись сессии, ждущей разрешения, проверена позже на 2.1.346 (§6.10).
 - Для подагента есть `getSubagentMessages(parentSessionId, agentId)`; `session_id` в его сообщениях — id родителя.
 

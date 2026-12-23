@@ -1171,9 +1171,18 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
     Applied_ = run;
     Listing_ = sessions;
     Listed_ = true;
+    // Warm chats of another transcript than the listing has now.
+    std::vector<QString> replaced;
     for (auto& [id, chat] : Chats_) {
-        // A warm chat is brought up to date by the open that wakes it.
-        if (chat->Opens > 0) {
+        // A warm chat is brought up to date by the open that wakes it, but
+        // the list of another transcript is not kept: that open would answer
+        // with it.
+        if (chat->Opens == 0) {
+            const Session* found = Find(Listing_, id);
+            if (found != nullptr && found->TranscriptId != chat->TranscriptId) {
+                replaced.push_back(id);
+            }
+        } else {
             ApplyListing(*chat, Find(Listing_, id), run);
             // A request that came while the session was away.
             if (chat->Present && Held_.contains(chat->TranscriptId)) {
@@ -1181,6 +1190,9 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
                 PublishStatus(*chat);
             }
         }
+    }
+    for (const QString& id : replaced) {
+        DropWarm(id);
     }
     ApplyListingToHeld(run);
     PublishLoaded();

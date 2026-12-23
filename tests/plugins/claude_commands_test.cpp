@@ -1255,8 +1255,8 @@ private slots:
                           "claude.chat.columns",     "claude.chat.commands",
                           "claude.chat.dialog",      "claude.chat.window",
                           "claude.chat.answer",      "claude.chat.dialogPlugin",
-                          "claude.chat.limitsRelay", "claude.files.open",
-                          "claude.files.close"}));
+                          "claude.chat.limitsRelay", "claude.chat.loaded",
+                          "claude.files.open",       "claude.files.close"}));
 
         QCOMPARE(::kill(static_cast<pid_t>(daemon.processId()), SIGTERM), 0);
         QVERIFY(daemon.waitForFinished(TIMEOUT_MS));

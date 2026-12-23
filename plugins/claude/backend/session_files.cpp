@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QThread>
+#include <QUrl>
 
 #include <algorithm>
 #include <cctype>
@@ -56,19 +57,108 @@ bool MentionsExtension(QByteArrayView line) {
     return false;
 }
 
+QString ExtensionGroup() {
+    QStringList extensions;
+    for (std::string_view ext : FILE_EXTENSIONS) {
+        extensions.append(QString::fromLatin1(ext.data(), ext.size()));
+    }
+    return extensions.join(u'|');
+}
+
 const QRegularExpression& PathPattern() {
     static const QRegularExpression PATTERN(
-        [] {
-            QStringList extensions;
-            for (std::string_view ext : FILE_EXTENSIONS) {
-                extensions.append(QString::fromLatin1(ext.data(), ext.size()));
-            }
-            return QStringLiteral(
-                       R"([^\s"'`<>()\[\]{}|;,=:*?\\]+\.(?:%1)(?![A-Za-z0-9_]))")
-                .arg(extensions.join(u'|'));
-        }(),
+        QStringLiteral(
+            R"([^\s"'`<>()\[\]{}|;,=:*?\\]+\.(?:%1)(?![A-Za-z0-9_]))")
+            .arg(ExtensionGroup()),
         QRegularExpression::CaseInsensitiveOption);
     return PATTERN;
+}
+
+// The text without its fenced code blocks: they hold commands and listings.
+QString WithoutFences(const QString& text) {
+    static const QRegularExpression OPENING(
+        QStringLiteral(R"(\A(```+(?=[^`]*\z)|~~~+))"));
+    QStringList kept;
+    QString fence;
+    for (const QString& line : text.split(u'\n')) {
+        const QString trimmed = line.trimmed();
+        if (fence.isEmpty()) {
+            fence = OPENING.match(trimmed).captured(1);
+            if (fence.isEmpty()) {
+                kept.append(line);
+            }
+        } else if (trimmed.startsWith(fence) &&
+                   trimmed.count(fence.front()) == trimmed.size()) {
+            fence.clear();
+        }
+    }
+    return kept.join(u'\n');
+}
+
+// The names of a reply: whole inline code spans (the only form with spaces),
+// the targets of links, bare words outside the spans that count, typographic
+// quotes apart. A span or a target counts if it ends in a listed extension,
+// without a `:12` or `#L10` after it.
+QStringList ReplyNames(const QString& reply) {
+    static const QRegularExpression SPAN(
+        QStringLiteral(R"((?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`))"));
+    static const QRegularExpression LINK(QStringLiteral(
+        R"(\]\(\s*(?:<([^>\n]*)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\s*\))"));
+    static const QRegularExpression PLACE(
+        QStringLiteral(R"((?:#[^/.]*|:\d+(?::\d+)?)\z)"));
+    static const QRegularExpression NAMED(
+        QStringLiteral(R"([^/]\.(?:%1)\z)").arg(ExtensionGroup()),
+        QRegularExpression::CaseInsensitiveOption);
+    const QString text = WithoutFences(reply);
+    QStringList names;
+    const auto whole = [&names](QString name) {
+        name.remove(PLACE);
+        if (!NAMED.match(name).hasMatch()) {
+            return false;
+        }
+        names.append(name);
+        return true;
+    };
+    QString bare = text;
+    for (auto spans = SPAN.globalMatch(text); spans.hasNext();) {
+        const QRegularExpressionMatch span = spans.next();
+        if (whole(span.captured(2).trimmed())) {
+            bare.replace(span.capturedStart(), span.capturedLength(),
+                         QString(span.capturedLength(), u' '));
+        }
+    }
+    for (auto links = LINK.globalMatch(text); links.hasNext();) {
+        const QRegularExpressionMatch link = links.next();
+        QString target = link.captured(1) + link.captured(2);
+        if (target.startsWith(u"file://")) {
+            target.remove(0, 7);
+        }
+        target.remove(PLACE);
+        whole(QUrl::fromPercentEncoding(target.toUtf8()));
+    }
+    // Not in PathPattern: what the tools name is matched as it was.
+    static const QRegularExpression QUOTES(QStringLiteral("[«»“”„]"));
+    bare.replace(QUOTES, QStringLiteral(" "));
+    for (auto words = PathPattern().globalMatch(bare); words.hasNext();) {
+        names.append(words.next().captured());
+    }
+    names.removeDuplicates();
+    return names;
+}
+
+// Drops the quarter of the map with the oldest times.
+template <class TMap, class TTime>
+void DropOldestQuarter(TMap& map, TTime time) {
+    std::vector<std::pair<qint64, typename TMap::key_type>> byTime;
+    byTime.reserve(map.size());
+    for (auto it = map.cbegin(); it != map.cend(); ++it) {
+        byTime.emplace_back(time(it.value()), it.key());
+    }
+    const auto drop = byTime.begin() + byTime.size() / 4;
+    std::ranges::nth_element(byTime, drop);
+    for (auto it = byTime.begin(); it != drop; ++it) {
+        map.remove(it->second);
+    }
 }
 
 // Every string of the value, however deep.
@@ -136,25 +226,28 @@ void SessionFiles::Clear() {
     Names_.clear();
     Ignored_.clear();
     Calls_.clear();
+    Replies_.clear();
+    Started_ = 0;
 }
 
-void SessionFiles::Evict() {
-    std::vector<std::pair<qint64, QString>> byTime;
-    byTime.reserve(Names_.size());
-    for (auto it = Names_.cbegin(); it != Names_.cend(); ++it) {
-        byTime.emplace_back(it.value().Last, it.key());
-    }
-    const auto drop = byTime.begin() + byTime.size() / 4;
-    std::ranges::nth_element(byTime, drop);
-    for (auto it = byTime.begin(); it != drop; ++it) {
-        Names_.remove(it->second);
+void SessionFiles::NoteReply(QString text, const QString& cwd, qint64 at) {
+    text.replace(QLatin1StringView("${CLAUDE_JOB_DIR}"),
+                 QLatin1StringView("$CLAUDE_JOB_DIR"));
+    for (const QString& name : ReplyNames(text)) {
+        const std::pair key{name, cwd};
+        if (!Replies_.contains(key) && Replies_.size() >= MAX_CHECKED) {
+            DropOldestQuarter(Replies_, [](qint64 last) { return last; });
+        }
+        Replies_[key] = at;
     }
 }
 
 void SessionFiles::Feed(QByteArrayView line) {
     // A call is parsed, whether or not it names a file: its id and time are
     // what the result is matched to, and a Grep call has no extension in it.
-    if (!MentionsExtension(line) && !line.contains("\"tool_use\"")) {
+    // Until the start of the transcript is known every line is read.
+    if (Started_ != 0 && !MentionsExtension(line) &&
+        !line.contains("\"tool_use\"")) {
         return;
     }
     const QJsonObject record =
@@ -165,6 +258,9 @@ void SessionFiles::Feed(QByteArrayView line) {
             .toMSecsSinceEpoch();
     if (at <= 0) {
         return;
+    }
+    if (Started_ == 0) {
+        Started_ = at;
     }
     const auto note = [&](const QStringList& strings, qint64 time) {
         for (QString text : strings) {
@@ -180,7 +276,9 @@ void SessionFiles::Feed(QByteArrayView line) {
                     continue;
                 }
                 if (Names_.size() >= MAX_NAMES) {
-                    Evict();
+                    DropOldestQuarter(Names_, [](const NameTimes& times) {
+                        return times.Last;
+                    });
                 }
                 Names_.insert(name, {time, time});
             }
@@ -192,8 +290,13 @@ void SessionFiles::Feed(QByteArrayView line) {
         // Only the path: `rendered` is the text of the reminder.
         note({attachment.value(Key("planFilePath")).toString()}, at);
     }
-    const QJsonValue content =
-        record.value(Key("message")).toObject().value(Key("content"));
+    const QJsonObject message = record.value(Key("message")).toObject();
+    const bool reply =
+        record.value(Key("type")).toString() == QStringLiteral("assistant") &&
+        !record.value(Key("isSidechain")).toBool() &&
+        message.value(Key("stop_reason")).toString() !=
+            QStringLiteral("tool_use");
+    const QJsonValue content = message.value(Key("content"));
     if (!content.isArray()) {
         return;
     }
@@ -229,6 +332,10 @@ void SessionFiles::Feed(QByteArrayView line) {
                 Calls_.erase(call);
             }
             CollectStrings(block.value(Key("content")), strings);
+        } else if (reply && type == QStringLiteral("text")) {
+            NoteReply(block.value(Key("text")).toString(),
+                      record.value(Key("cwd")).toString(), at);
+            continue;
         } else {
             continue;
         }
@@ -280,19 +387,27 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
             ? QString()
             : QFileInfo(config).absolutePath() + u"/.claude.json";
     QSet<QString> seen;
-    for (const auto& [name, times] : names) {
-        const qint64 time = times.First;
+    const auto canonicalIn = [](const QString& folder, const QString& name) {
         QString written = name;
-        if (written.startsWith(u"$CLAUDE_JOB_DIR/")) {
-            written = job.isEmpty() ? QString() : job + written.mid(15);
-        } else if (written.startsWith(u"~/")) {
+        if (written.startsWith(u"~/")) {
             written = QDir::homePath() + written.mid(1);
         }
-        const QString canonical =
-            QFileInfo(QDir(cwd).absoluteFilePath(written)).canonicalFilePath();
+        return QFileInfo(QDir(folder).absoluteFilePath(written))
+            .canonicalFilePath();
+    };
+    const auto resolve = [&](const QString& folder, const QString& name) {
+        if (name.startsWith(u"$CLAUDE_JOB_DIR/")) {
+            return job.isEmpty()
+                       ? QString()
+                       : QFileInfo(job + name.mid(15)).canonicalFilePath();
+        }
+        return canonicalIn(folder, name);
+    };
+    // Keeps the file if it may be listed and is not older than `since`.
+    const auto add = [&](const QString& canonical, qint64 since, bool named) {
         if (canonical.isEmpty() || canonical == globalState ||
             seen.contains(canonical)) {
-            continue;
+            return;
         }
         const bool plan = !plans.isEmpty() &&
                           canonical.startsWith(plans + u'/') &&
@@ -305,28 +420,47 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
         if (!plan && !inJob &&
             (inConfig || root.isEmpty() ||
              !canonical.startsWith(root + u'/'))) {
-            continue;
+            return;
         }
         // The files of Claude Code itself in the job folder.
         if (inJob && (canonical == job + u"/state.json" ||
                       canonical == job + u"/timeline.jsonl")) {
-            continue;
+            return;
         }
         const QFileInfo info(canonical);
         const qint64 mtime = info.lastModified().toMSecsSinceEpoch();
-        if (!info.isFile() || mtime < time) {
-            continue;
+        if (!info.isFile() || mtime < since) {
+            return;
         }
         seen.insert(canonical);
         found.push_back({canonical, mtime, info.size(), plan,
-                         inJob ? canonical.mid(job.size() + 1) : QString()});
+                         inJob ? canonical.mid(job.size() + 1) : QString(),
+                         named || plan});
+    };
+    // First the replies, so that a file a tool names too is a result.
+    for (auto it = Replies_.cbegin(); it != Replies_.cend(); ++it) {
+        const auto& [name, recordCwd] = it.key();
+        QString canonical =
+            recordCwd.isEmpty() ? QString() : resolve(recordCwd, name);
+        if (canonical.isEmpty()) {
+            canonical = resolve(cwd, name);
+        }
+        add(canonical, Started_, true);
     }
-    std::ranges::sort(found, [](const SessionFile& a, const SessionFile& b) {
+    for (const auto& [name, times] : names) {
+        add(resolve(cwd, name), times.First, false);
+    }
+    const auto newer = [](const SessionFile& a, const SessionFile& b) {
         return a.Mtime != b.Mtime ? a.Mtime > b.Mtime : a.Path < b.Path;
-    });
+    };
     if (found.size() > static_cast<std::size_t>(MAX_FILES)) {
+        std::ranges::sort(
+            found, [&](const SessionFile& a, const SessionFile& b) {
+                return a.Result != b.Result ? a.Result : newer(a, b);
+            });
         found.resize(MAX_FILES);
     }
+    std::ranges::sort(found, newer);
     return found;
 }
 

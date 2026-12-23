@@ -231,6 +231,9 @@ private:
         std::function<std::optional<jsonrpc::Result>(const RunOutput&)>
             onFailure = {});
     void OnPolled(std::expected<Listing, QString> listing);
+    // Sets Prs of every session from its state.json, and TranscriptId of one
+    // with no process. Every listing that is used goes through it.
+    void AddJobState(Listing& listing);
     // Sets Detail of the sessions of a listing that are blocked, done or
     // failed: read from state.json when the session came into that state, kept
     // from the last listing while it stays.
