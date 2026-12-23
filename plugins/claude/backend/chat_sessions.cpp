@@ -1894,47 +1894,49 @@ bool ChatSessions::ArrivedSince(const TranscriptMark& mark,
 void ChatSessions::ConfirmArrived(const QString& id, const TranscriptMark& mark,
                                   bool command, bool pictured, Reply reply) {
     const unsigned long long started = BeginListing();
-    Host_.RunListing([this, id, started, mark, command, pictured,
-                      reply = std::move(reply)](
-                         std::expected<std::vector<Session>, QString> run) {
-        if (run) {
-            OnListing(*run, started);
-        } else {
-            qWarning("claude-adapter: a send is not checked: %s",
-                     qUtf8Printable(run.error()));
-        }
-        const Session* session = run ? Find(*run, id) : nullptr;
-        // A slash command may open a dialog of its own and leave no record
-        // until it closes: only the prompts of Claude count for one.
-        if (session == nullptr ||
-            !DialogOpen(session->WaitingFor, session->Status) ||
-            (command && session->WaitingFor != Key("permission prompt") &&
-             session->WaitingFor != Key("input needed")) ||
-            ArrivedSince(mark, *session)) {
-            reply(QJsonValue());
-            return;
-        }
-        // The record may be on its way to the disk: one more look.
-        QTimer::singleShot(
-            Options_.ArrivalSettle, this,
-            [mark, session = *session, pictured, reply] {
-                if (ArrivedSince(mark, session)) {
-                    reply(QJsonValue());
-                    return;
-                }
-                // The panel puts "Not sent: " before it.
-                QString why =
-                    QStringLiteral(
-                        "as far as the transcript shows. %1; the message "
-                        "may not have arrived. Check the terminal before "
-                        "you send it again")
-                        .arg(DialogText(session.WaitingFor));
-                if (pictured) {
-                    why += QStringLiteral(" (the images may be in its input)");
-                }
-                reply(Failed(why + u'.'));
-            });
-    });
+    Host_.RunListing(
+        [this, id, started, mark, command, pictured, reply = std::move(reply)](
+            std::expected<std::vector<Session>, QString> run) {
+            if (run) {
+                OnListing(*run, started);
+            } else {
+                qWarning("claude-adapter: a send is not checked: %s",
+                         qUtf8Printable(run.error()));
+            }
+            const Session* session = run ? Find(*run, id) : nullptr;
+            // A slash command may open a dialog of its own and leave no record
+            // until it closes: only the prompts of Claude count for one.
+            if (session == nullptr ||
+                !DialogOpen(session->WaitingFor, session->Status) ||
+                (command && session->WaitingFor != Key("permission prompt") &&
+                 session->WaitingFor != Key("input needed")) ||
+                ArrivedSince(mark, *session)) {
+                reply(QJsonValue());
+                return;
+            }
+            // The record may be on its way to the disk: one more look.
+            QTimer::singleShot(
+                Options_.ArrivalSettle, this,
+                [mark, session = *session, pictured, reply] {
+                    if (ArrivedSince(mark, session)) {
+                        reply(QJsonValue());
+                        return;
+                    }
+                    QString why =
+                        QStringLiteral(
+                            "May not have been sent: %1. Check there before "
+                            "you send it again")
+                            .arg(DialogText(session.WaitingFor));
+                    if (pictured) {
+                        why += QStringLiteral(
+                            " (the images may be in the input there)");
+                    }
+                    // `unconfirmed`: the panel does not say "Not sent".
+                    reply(std::unexpected(jsonrpc::Error::FromCode(
+                        jsonrpc::EErrorCode::InternalError, why + u'.',
+                        QJsonObject{{Key("unconfirmed"), true}})));
+                });
+        });
 }
 
 void ChatSessions::Interrupt(const QString& id, Reply reply) {

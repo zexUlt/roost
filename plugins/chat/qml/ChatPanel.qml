@@ -431,7 +431,8 @@ FocusScope {
             }
             sending = false;
             if (error) {
-                actionError = "Not sent: " + errorText(error);
+                // `unconfirmed`: the message may have gone, and the text says so.
+                actionError = (error.data && error.data.unconfirmed === true ? "" : "Not sent: ") + errorText(error);
             } else {
                 // The thumbnails that went, whatever the text is now; a picture
                 // pasted while the send was on stays.

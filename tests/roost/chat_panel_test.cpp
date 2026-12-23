@@ -45,6 +45,7 @@
 #include <memory>
 #include <optional>
 
+#include "helpers/announcements.hpp"
 #include "helpers/chat_fixture.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
@@ -2799,9 +2800,31 @@ private slots:
         QCOMPARE(Calls("send").size(), 1);
     }
 
+    // "Not sent: " is put before an error, but not before one that cannot
+    // tell whether the message went.
+    void ASendThatFailsKeepsTheTextAndSaysWhy_data() {
+        QTest::addColumn<QJsonObject>("failure");
+        QTest::addColumn<QString>("shown");
+        QTest::newRow("not sent")
+            << Failure("nothing to send to") << "Not sent: nothing to send to";
+        const QString maybe =
+            "May not have been sent: Claude asks a question in the terminal. "
+            "Check there before you send it again.";
+        QTest::newRow("unconfirmed")
+            << QJsonObject{{"error",
+                            QJsonObject{
+                                {"code", -32603},
+                                {"message", maybe},
+                                {"data", QJsonObject{{"unconfirmed", true}}}}}}
+            << maybe;
+    }
+
     void ASendThatFailsKeepsTheTextAndSaysWhy() {
+        QFETCH(QJsonObject, failure);
+        QFETCH(QString, shown);
+        const testing::Announcements announcements;
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
-              {"send", Failure("nothing to send to")}});
+              {"send", failure}});
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -2810,12 +2833,10 @@ private slots:
         Type("hi");
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Shown(In("chatActionError")) && In("chatActionError")
-                                                ->property("text")
-                                                .toString()
-                                                .contains("nothing to send to"),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatActionError")), TIMEOUT_MS);
+        QCOMPARE(In("chatActionError")->property("text").toString(), shown);
+        QTRY_VERIFY_WITH_TIMEOUT(announcements.Texts().contains(shown),
+                                 TIMEOUT_MS);
         QCOMPARE(In("chatInput")->property("text").toString(), QString("hi"));
     }
 

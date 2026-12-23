@@ -2289,11 +2289,12 @@ private slots:
         const QJsonObject result = Backend_.Await(id);
         QCOMPARE(result.contains("error"), !sent);
         if (!sent) {
-            QCOMPARE(
-                result.value("error").toObject().value("message").toString(),
-                "as far as the transcript shows. Claude asks for permission "
-                "in the terminal; the message may not have arrived. Check the "
-                "terminal before you send it again.");
+            const QJsonObject error = result.value("error").toObject();
+            QCOMPARE(error.value("message").toString(),
+                     "May not have been sent: Claude asks for permission in "
+                     "the terminal. Check there before you send it again.");
+            QCOMPARE(error.value("data").toObject(),
+                     (QJsonObject{{"unconfirmed", true}}));
         }
         // One listing before the write, one after it. While a late record is
         // awaited, the change of the transcript brings more.
