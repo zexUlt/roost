@@ -64,9 +64,9 @@ bool MentionsExtension(QByteArrayView line) {
     return false;
 }
 
-QString ExtensionGroup() {
+QString ExtensionGroup(std::span<const std::string_view> list) {
     QStringList extensions;
-    for (std::string_view ext : FILE_EXTENSIONS) {
+    for (std::string_view ext : list) {
         extensions.append(QString::fromLatin1(ext.data(), ext.size()));
     }
     return extensions.join(u'|');
@@ -76,7 +76,7 @@ const QRegularExpression& PathPattern() {
     static const QRegularExpression PATTERN(
         QStringLiteral(
             R"([^\s"'`<>()\[\]{}|;,=:*?\\]+\.(?:%1)(?![A-Za-z0-9_]))")
-            .arg(ExtensionGroup()),
+            .arg(ExtensionGroup(FILE_EXTENSIONS)),
         QRegularExpression::CaseInsensitiveOption);
     return PATTERN;
 }
@@ -105,7 +105,8 @@ QString WithoutFences(const QString& text) {
 // The name ends in a listed extension, so it is a file's.
 bool NamesFile(const QString& name) {
     static const QRegularExpression NAMED(
-        QStringLiteral(R"([^/]\.(?:%1)\z)").arg(ExtensionGroup()),
+        QStringLiteral(R"([^/]\.(?:%1)\z)")
+            .arg(ExtensionGroup(FILE_EXTENSIONS)),
         QRegularExpression::CaseInsensitiveOption);
     return NAMED.match(name).hasMatch();
 }
@@ -115,6 +116,22 @@ bool IsPicture(const QString& path) {
         QStringLiteral(R"(\.(?:png|jpe?g|gif|svg)\z)"),
         QRegularExpression::CaseInsensitiveOption);
     return PICTURE.match(path).hasMatch();
+}
+
+// A file that roost-show may put into the panel.
+bool MayBeShown(const QString& name) {
+    static const QRegularExpression SHOWN(
+        QStringLiteral(R"([^/]\.(?:%1)\z)")
+            .arg(ExtensionGroup(SHOWN_EXTENSIONS)),
+        QRegularExpression::CaseInsensitiveOption);
+    return NamesFile(name) || SHOWN.match(name).hasMatch();
+}
+
+// The command of a Bash call runs roost-show: the name is a command word.
+bool RunsShow(const QString& command) {
+    static const QRegularExpression SHOW(QStringLiteral(
+        R"re((?:\A|[;|(\n]|&&)[ \t]*(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s;|&()"'])*[ \t]+)*(?:[^\s;|&()"'=]*/)?roost-show(?![^\s;|&()<>]))re"));
+    return SHOW.match(command).hasMatch();
 }
 
 // The names of a reply: whole inline code spans (the only form with spaces),
@@ -330,6 +347,8 @@ void SessionFiles::Clear() {
     Replies_.clear();
     Folders_.clear();
     Listings_.clear();
+    Shown_.clear();
+    Shows_.clear();
     Started_ = 0;
 }
 
@@ -346,13 +365,31 @@ void SessionFiles::NoteReply(QString text, const QString& cwd, qint64 at) {
     }
 }
 
+void SessionFiles::NoteShown(const QStringList& output, qint64 at) {
+    const QLatin1StringView mark("roost-show: ");
+    for (const QString& text : output) {
+        for (const QString& line : text.split(u'\n')) {
+            const QString path =
+                line.startsWith(mark) ? line.mid(mark.size()) : QString();
+            if (!path.startsWith(u'/')) {
+                continue;
+            }
+            if (!Shown_.contains(path) && Shown_.size() >= MAX_CHECKED) {
+                DropOldestQuarter(Shown_, [](qint64 last) { return last; });
+            }
+            Shown_[path] = at;
+        }
+    }
+}
+
 void SessionFiles::Feed(QByteArrayView line) {
     // A call is parsed, whether or not it names a file: its id and time are
     // what the result is matched to, and a Grep call has no extension in it.
     // Until the start of the transcript is known every line is read.
     // A reply may name a folder only, with no extension in the line.
     if (Started_ != 0 && !MentionsExtension(line) &&
-        !line.contains("\"tool_use\"") && !line.contains("\"type\":\"text\"")) {
+        !line.contains("\"tool_use\"") && !line.contains("\"type\":\"text\"") &&
+        !line.contains("roost-show")) {
         return;
     }
     const QJsonObject record =
@@ -425,6 +462,16 @@ void SessionFiles::Feed(QByteArrayView line) {
                 Calls_.clear();
             }
             Calls_.insert(id, at);
+            if (block.value(Key("name")).toString() == QStringLiteral("Bash") &&
+                RunsShow(block.value(Key("input"))
+                             .toObject()
+                             .value(Key("command"))
+                             .toString())) {
+                if (Shows_.size() >= MAX_NAMES) {
+                    Shows_.clear();
+                }
+                Shows_.insert(id);
+            }
             CollectStrings(block.value(Key("input")), strings);
             // The question is for the person: its names are a reply's.
             if (main && block.value(Key("name")).toString() ==
@@ -444,6 +491,9 @@ void SessionFiles::Feed(QByteArrayView line) {
                 Calls_.erase(call);
             }
             CollectStrings(block.value(Key("content")), strings);
+            if (Shows_.remove(id)) {
+                NoteShown(strings, at);
+            }
         } else if (reply && type == QStringLiteral("text")) {
             NoteReply(block.value(Key("text")).toString(),
                       record.value(Key("cwd")).toString(), at);
@@ -601,23 +651,40 @@ std::vector<SessionFile> SessionFiles::List(
     const auto newer = [](const SessionFile& a, const SessionFile& b) {
         return a.Mtime != b.Mtime ? a.Mtime > b.Mtime : a.Path < b.Path;
     };
-    // First the replies, so that a file a tool names too is a result.
+    // {shown, the time, the folder}: walked in descending order.
+    std::vector<std::tuple<bool, qint64, QString>> folders;
+    // The roots of everything are no folders of results; the cwd is one only
+    // when roost-show was asked for it.
+    const auto noteFolder = [&](const QString& folder, qint64 at, bool shown) {
+        if (folder.isEmpty() || folder == u"/" || folder == home ||
+            (!shown && folder == root) || folder == config ||
+            closed(folder + u'/', true) || !QFileInfo(folder).isDir()) {
+            return false;
+        }
+        folders.emplace_back(shown, at, folder);
+        return true;
+    };
+    // What roost-show showed comes first, whatever its age.
+    QSet<QString> shownFolders;
+    for (auto it = Shown_.cbegin(); it != Shown_.cend(); ++it) {
+        const QString canonical = canonicalOf(it.key());
+        if (noteFolder(canonical, it.value(), true)) {
+            shownFolders.insert(canonical);
+        } else if (MayBeShown(canonical)) {
+            add(canonical, 0, true);
+        }
+    }
+    // Then the replies, so that a file a tool names too is a result.
     for (auto it = Replies_.cbegin(); it != Replies_.cend(); ++it) {
         add(resolveReply(it.key()), Started_, true);
     }
-    // Then the pictures directly in the folders the replies name, the folder
-    // named last first.
-    std::vector<std::pair<qint64, QString>> folders;
+    // Then the pictures directly in the folders shown, and then in the ones
+    // named in the replies, the folder named last first.
     for (auto it = Folders_.cbegin(); it != Folders_.cend(); ++it) {
         const QString folder = resolveReply(it.key());
-        // The roots of everything are no folders of results.
-        if (folder.isEmpty() || folder == u"/" || folder == home ||
-            folder == root || folder == config ||
-            folder == canonicalOf(it.key().second) ||
-            closed(folder + u'/', true) || !QFileInfo(folder).isDir()) {
-            continue;
+        if (folder != canonicalOf(it.key().second)) {
+            noteFolder(folder, it.value(), false);
         }
-        folders.emplace_back(it.value(), folder);
     }
     std::ranges::sort(folders, std::greater{});
     QSet<QString> fromFolders;
@@ -627,7 +694,7 @@ std::vector<SessionFile> SessionFiles::List(
     // past that is found only when a reply names it.
     qsizetype budget = MAX_CHECKED;
     qsizetype room = MAX_FOLDER_PICTURES;
-    for (const auto& [at, folder] : folders) {
+    for (const auto& [shown, at, folder] : folders) {
         if (budget <= 0 || room <= 0) {
             break;
         }
@@ -656,7 +723,8 @@ std::vector<SessionFile> SessionFiles::List(
         std::vector<SessionFile> pictures;
         for (const QString& entry : std::as_const(listing.Pictures)) {
             if (auto file = accept(QFileInfo(entry).canonicalFilePath(),
-                                   Started_, true)) {
+                                   shownFolders.contains(folder) ? 0 : Started_,
+                                   true)) {
                 pictures.push_back(std::move(*file));
             }
         }

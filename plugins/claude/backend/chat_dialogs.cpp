@@ -263,8 +263,6 @@ QStringList HookCommand(const QString& hook, const QString& appImage) {
 
 namespace {
 
-constexpr QLatin1StringView HOOKS_JSON{"roost/hooks/hooks.json"};
-
 // The command goes through a shell: every word in single quotes, then the
 // whole written as the JSON string it sits in.
 QByteArray HookCommandLiteral(const QStringList& command) {
@@ -279,6 +277,11 @@ QByteArray HookCommandLiteral(const QStringList& command) {
         .toJson(QJsonDocument::Compact)
         .mid(1)
         .chopped(1);
+}
+
+// What a file of the copy holds.
+QByteArray CopyContent(QFile& source, const QByteArray& literal) {
+    return source.readAll().replace("\"@HOOK_COMMAND@\"", literal);
 }
 
 }  // namespace
@@ -306,11 +309,15 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
             return std::unexpected(
                 QStringLiteral("cannot read %1 or write %2").arg(path, target));
         }
-        QByteArray content = in.readAll();
-        content.replace("\"@HOOK_COMMAND@\"", literal);
+        const QByteArray content = CopyContent(in, literal);
         QFile out(destination);
+        const bool runs = (in.permissions() & QFileDevice::ExeOwner) != 0;
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-            out.write(content) != content.size()) {
+            out.write(content) != content.size() ||
+            (runs &&
+             !out.setPermissions(out.permissions() | QFileDevice::ExeOwner |
+                                 QFileDevice::ExeUser | QFileDevice::ExeGroup |
+                                 QFileDevice::ExeOther))) {
             return std::unexpected(
                 QStringLiteral("cannot write %1").arg(destination));
         }
@@ -318,17 +325,46 @@ std::expected<void, QString> PrepareMarketplace(const QString& source,
     return {};
 }
 
-bool HooksJsonIsCurrent(const QString& source, const QStringList& command,
-                        const QString& copy) {
-    QFile in(QDir(source).filePath(HOOKS_JSON));
-    QFile installed(QDir(copy).filePath(HOOKS_JSON));
-    if (command.isEmpty() || !in.open(QIODevice::ReadOnly) ||
-        !installed.open(QIODevice::ReadOnly)) {
+bool CopyIsCurrent(const QString& source, const QStringList& command,
+                   const QString& copy) {
+    const QDir from(source);
+    const QDir to(copy);
+    if (command.isEmpty() || !from.exists() || !to.exists()) {
         return true;
     }
-    QByteArray expected = in.readAll();
-    expected.replace("\"@HOOK_COMMAND@\"", HookCommandLiteral(command));
-    return installed.readAll() == expected;
+    const QByteArray literal = HookCommandLiteral(command);
+    QDirIterator files(source, QDir::Files | QDir::Hidden,
+                       QDirIterator::Subdirectories);
+    while (files.hasNext()) {
+        const QString path = files.next();
+        // The Finder writes its own, in the package too.
+        if (files.fileName() == u".DS_Store") {
+            continue;
+        }
+        QFile in(path);
+        if (!in.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        QFile installed(to.filePath(from.relativeFilePath(path)));
+        if (!installed.open(QIODevice::ReadOnly) ||
+            installed.readAll() != CopyContent(in, literal) ||
+            (in.permissions() & QFileDevice::ExeOwner) !=
+                (installed.permissions() & QFileDevice::ExeOwner)) {
+            return false;
+        }
+    }
+    // A file an earlier roost had. Hidden ones, at any depth, and the icon of
+    // a folder are not ours to judge (the Finder and Claude Code write their
+    // own).
+    QDirIterator copied(copy, QDir::Files, QDirIterator::Subdirectories);
+    while (copied.hasNext()) {
+        const QString extra = to.relativeFilePath(copied.next());
+        if (!extra.startsWith(u'.') && !extra.contains(u"/.") &&
+            copied.fileName() != u"Icon\r" && !from.exists(extra)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool HookCommandExists(const QString& path) {

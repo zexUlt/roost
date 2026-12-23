@@ -761,7 +761,8 @@ target_compile_definitions(chat_items_test PRIVATE
 roost_add_qt_test(session_files_test plugins/session_files_test.cpp
     claude_adapter_lib)
 target_compile_definitions(session_files_test PRIVATE
-    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+    FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    MARKETPLACE_DIR="${PROJECT_SOURCE_DIR}/plugins/claude/marketplace")
 
 # The commands of the Claude plugin: the adapter binary behind a fake `claude`,
 # and the manifest of the built plugin through the real roostd.

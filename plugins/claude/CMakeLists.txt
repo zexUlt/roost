@@ -52,4 +52,6 @@ foreach(file ${_marketplace_files})
 endforeach()
 install(DIRECTORY marketplace/
     DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/claude/claude-marketplace
-    COMPONENT roost)
+    COMPONENT roost
+    # bin/roost-show is run as a program.
+    USE_SOURCE_PERMISSIONS)
