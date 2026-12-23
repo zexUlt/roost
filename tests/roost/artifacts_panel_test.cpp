@@ -782,6 +782,48 @@ private:
             Panel(), QRectF(0, 0, column->width(), column->height()));
     }
 
+    // The chosen row lies whole in the list.
+    bool ChoiceInView() {
+        QQuickItem* const list = In("artifactsList");
+        for (QQuickItem* row : ItemsNamed("artifactsRow")) {
+            if (row->property("current").toBool()) {
+                const QRectF at = row->mapRectToItem(
+                    list, QRectF(0, 0, row->width(), row->height()));
+                return at.top() >= 0 && at.bottom() <= list->height();
+            }
+        }
+        return false;
+    }
+
+    // Results and All files of a few folders at a large font, on Results.
+    void BootNotesAtALargeFont() {
+        QVERIFY(
+            WriteFile(Dir_->filePath("config/settings.json"),
+                      QJsonDocument(QJsonObject{{"uiFontSize", 26}}).toJson()));
+        WorkName_ = "notes";
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray list;
+        int age = 0;
+        const QString plan = Dir_->filePath("home/.claude/plans/plan.md");
+        QVERIFY(WriteFile(plan, "x\n"));
+        list.append(Result(Entry(plan, now, true)));
+        for (const QString& name :
+             {"docs/report.md", "shots/a.png", "shots/b.png", "docs/setup.md",
+              "build/run.log", "tmp/notes.txt"}) {
+            QVERIFY(WriteFile(Work(name), "x\n"));
+            const QJsonObject entry = Entry(Work(name), now - 1000 * ++age);
+            list.append(age < 4 ? Result(entry) : entry);
+        }
+        Boot(Files(list));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Window()->resize(qMax(1040, Window()->minimumWidth()),
+                         qMax(720, Window()->minimumHeight()));
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 4, TIMEOUT_MS);
+    }
+
     // The value of the property of the list, a real.
     double ListReal(const char* name) {
         return In("artifactsList")->property(name).toDouble();
@@ -2137,6 +2179,107 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             ListReal("height") >= roost::Theme::controlHeight(), TIMEOUT_MS);
         QVERIFY(InPanel("artifactsViewer").height() > 40);
+    }
+
+    // Results has no groups: no header of All files stays in it, also after a
+    // short list of All files was scrolled.
+    void NoGroupHeaderOfAllFilesStaysInResults() {
+        BootNotesAtALargeFont();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Choose("report.md");
+        // A stacked, short list, wide enough for the buttons with words.
+        ClickTab("all");
+        NextFrame();
+        ResizePanel(1500, 500);
+        NextFrame();
+        ClickTab("results");
+        NextFrame();
+        NextFrame();
+        QVERIFY(Panel()->property("narrow").toBool());
+        for (QQuickItem* header : ItemsNamed("artifactsGroup")) {
+            QVERIFY2(!header->isVisible(),
+                     qPrintable(header->property("text").toString()));
+        }
+    }
+
+    // The list of the other tab starts at its top; the short list brings
+    // the chosen row into view.
+    void TheOtherTabShowsTheChosenRow() {
+        BootNotesAtALargeFont();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Choose("report.md");
+        NextFrame();
+        NextFrame();
+        ClickTab("all");
+        NextFrame();
+        // The height of the new list settles in the next frames.
+        NextFrame();
+        NextFrame();
+        QVERIFY(ChoiceInView());
+    }
+
+    // A chosen row that was scrolled out of view does not pull the list back
+    // at a new height.
+    void AScrollAwayFromTheChoiceSurvivesANewHeight() {
+        QStringList names;
+        for (int i = 0; i < 40; ++i) {
+            names.append(QString("file-%1.log").arg(i, 2, 10, QChar('0')));
+        }
+        Boot(Files(Fixture(names)));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenAll();
+        QTRY_COMPARE_WITH_TIMEOUT(Names().isEmpty(), false, TIMEOUT_MS);
+        ResizePanel(900);
+        Choose("file-00.log");
+        QVERIFY(In("artifactsList")->setProperty("contentY", 500.0));
+        for (const QSize& size :
+             {QSize(600, 720), QSize(600, 500), QSize(900, 720)}) {
+            ResizePanel(size.width(), size.height());
+            // keepChoice is queued: the frame after it.
+            NextFrame();
+            QCOMPARE(ListReal("contentY"), 500.0);
+        }
+    }
+
+    // The least height is the same on both tabs, the threshold and the list
+    // grow with the font, and the filter joins the tabs where it fits.
+    void TheNarrowLayoutGrowsWithTheFontAndKeepsItsLeast() {
+        QVERIFY(
+            WriteFile(Dir_->filePath("config/settings.json"),
+                      QJsonDocument(QJsonObject{{"uiFontSize", 26}}).toJson()));
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Window()->resize(1900, 900);
+        OpenAll();
+        const int below = Panel()->property("stackedBelow").toInt();
+        QVERIFY(below > 720);
+        ResizePanel(below, 900);
+        QTRY_VERIFY_WITH_TIMEOUT(ListColumn().width() > 280, TIMEOUT_MS);
+        QVERIFY(ListColumn().width() < below);
+        ResizePanel(below - 1, 900);
+        QTRY_COMPARE_WITH_TIMEOUT(ListColumn().width(), double(below - 1),
+                                  TIMEOUT_MS);
+        // Room for the filter beside the tabs, then none.
+        QVERIFY(InPanel("artifactsFilter").left() >
+                InPanel("artifactsTabs").right());
+        ResizePanel(int(Panel()->property("minimumWidth").toDouble()), 900);
+        QTRY_VERIFY_WITH_TIMEOUT(InPanel("artifactsFilter").top() >
+                                     InPanel("artifactsTabs").bottom(),
+                                 TIMEOUT_MS);
+        // Here the filter has its own line, so All files needs the more.
+        const double least = Panel()->property("minimumHeight").toDouble();
+        ClickTab("results");
+        QTRY_COMPARE_WITH_TIMEOUT(TabNow(), QString("results"), TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(Panel()->property("minimumHeight").toDouble(), least);
     }
 
     // Across 720 and back the items are the same: the choice, the scroll of the

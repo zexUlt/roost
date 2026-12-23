@@ -150,9 +150,15 @@ FocusScope {
         // choice is the path, and the row follows it.
         applying = true;
         selectedPath = path;
+        // Before the model, not by a binding: a list given its new model while
+        // it still has sections keeps a header of the old tab.
+        fileList.section.property = tab === "all" ? "groupKey" : "";
         fileList.model = shownFiles;
         fileList.currentIndex = shownFiles.findIndex(file => file.path === path);
         applying = false;
+        // The new model starts at its top: the choice is brought into view.
+        fileList.choiceSeen = true;
+        Qt.callLater(fileList.keepChoice);
         if ((tab === "results" || matcher === null) && path !== "") {
             remember(path);
         }
@@ -236,26 +242,44 @@ FocusScope {
 
     // A narrow panel puts the list over the viewer. Only the width decides, and
     // nothing of the layout changes the width or `minimumWidth`.
-    readonly property int stackedBelow: 720
+    readonly property int stackedBelow: Math.round(720 * Roost.theme.fontScale)
     readonly property bool narrow: width < stackedBelow
 
+    // Stacked, the filter is in the line of the tabs when 16 letters fit there.
+    // The width of the tabs is taken without the query, which changes the
+    // count while the person types.
+    readonly property bool filterInline: {
+        const typed = (String(files.length).length - String(shownAll.length).length) * Math.ceil(metrics.averageCharacterWidth);
+        const room = width - 2 * Roost.theme.panelPadding - plate.implicitWidth - typed - Roost.theme.space;
+        return narrow && room >= Math.ceil(16 * metrics.averageCharacterWidth);
+    }
+    // The filter under the line of the tabs, when it is there.
+    readonly property real filterRow: Roost.theme.space + filterField.implicitHeight
+
     // The list over the viewer is as high as its rows, up to 36% of the panel,
-    // and never lower than the filter and one row (with its group header).
-    readonly property real listTop: (filterField.visible ? Roost.theme.space + filterField.implicitHeight : 0) + Roost.theme.spaceSmall
-    readonly property real rowLeast: Math.max(Roost.theme.controlHeight, Math.ceil(metrics.lineSpacing + labelMetrics.lineSpacing) + 12)
+    // less where the file would get under four lines, and never lower than the
+    // filter and one row (with its group header).
+    readonly property real listTop: (filterField.visible && !filterInline ? filterRow : 0) + Roost.theme.spaceSmall
+    readonly property real rowLeast: Math.max(Roost.theme.controlHeight, Math.ceil(metrics.lineSpacing) + 12)
     readonly property real groupHeight: Math.max(24, Math.ceil(labelMetrics.lineSpacing) + Roost.theme.space + Roost.theme.spaceSmall)
-    readonly property real stackedListLeast: listTop + (tab === "all" ? groupHeight : 0) + rowLeast
+    // Under the list: the name of the file and four lines of it.
+    readonly property real fileLeast: viewerHead.implicitHeight + 2 * Roost.theme.spaceSmall + 2 + Roost.theme.panelPadding + Math.ceil(4 * Math.max(metrics.lineSpacing, terminalMetrics.lineSpacing))
+    // A row of Results may have two lines and has no header over it.
+    readonly property real stackedListLeast: listTop + (tab === "all" ? groupHeight + rowLeast : Math.max(rowLeast, Math.ceil(metrics.lineSpacing + labelMetrics.lineSpacing) + 12))
     readonly property real stackedListHeight: {
         const rows = tabEmptyLabel.visible ? tabEmptyLabel.implicitHeight + 2 * Roost.theme.panelPadding : Math.ceil(fileList.contentHeight);
-        return Math.max(stackedListLeast, Math.min(listTop + rows, Math.round(height * 0.36)));
+        const most = Math.min(Math.round(height * 0.36), height - content.headHeight - fileLeast);
+        return Math.max(stackedListLeast, Math.min(listTop + rows, most));
     }
 
     readonly property real minimumWidth: Math.max(listLeast, Roost.theme.panelPadding + Roost.theme.space + 80 + 2 * (Roost.theme.iconButtonSize + Roost.theme.spaceSmall) + fitButton.implicitWidth + sizeButton.implicitWidth + 2 * Roost.theme.spaceSmall)
     // Stacked, the tabs, the list, the name of the file and four lines of it
-    // lie one over another.
+    // lie one over another. The list is that of All files on both tabs: a
+    // click on a tab does not move the window.
     readonly property real minimumHeight: {
         const usual = 2 * Roost.theme.panelPadding + Math.ceil(10 * metrics.lineSpacing);
-        return narrow ? Math.max(usual, Math.ceil(tabsCell.implicitHeight + stackedListLeast + viewerHead.implicitHeight + 2 * Roost.theme.spaceSmall + 2 + 4 * metrics.lineSpacing)) : usual;
+        const list = (filterInline ? 0 : filterRow) + Roost.theme.spaceSmall + groupHeight + rowLeast;
+        return narrow ? Math.max(usual, Math.ceil(content.headHeight + list + fileLeast)) : usual;
     }
 
     function extensionOf(path) {
@@ -706,6 +730,12 @@ FocusScope {
         font: Roost.theme.metaFont
     }
 
+    FontMetrics {
+        id: terminalMetrics
+
+        font: Roost.theme.terminalFont
+    }
+
     // The indent of a level of a list in a document: 20 at the usual font.
     readonly property int listIndent: 4 * Math.round(metrics.height * 1.25 / 4)
 
@@ -754,7 +784,7 @@ FocusScope {
     // The list grows with the font: not narrower than 20 letters of rowFont
     // or the tabs.
     readonly property real listLeast: Math.max(200, Math.ceil(20 * metrics.averageCharacterWidth), plate.implicitWidth + 2 * Roost.theme.panelPadding)
-    readonly property real listWidth: Math.max(280, listLeast)
+    readonly property real listWidth: Math.max(Math.round(280 * Roost.theme.fontScale), listLeast)
     readonly property var tabsModel: [
         {
             "name": "results",
@@ -866,7 +896,7 @@ FocusScope {
         // the name and the viewer. The items are the same in both, so the
         // choice, the scroll and the keyboard stay; declared in the order of
         // Tab, the list before the file.
-        readonly property real headHeight: root.narrow ? tabsCell.implicitHeight : Math.max(tabsCell.implicitHeight, viewerHead.implicitHeight + 2 * Roost.theme.spaceSmall)
+        readonly property real headHeight: root.narrow ? Math.max(tabsCell.implicitHeight, root.filterInline ? filterField.implicitHeight + 2 * Roost.theme.spaceSmall : 0) : Math.max(tabsCell.implicitHeight, viewerHead.implicitHeight + 2 * Roost.theme.spaceSmall)
         readonly property real bodyTop: headHeight + 1
 
         Item {
@@ -1000,45 +1030,43 @@ FocusScope {
             }
         }
 
-        ColumnLayout {
+        RoostField {
+            id: filterField
+
+            objectName: "artifactsFilter"
+            // In the line of the tabs, or over the list.
+            x: root.filterInline ? plate.x + plate.width + Roost.theme.space : Roost.theme.panelPadding
+            y: root.filterInline ? (content.headHeight - height) / 2 : content.bodyTop + Roost.theme.space
+            width: (root.narrow ? content.width : root.listWidth) - x - Roost.theme.panelPadding
+            height: implicitHeight
+            visible: root.tab === "all"
+            minHeight: Roost.theme.controlHeight
+            placeholderText: "Filter by name, e.g. *.md"
+            Accessible.name: "Filter files by name"
+            text: root.query
+            onTextEdited: root.query = text
+            Keys.onDownPressed: root.focusList()
+            Keys.onReturnPressed: root.focusList()
+            Keys.onEnterPressed: root.focusList()
+            Keys.onEscapePressed: {
+                if (text !== "") {
+                    root.query = "";
+                } else {
+                    root.focusList();
+                }
+            }
+        }
+
+        Item {
             id: listColumn
 
             y: content.bodyTop
             width: root.narrow ? content.width : root.listWidth
             height: root.narrow ? root.stackedListHeight : content.height - y
             visible: !root.noResults
-            spacing: 0
-
-            RoostField {
-                id: filterField
-
-                objectName: "artifactsFilter"
-                Layout.fillWidth: true
-                Layout.leftMargin: Roost.theme.panelPadding
-                Layout.rightMargin: Roost.theme.panelPadding
-                Layout.topMargin: Roost.theme.space
-                visible: root.tab === "all"
-                minHeight: Roost.theme.controlHeight
-                placeholderText: "Filter by name, e.g. *.md"
-                Accessible.name: "Filter files by name"
-                text: root.query
-                onTextEdited: root.query = text
-                Keys.onDownPressed: root.focusList()
-                Keys.onReturnPressed: root.focusList()
-                Keys.onEnterPressed: root.focusList()
-                Keys.onEscapePressed: {
-                    if (text !== "") {
-                        root.query = "";
-                    } else {
-                        root.focusList();
-                    }
-                }
-            }
-
             Item {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.topMargin: Roost.theme.spaceSmall
+                anchors.fill: parent
+                anchors.topMargin: root.listTop
 
                 Label {
                     id: tabEmptyLabel
@@ -1085,17 +1113,25 @@ FocusScope {
 
                     ScrollBar.vertical: ScrollBar {}
 
-                    // Stacked, the list is short: a new height keeps the
-                    // chosen row in view.
+                    // Stacked, the list is short: a new height keeps in view
+                    // the chosen row that was in view, and leaves the scroll of
+                    // a person who has gone elsewhere.
+                    property real lastHeight: 0
+                    property bool choiceSeen: false
                     function keepChoice() {
-                        if (root.narrow && currentIndex >= 0) {
+                        if (choiceSeen && root.narrow && currentIndex >= 0) {
                             positionViewAtIndex(currentIndex, ListView.Contain);
                         }
+                        choiceSeen = false;
                     }
-                    onHeightChanged: Qt.callLater(keepChoice)
+                    onHeightChanged: {
+                        const row = currentItem;
+                        choiceSeen = choiceSeen || (row !== null && row.y >= contentY && row.y + row.height <= contentY + lastHeight);
+                        lastHeight = height;
+                        Qt.callLater(keepChoice);
+                    }
 
                     // The headers are no stops of the cursor.
-                    section.property: root.tab === "all" ? "groupKey" : ""
                     section.criteria: ViewSection.FullString
                     section.delegate: Item {
                         id: groupHead
