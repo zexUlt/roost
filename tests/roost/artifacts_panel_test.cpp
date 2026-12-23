@@ -1014,6 +1014,9 @@ private slots:
         Choose("plan.md");
         QTRY_COMPARE_WITH_TIMEOUT(Kind(), QString("markdown"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsMarkdown"), TIMEOUT_MS);
+        // Narrower than `readableColumns` at any font: a wider text keeps its
+        // width while the panel changes.
+        ResizePanel(500);
         QQuickItem* const slot = SlotByInstance("list");
         const QPoint from =
             slot->mapToScene(QPointF(slot->width(), 60)).toPoint();
