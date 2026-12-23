@@ -31,10 +31,12 @@ inline constexpr int PUBLISH_TIMEOUT_MS = 10000;
 // The plugin `agent` in `directory`: the fixture backend, the chat commands
 // (internal, as the real ones), the sessions `ids` it lists. `chat` false: no
 // chat commands and no capability chat, only the sessions. The commands
-// fixture.* are those of the agents fixchat and claude.
+// fixture.* are those of the agents fixchat and claude. `loaded`: it also has
+// the optional chat.loaded, which the sessions list runs by itself (so it
+// shows in chat.calls).
 inline bool WriteChatAgent(const QString& directory, const QString& agent,
                            const QStringList& ids, bool chat = true,
-                           const QString& cwd = "/") {
+                           const QString& cwd = "/", bool loaded = false) {
     QDir dir(directory);
     if (!dir.mkpath(".") || !QFile::link(QStringLiteral(FIXTURE_BACKEND_PATH),
                                          dir.filePath("backend"))) {
@@ -56,6 +58,11 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
             break;
         }
         const QString id = agent + '.' + verb;
+        commands.append(
+            QJsonObject{{"id", id}, {"title", id}, {"internal", true}});
+    }
+    if (chat && loaded) {
+        const QString id = agent + ".chat.loaded";
         commands.append(
             QJsonObject{{"id", id}, {"title", id}, {"internal", true}});
     }

@@ -979,8 +979,10 @@ target_compile_definitions(sessions_signs_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    FIXTURE_BACKEND_PATH="$<TARGET_FILE:fixture_backend>"
     ROOST_PLUGINS_DIR="${PROJECT_BINARY_DIR}/roost-plugins")
-add_dependencies(sessions_signs_test roostd fake_tui claude-adapter sessions_qml)
+add_dependencies(sessions_signs_test roostd fake_tui fixture_backend
+    claude-adapter sessions_qml)
 
 # The pull request of a session's branch in the list and in the terminal head
 # (plugin pulls): the real roostd and backend, a real repository, a fake gh.

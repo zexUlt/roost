@@ -2130,6 +2130,58 @@ FocusScope {
         }
     }
 
+    // The sessions whose chat is loaded (design.md §18), by agent:
+    // {"<agent>": [id]}. From `<agent>.chat.loaded`, kept nowhere else.
+    property var loadedChats: ({})
+    property var loadedSubscriptions: []
+    // Drops the answers and events of an ask that a newer one replaced.
+    property int loadedGeneration: 0
+
+    function setLoaded(agent, sessions) {
+        loadedChats = Object.assign({}, loadedChats, {
+            [agent]: Array.from(sessions ?? [])
+        });
+    }
+
+    function forgetLoaded() {
+        loadedGeneration++;
+        for (const id of loadedSubscriptions) {
+            Roost.bus.unsubscribe(id);
+        }
+        loadedSubscriptions = [];
+        loadedChats = {};
+    }
+
+    // Asks every agent that has the command. No command or a failed one: no
+    // marks and no message.
+    function askLoaded() {
+        forgetLoaded();
+        if (Roost.commands === null || Roost.bus === null || !Roost.connected) {
+            return;
+        }
+        const mine = loadedGeneration;
+        agentsWithCommand("chat.loaded", agents => {
+            if (mine !== loadedGeneration) {
+                return;
+            }
+            for (const agent of agents) {
+                // An event that comes before the answer wins over it.
+                let told = false;
+                loadedSubscriptions.push(Roost.bus.subscribe(agent + ".chat.loaded", root, (name, payload) => {
+                    if (mine === loadedGeneration) {
+                        told = true;
+                        setLoaded(agent, payload?.sessions);
+                    }
+                }));
+                runCommand(agent, "chat.loaded", {}, (error, result) => {
+                    if (mine === loadedGeneration && !told && !error) {
+                        setLoaded(agent, result?.sessions);
+                    }
+                });
+            }
+        }, () => {});
+    }
+
     // `Roost.commands` is null in a window that has no API (some tests).
     Component.onCompleted: {
         if (Roost.commands !== null) {
@@ -2137,8 +2189,13 @@ FocusScope {
         }
         registerAgentCommands();
         loadHelpKeys();
+        askLoaded();
         if (Roost.connected) {
             readStore();
+        }
+        if (Roost.bus !== null) {
+            // A new adapter has no chats and sends no event of that.
+            Roost.bus.subscribe("session.adapterStarted", root, () => root.askLoaded());
         }
     }
 
@@ -2173,6 +2230,7 @@ FocusScope {
 
         function onPluginsChanged() {
             root.registerAgentCommands();
+            root.askLoaded();
         }
 
         function onConnectedChanged() {
@@ -2186,7 +2244,9 @@ FocusScope {
                 // the window says it is connected: pluginsChanged then finds
                 // the panel not connected, and no other comes.
                 root.registerAgentCommands();
+                root.askLoaded();
             } else {
+                root.forgetLoaded();
                 root.storeGeneration++;
                 sessionsList.storeLost();
             }
@@ -2808,6 +2868,8 @@ FocusScope {
             readonly property string pullsKey: isHeader ? "" : model.agent + "/" + model.id
             readonly property var pull: isHeader ? null : pullsFeed.summary(pullsKey)
             readonly property bool isUnread: !isHeader && model.unread
+            // The chat of the session is loaded: it opens at once.
+            readonly property bool isLoaded: !isHeader && (root.loadedChats[model.agent] ?? []).includes(model.id)
             // A new stamp of the wait: the clock of the rows starts from it,
             // not from the phase of the minute timer.
             readonly property double waitingStamp: isHeader ? 0 : (model.waitingSince || 0)
@@ -2859,7 +2921,7 @@ FocusScope {
             // What a screen reader says of the row: the words of its lines
             // and the signs that are drawn, not the picture.
             Accessible.role: Accessible.ListItem
-            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.detailWord(model), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : []).join(", ")
+            Accessible.name: isHeader ? (model.category === "" ? "Uncategorized" : root.oneLine(model.category)) + ", " + model.count + (model.folded ? ", folded" : "") : [root.oneLine(model.title), root.detailWord(model), root.oneLine(model.cwd)].concat(isOpen ? ["open"] : [], isUnread ? ["unread"] : [], isLoaded ? ["chat loaded"] : []).join(", ")
             Accessible.selectable: true
             Accessible.selected: isCursor
             // A row is as high as its text needs and not lower than the row of
@@ -3104,6 +3166,31 @@ FocusScope {
                     if (status === Image.Error && !row.isHeader && !bundledOnly)
                         failedAgent = row.model.agent;
                 }
+            }
+
+            // The chat of the session is loaded: a flame under the icon of the
+            // agent. Not a button: a click on it is a click on the row.
+            // Tabler Icons, icons/outline/flame.svg (THIRD_PARTY_LICENSES).
+            Icon {
+                id: loadedMark
+
+                objectName: "loadedMark"
+                visible: row.showsDetail && row.isLoaded
+                x: agentIcon.x + Math.round((agentIcon.width - width) / 2)
+                y: agentIcon.y + agentIcon.height + 2
+                size: 12
+                color: Roost.theme.textSecondary
+                paths: '<path d="M12 10.941c2.333 -3.308 .167 -7.823 -1 -8.941c0 3.395 -2.235 5.299 -3.667 6.706c-1.43 1.408 -2.333 3.294 -2.333 5.588c0 3.704 3.134 6.706 7 6.706c3.866 0 7 -3.002 7 -6.706c0 -1.712 -1.232 -4.403 -2.333 -5.588c-2.084 3.353 -3.257 3.353 -4.667 2.235"/>'
+
+                HoverHandler {
+                    id: loadedHover
+
+                    margin: 6
+                }
+
+                ToolTip.visible: loadedHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: "Chat is loaded and opens at once"
             }
 
             // The title and the second line, centred in the row.

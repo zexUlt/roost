@@ -640,6 +640,25 @@ void ChatSessions::PublishEvent(Chat& chat, const QString& kind,
                   payload);
 }
 
+QJsonObject ChatSessions::LoadedSet() const {
+    QJsonArray sessions;
+    for (const auto& [id, chat] : Chats_) {
+        // An open of a session that left the listing is refused, warm or not.
+        if (chat->Loaded && Find(Listing_, id) != nullptr) {
+            sessions.append(id);
+        }
+    }
+    return {{Key("sessions"), sessions}};
+}
+
+void ChatSessions::PublishLoaded() {
+    QJsonObject loaded = LoadedSet();
+    if (loaded != LoadedSaid_) {
+        LoadedSaid_ = std::move(loaded);
+        Host_.Publish(QStringLiteral("claude.chat.loaded"), LoadedSaid_);
+    }
+}
+
 void ChatSessions::PublishStatus(Chat& chat) {
     const QJsonObject status = StatusOf(chat);
     if (chat.LastStatus.isEmpty()) {
@@ -1046,6 +1065,7 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     const bool first = !std::exchange(chat.Loaded, true);
     const bool forced = std::exchange(chat.ForceReset, false);
     if (first) {
+        PublishLoaded();
         // An open that waits is answered with the list itself; one that has
         // got its empty answer already needs the event.
         if (static_cast<int>(chat.Waiters.size()) < chat.Opens) {
@@ -1163,6 +1183,7 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
         }
     }
     ApplyListingToHeld(run);
+    PublishLoaded();
     SyncWatcher();
     RemoveGoneImages();
 }
@@ -1426,6 +1447,7 @@ bool ChatSessions::Close(const QString& id) {
         ++chat.Generation;
         Reader_.Forget(chat.TranscriptId);
         Chats_.erase(id);
+        PublishLoaded();
         SyncWatcher();
         if (Chats_.empty()) {
             Reader_.Stop();
@@ -1473,6 +1495,7 @@ void ChatSessions::DropWarm(QString id, std::optional<quint64> epoch) {
     std::erase(Warm_, id);
     Reader_.Forget(it->second->TranscriptId);
     Chats_.erase(it);
+    PublishLoaded();
     if (Chats_.empty()) {
         Reader_.Stop();
     }
