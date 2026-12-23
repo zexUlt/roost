@@ -85,10 +85,15 @@ public:
     explicit Server(QObject* parent = nullptr);
     ~Server() override;
 
-    // The part of Listen whose failure a repeat does not mend: the path is
-    // absolute and short enough, the directory is there (made if missing) and
-    // is this user's alone.
-    static std::expected<void, QString> PrepareSocket(
+    struct SocketProblem {
+        QString Reason;
+        // A person has to change something: a repeat fails the same way.
+        bool Permanent = true;
+    };
+
+    // The first part of Listen: the path is absolute and short enough, the
+    // directory is there (made if missing) and is this user's alone.
+    static std::expected<void, SocketProblem> PrepareSocket(
         const QString& socketPath);
 
     // Prepares the socket directory, takes the single-instance lock next to

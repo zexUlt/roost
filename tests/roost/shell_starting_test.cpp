@@ -220,6 +220,11 @@ private slots:
         QCOMPARE(Starts_, 1);
         QVERIFY(testing::SaveSnapshot(qobject_cast<QQuickWindow*>(Root()),
                                       dark ? "dark" : "light"));
+        if (!dark) {
+            auto* const window = qobject_cast<QQuickWindow*>(Root());
+            window->resize(window->minimumWidth(), window->height());
+            QVERIFY(testing::SaveSnapshot(window, "narrow"));
+        }
 
         QVERIFY(QFile::setPermissions(run, mine));
         if (elsewhere) {

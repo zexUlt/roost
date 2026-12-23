@@ -9,9 +9,13 @@
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QTemporaryFile>
 #include <QtLogging>
 
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -26,6 +30,36 @@ namespace {
 constexpr int STOP_POLL_MS = 50;
 // How much of the end of what a start added to the start log is read.
 constexpr qint64 MAX_REASON_BYTES = 64LL * 1024;
+// The most of a line that goes into the banner.
+constexpr qsizetype MAX_REASON_CHARS = 1000;
+
+// Whether `path` opens for appending as a regular file of this user, not
+// through a link; `flags` may add O_CREAT.
+bool OpensOwnFile(const QString& path, int flags) {
+    const int fd = ::open(
+        QFile::encodeName(path).constData(),
+        O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | flags,
+        S_IRUSR | S_IWUSR);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat info{};
+    const bool own = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+                     info.st_uid == ::geteuid();
+    ::close(fd);
+    return own;
+}
+
+// Whether the directory of `path` is this user's; made if only it is missing,
+// as roostd makes it.
+bool InOwnDirectory(const QString& path) {
+    const QByteArray directory =
+        QFile::encodeName(QFileInfo(path).absolutePath());
+    ::mkdir(directory.constData(), S_IRWXU);
+    struct stat info{};
+    return ::lstat(directory.constData(), &info) == 0 &&
+           S_ISDIR(info.st_mode) && info.st_uid == ::geteuid();
+}
 }  // namespace
 
 DaemonLauncher::Command DaemonLauncher::DefaultCommand(
@@ -88,12 +122,13 @@ std::expected<void, QString> DaemonLauncher::StartDetached(
     QProcess* child = owned.release();
     RUNNING->append(child);
     QObject::connect(child, &QProcess::finished, child,
-                     [child, exited = command.Exited](
+                     [child, exited = command.Exited, pid = child->processId()](
                          int code, QProcess::ExitStatus status) {
                          RUNNING->removeOne(child);
                          child->deleteLater();
                          if (exited) {
-                             exited(status == QProcess::NormalExit ? code : -1);
+                             exited(status == QProcess::NormalExit ? code : -1,
+                                    pid);
                          }
                      });
     return {};
@@ -158,11 +193,13 @@ bool DaemonLauncher::StartProcess() {
     }
     GaveUp_ = false;
     ExitReason_.clear();
-    LogOffset_ = QFileInfo(command.StartLog).size();
-    command.Exited = [self = QPointer(this),
-                      start = ++StartNumber_](int exitCode) {
+    command.StartLog = StartLogPath();
+    LogPath_ = command.StartLog;
+    LogOffset_ = QFileInfo(LogPath_).size();
+    command.Exited = [self = QPointer(this), start = ++StartNumber_](
+                         int exitCode, qint64 pid) {
         if (self) {
-            self->OnExited(start, exitCode);
+            self->OnExited(start, exitCode, pid);
         }
     };
     if (const auto started = Start_(command); !started) {
@@ -303,9 +340,8 @@ void DaemonLauncher::OnTimeout() {
     if (!ExitReason_.isEmpty()) {
         failure += QStringLiteral(": ") + ExitReason_;
     }
-    if (!Command_.StartLog.isEmpty() &&
-        QFileInfo(Command_.StartLog).dir().exists()) {
-        failure += QStringLiteral("; see %1").arg(Command_.StartLog);
+    if (QFileInfo::exists(LogPath_)) {
+        failure += QStringLiteral("; see %1").arg(LogPath_);
     }
     if (failure != Failure_) {
         qWarning("roost: %s", qUtf8Printable(failure));
@@ -315,46 +351,73 @@ void DaemonLauncher::OnTimeout() {
     SetStarting(false);
 }
 
-void DaemonLauncher::OnExited(int start, int exitCode) {
+QString DaemonLauncher::StartLogPath() {
+    const QString& wanted = Command_.StartLog;
+    if (wanted.isEmpty() ||
+        (InOwnDirectory(wanted) && OpensOwnFile(wanted, O_CREAT))) {
+        return wanted;
+    }
+    // One file for all the starts of this window. mkstemp makes it anew, 0600.
+    if (!OpensOwnFile(FallbackLog_, 0)) {
+        QTemporaryFile file(QDir::tempPath() +
+                            QStringLiteral("/roostd.start.XXXXXX.log"));
+        file.setAutoRemove(false);
+        FallbackLog_ = file.open() ? file.fileName() : QString();
+    }
+    return FallbackLog_;
+}
+
+void DaemonLauncher::OnExited(int start, int exitCode, qint64 pid) {
     // Not the start in flight: a roostd that served and ended later, or one
     // that was given up on. A clean exit says nothing.
     if (start != StartNumber_ || !Starting_ || exitCode == 0) {
         return;
     }
-    ExitReason_ = StartLogReason();
+    ExitReason_ = StartLogReason(pid);
     if (exitCode != protocol::DAEMON_EXIT_REFUSED) {
         return;  // may pass: the timeout ends the start, the next one tries
     }
     GaveUp_ = true;
-    const QString failure =
-        QStringLiteral("roostd did not start: %1. Then press Retry.")
-            .arg(ExitReason_.isEmpty()
-                     ? QStringLiteral("see %1").arg(Command_.StartLog)
-                     : ExitReason_);
+    QString failure = QStringLiteral("roostd did not start");
+    if (!ExitReason_.isEmpty()) {
+        failure += QStringLiteral(": ") + ExitReason_;
+    } else if (QFileInfo::exists(LogPath_)) {
+        failure += QStringLiteral(": see %1").arg(LogPath_);
+    }
+    failure += u'.';
+    if (!ExitReason_.endsWith(QLatin1String(protocol::DAEMON_RESTART_ROOST))) {
+        failure += QStringLiteral(" Then press Retry.");
+    }
     qWarning("roost: %s", qUtf8Printable(failure));
     SetFailure(failure);
     SetStarting(false);
 }
 
-QString DaemonLauncher::StartLogReason() const {
-    QFile log(Command_.StartLog);
+QString DaemonLauncher::StartLogReason(qint64 pid) const {
+    QFile log(LogPath_);
     if (!log.open(QIODevice::ReadOnly) ||
         !log.seek(std::max(LogOffset_, log.size() - MAX_REASON_BYTES))) {
         return {};
     }
     // The line of core/log_sink.hpp; roostd starts its message with its name.
-    static const QRegularExpression CRITICAL_LINE(
-        QStringLiteral("^\\S+ pid=\\d+ [CF] (?:[\\w.]+: )?(?:roostd: )?(.*)$"));
+    static const QRegularExpression RECORD(QStringLiteral(
+        "^\\S+ pid=(\\d+) ([DIWCF]) (?:[\\w.]+: )?(?:roostd: )?(.*)$"));
     QString last;
     QString reason;
     for (const QString& line :
          QString::fromUtf8(log.readAll()).split(u'\n', Qt::SkipEmptyParts)) {
-        last = line;
-        if (const auto match = CRITICAL_LINE.match(line); match.hasMatch()) {
-            reason = match.captured(1);
+        if (const auto match = RECORD.match(line); match.hasMatch()) {
+            // Another window's roostd appends to the same file.
+            if (match.captured(1).toLongLong() != pid) {
+                continue;
+            }
+            if (match.captured(2) == u"C" || match.captured(2) == u"F") {
+                reason = match.captured(3);
+            }
         }
+        last = line;
     }
-    return reason.isEmpty() ? last : reason;
+    return (reason.isEmpty() ? last : reason).left(MAX_REASON_CHARS);
 }
 
 void DaemonLauncher::AllowStart() {

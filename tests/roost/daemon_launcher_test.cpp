@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -280,12 +281,6 @@ private slots:
                                           QFile::ExeOwner | QFile::ReadGroup |
                                           QFile::ExeGroup | QFile::ReadOther |
                                           QFile::ExeOther));
-        // A line of an earlier start is not the reason of this one.
-        QFile earlier(Dir_->filePath("run/roostd.start.log"));
-        // The directory is still writable by its owner.
-        QVERIFY(earlier.open(QIODevice::WriteOnly));
-        earlier.write("2026-01-01T00:00:00.000 pid=2 C roostd: stale\n");
-        earlier.close();
         api::Api api(FastRetry());
         DaemonLauncher launcher(
             api, Command(), DaemonLauncher::DEFAULT_START_TIMEOUT, Counting());
@@ -303,6 +298,163 @@ private slots:
         QVERIFY(!QFile::exists(Lock()));
     }
 
+    // A line of an earlier start is not the reason of this one, even when
+    // this one writes nothing and its pid is the same (here: any line).
+    void ALineOfAnEarlierStartIsNotTheReason() {
+        const QString startLog = Dir_->filePath("run/roostd.start.log");
+        api::Api api(FastRetry());
+        DaemonLauncher::Command command{
+            QStringLiteral("/bin/sh"), {"-c", "exit 78"}, startLog};
+        DaemonLauncher launcher(api, command,
+                                DaemonLauncher::DEFAULT_START_TIMEOUT,
+                                [](const DaemonLauncher::Command& real)
+                                    -> std::expected<void, QString> {
+                                    return DaemonLauncher::StartDetached(real);
+                                });
+        QFile earlier(startLog);
+        QVERIFY(earlier.open(QIODevice::WriteOnly));
+        earlier.write("an earlier start said this\n");
+        earlier.close();
+        api.Connect(Socket());
+        QTRY_VERIFY_WITH_TIMEOUT(launcher.GaveUp(), TIMEOUT_MS);
+        QCOMPARE(launcher.Failure(), "roostd did not start: see " + startLog +
+                                         ". Then press Retry.");
+    }
+
+    // Without a critical line the last one, cut to fit the banner; lines of
+    // another roostd are not this start's.
+    void ALongLastLineIsCut() {
+        api::Api api(FastRetry());
+        DaemonLauncher::Command command{
+            QStringLiteral("/bin/sh"),
+            {"-c",
+             "printf '%05000d\\n' 0 >&2; "
+             "echo '2026-01-01T00:00:00.000 pid=1 C roostd: not mine' >&2; "
+             "exit 78"},
+            Dir_->filePath("run/roostd.start.log")};
+        DaemonLauncher launcher(
+            api, command, DaemonLauncher::DEFAULT_START_TIMEOUT, Counting());
+        api.Connect(Socket());
+        QTRY_VERIFY_WITH_TIMEOUT(launcher.GaveUp(), TIMEOUT_MS);
+        QCOMPARE(launcher.Failure(),
+                 "roostd did not start: " + QString(1000, u'0') +
+                     ". Then press Retry.");
+    }
+
+    // roostd without a home directory: Retry would pass it the same
+    // environment, so the banner does not offer it.
+    void WithoutAHomeTheBannerSaysToRestartRoost() {
+        api::Api api(FastRetry());
+        DaemonLauncher::Command command = Command();
+        QProcessEnvironment environment =
+            QProcessEnvironment::systemEnvironment();
+        environment.remove("HOME");
+        environment.remove("ROOST_CONFIG");
+        environment.remove("XDG_CONFIG_HOME");
+        command.Environment = environment;
+        DaemonLauncher launcher(
+            api, command, DaemonLauncher::DEFAULT_START_TIMEOUT, Counting());
+        api.Connect(Socket());
+        QTRY_VERIFY_WITH_TIMEOUT(launcher.GaveUp(), TIMEOUT_MS);
+        QCOMPARE(launcher.Failure(),
+                 QString("roostd did not start: HOME is not set to a home "
+                         "directory; set ROOST_CONFIG, then restart roost."));
+    }
+
+    // The parent of the socket directory is not there yet: roostd says so (the
+    // start log is in the temporary directory meanwhile) and is started again
+    // until it is.
+    void AMissingParentIsRetriedUntilItAppears() {
+        const QString socket = Dir_->filePath("later/run/roostd.sock");
+        testing::ScopedEnv socketEnv("ROOST_SOCKET", socket.toUtf8());
+        testing::DetachedDaemons daemons({socket + ".lock"});
+        DaemonLauncher::Command command = Command();
+        command.StartLog = Dir_->filePath("later/run/roostd.start.log");
+        api::Api api(FastRetry());
+        QSignalSpy connected(&api, &api::Api::Connected);
+        DaemonLauncher launcher(api, command, 2s, Counting());
+        api.Connect(socket);
+        QTRY_VERIFY_WITH_TIMEOUT(launcher.Failure().contains("cannot create"),
+                                 TIMEOUT_MS);
+        QVERIFY(!launcher.GaveUp());
+        const QString named = launcher.Failure().section("; see ", 1);
+        QVERIFY2(QFileInfo(named).isFile(), qPrintable(launcher.Failure()));
+        QCOMPARE(QFileInfo(named).absolutePath(), QDir::tempPath());
+        QCOMPARE(
+            QFile::permissions(named) & (QFile::ReadGroup | QFile::WriteGroup |
+                                         QFile::ReadOther | QFile::WriteOther),
+            QFile::Permissions());
+        QVERIFY(QDir().mkpath(Dir_->filePath("later")));
+        QTRY_VERIFY_WITH_TIMEOUT(!connected.isEmpty(), TIMEOUT_MS);
+        QVERIFY(QFile::remove(named));
+    }
+
+    // A socket directory closed for writing: no start log there, roostd still
+    // runs and names what failed.
+    void AReadOnlySocketDirectoryStillGivesTheReason() {
+        if (::geteuid() == 0) {
+            QSKIP("root writes into a read-only directory");
+        }
+        const QString run = Dir_->filePath("run");
+        QVERIFY(QFile::setPermissions(run, QFile::ReadOwner | QFile::ExeOwner));
+        const auto restore = qScopeGuard([&run] {
+            QFile::setPermissions(
+                run, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        });
+        api::Api api(FastRetry());
+        DaemonLauncher launcher(api, Command(), 2s, Counting());
+        api.Connect(Socket());
+        QTRY_VERIFY_WITH_TIMEOUT(launcher.Failure().contains("; see "),
+                                 TIMEOUT_MS);
+        QVERIFY2(launcher.Failure().contains("roostd.sock"),
+                 qPrintable(launcher.Failure()));
+        const QString named = launcher.Failure().section("; see ", 1);
+        QVERIFY2(QFileInfo(named).isFile(), qPrintable(launcher.Failure()));
+        QVERIFY(QFile::remove(named));
+    }
+
+    // The directory of the socket is another user's: nothing is written there,
+    // roostd refuses and says why.
+    void AForeignSocketDirectoryIsARefusal() {
+        if (::geteuid() == 0) {
+            QSKIP("/usr is this user's");
+        }
+        testing::ScopedEnv socketEnv("ROOST_SOCKET", "/usr/roostd.sock");
+        DaemonLauncher::Command command = Command();
+        command.StartLog = QStringLiteral("/usr/roostd.start.log");
+        const QStringList logs{QStringLiteral("roostd.start.*.log")};
+        const QStringList before = QDir::temp().entryList(logs);
+        api::Api api(FastRetry());
+        DaemonLauncher launcher(
+            api, command, DaemonLauncher::DEFAULT_START_TIMEOUT, Counting());
+        api.Connect(QStringLiteral("/usr/roostd.sock"));
+        QTRY_VERIFY_WITH_TIMEOUT(launcher.GaveUp(), TIMEOUT_MS);
+        QCOMPARE(launcher.Failure(),
+                 QString("roostd did not start: /usr belongs to another user. "
+                         "Then press Retry."));
+        // Its start log was the one in the temporary directory.
+        for (const QString& name : QDir::temp().entryList(logs)) {
+            if (!before.contains(name)) {
+                QVERIFY(QFile::remove(QDir::temp().filePath(name)));
+            }
+        }
+    }
+
+    // roostd outlives the window: a process that starts it and ends as the
+    // window does, its application destroyed, leaves it running.
+    void RoostdOutlivesTheProcessThatStartedIt() {
+        QProcess window;
+        window.start(QStringLiteral(DETACHING_WINDOW_PATH),
+                     {QStringLiteral(ROOSTD_PATH),
+                      Dir_->filePath("run/roostd.log"), Lock()});
+        QVERIFY(window.waitForFinished(TIMEOUT_MS));
+        QCOMPARE(window.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(window.exitCode(), 0);
+        // DetachedDaemons stops it, whether this holds or not.
+        QVERIFY(testing::DetachedDaemons::IsAlive(
+            testing::DetachedDaemons::PidOf(Lock())));
+    }
+
     // Any other exit may pass: roostd is started again after the timeout, and
     // the failure names the last critical line.
     void AnotherExitIsRetried() {
@@ -310,7 +462,7 @@ private slots:
         DaemonLauncher::Command command{
             QStringLiteral("/bin/sh"),
             {"-c",
-             "echo '2026-01-01T00:00:00.000 pid=1 C roostd: no luck' >&2; "
+             "echo \"2026-01-01T00:00:00.000 pid=$$ C roostd: no luck\" >&2; "
              "echo trailing >&2; exit 1"},
             Dir_->filePath("run/roostd.start.log")};
         DaemonLauncher launcher(api, command, 500ms, Counting());

@@ -67,9 +67,9 @@ public:
         QString StartLog;
         // The environment of the process; none: the one of this process.
         std::optional<QProcessEnvironment> Environment = std::nullopt;
-        // Told the exit code of the process if it ends while this one runs; -1
-        // for a crash.
-        std::function<void(int)> Exited = nullptr;
+        // Told the exit code (-1 for a crash) and the pid of the process if
+        // it ends while this one runs.
+        std::function<void(int, qint64)> Exited = nullptr;
     };
 
     // Starts the process; the reason if it did not start. The default is
@@ -174,10 +174,14 @@ signals:
 private:
     void OnNoListener();
     void OnTimeout();
-    void OnExited(int start, int exitCode);
-    // The last critical line that the start in flight added to the start log,
-    // else its last line; empty without one.
-    QString StartLogReason() const;
+    void OnExited(int start, int exitCode, qint64 pid);
+    // The last critical line that `pid`, the roostd of the start in flight,
+    // added to the start log, else the last line; empty without one.
+    QString StartLogReason(qint64 pid) const;
+    // The start log of the next start: the one of the command, or, where that
+    // cannot be opened, a file of this user in the temporary directory; empty
+    // without either.
+    QString StartLogPath();
     // Starts roostd, or the read of the environment it waits for; false if
     // the process did not start.
     bool BeginStart();
@@ -210,6 +214,8 @@ private:
     // not taken for it, the size of the start log before it, and why it exited.
     int StartNumber_ = 0;
     qint64 LogOffset_ = 0;
+    QString LogPath_;
+    QString FallbackLog_;
     QString ExitReason_;
 };
 

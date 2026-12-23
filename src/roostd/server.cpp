@@ -253,31 +253,37 @@ rpc::Result NoConnection() {
         QStringLiteral("Internal error: the call came from no connection")));
 }
 
-std::expected<void, QString> PrepareDirectory(const QString& directory) {
+std::expected<void, Server::SocketProblem> PrepareDirectory(
+    const QString& directory) {
+    using SocketProblem = Server::SocketProblem;
     const QByteArray path = QFile::encodeName(directory);
     if (::mkdir(path.constData(), S_IRWXU) != 0 && errno != EEXIST) {
-        return std::unexpected(QStringLiteral("cannot create %1: %2")
-                                   .arg(directory, qt_error_string(errno)));
+        return std::unexpected(
+            SocketProblem{QStringLiteral("cannot create %1: %2")
+                              .arg(directory, qt_error_string(errno)),
+                          false});
     }
     struct stat info{};
     if (::lstat(path.constData(), &info) != 0) {
-        return std::unexpected(QStringLiteral("cannot inspect %1: %2")
-                                   .arg(directory, qt_error_string(errno)));
+        return std::unexpected(
+            SocketProblem{QStringLiteral("cannot inspect %1: %2")
+                              .arg(directory, qt_error_string(errno)),
+                          false});
     }
     // lstat, so a symlink planted in place of the directory is refused too.
     if (!S_ISDIR(info.st_mode)) {
-        return std::unexpected(
-            QStringLiteral("%1 is not a directory").arg(directory));
+        return std::unexpected(SocketProblem{
+            QStringLiteral("%1 is not a directory").arg(directory)});
     }
     if (info.st_uid != ::geteuid()) {
-        return std::unexpected(
-            QStringLiteral("%1 belongs to another user").arg(directory));
+        return std::unexpected(SocketProblem{
+            QStringLiteral("%1 belongs to another user").arg(directory)});
     }
     if ((info.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
-        return std::unexpected(
+        return std::unexpected(SocketProblem{
             QStringLiteral("%1 is open to other users (mode %2); chmod 700 it")
                 .arg(directory)
-                .arg(info.st_mode & ACCESSPERMS, 3, 8, QChar(u'0')));
+                .arg(info.st_mode & ACCESSPERMS, 3, 8, QChar(u'0'))});
     }
     return {};
 }
@@ -317,18 +323,23 @@ Server::~Server() {
     qDeleteAll(findChildren<Connection*>(Qt::FindDirectChildrenOnly));
 }
 
-std::expected<void, QString> Server::PrepareSocket(const QString& socketPath) {
+std::expected<void, Server::SocketProblem> Server::PrepareSocket(
+    const QString& socketPath) {
     if (!QDir::isAbsolutePath(socketPath)) {
-        return std::unexpected(
-            QStringLiteral("socket path \"%1\" is not absolute")
-                .arg(socketPath));
+        return std::unexpected(SocketProblem{
+            QStringLiteral("socket path \"%1\" is not absolute; set "
+                           "ROOST_SOCKET to an absolute path, %2")
+                .arg(socketPath,
+                     QLatin1String(protocol::DAEMON_RESTART_ROOST))});
     }
     constexpr qsizetype maxPath = sizeof(sockaddr_un{}.sun_path) - 1;
     if (QFile::encodeName(socketPath).size() > maxPath) {
-        return std::unexpected(
-            QStringLiteral("socket path %1 is longer than %2 bytes")
+        return std::unexpected(SocketProblem{
+            QStringLiteral("socket path %1 is longer than %2 bytes; set a "
+                           "shorter ROOST_SOCKET, %3")
                 .arg(socketPath)
-                .arg(maxPath));
+                .arg(maxPath)
+                .arg(QLatin1String(protocol::DAEMON_RESTART_ROOST))});
     }
     return PrepareDirectory(QFileInfo(socketPath).absolutePath());
 }
@@ -338,7 +349,7 @@ std::expected<void, QString> Server::Listen(const QString& socketPath) {
         return std::unexpected(QStringLiteral("already listening"));
     }
     if (auto ready = PrepareSocket(socketPath); !ready) {
-        return ready;
+        return std::unexpected(ready.error().Reason);
     }
 
     const QString lockPath = socketPath + QStringLiteral(".lock");
