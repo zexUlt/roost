@@ -3134,9 +3134,11 @@ FocusScope {
 
                 // The second line: the state word (or the waiting time) is never
                 // cut, the folder (shortened, see SessionsList.shortPath) takes the
-                // rest of the width and is cut in the middle.
+                // rest of the width and is cut in the middle. The height is set, or
+                // it is 0 until the next frame and the row of the list grows then.
                 Row {
                     width: parent.width
+                    height: row.showsDetail ? Math.max(detailText.implicitHeight, detailPath.implicitHeight) : 0
 
                     Label {
                         id: detailText
