@@ -151,6 +151,14 @@ public:
         environment.insert("ROOST_TEST_MARKER", "backend");
         environment.insert("ROOST_CLAUDE_MANAGED_SETTINGS",
                            root + "/managed/managed-settings.json");
+        // The sanitizers of the run go to the backend too: its reports change
+        // its exit code, which cleanup() checks.
+        for (const char* name :
+             {"TSAN_OPTIONS", "ASAN_OPTIONS", "UBSAN_OPTIONS"}) {
+            if (qEnvironmentVariableIsSet(name)) {
+                environment.insert(name, qEnvironmentVariable(name));
+            }
+        }
         Process_.setProcessEnvironment(environment);
         Process_.setProcessChannelMode(QProcess::SeparateChannels);
         Buffer_.clear();
@@ -729,6 +737,9 @@ private slots:
     void cleanup() {
         Backend_.Stop();
         Backend_.Events.clear();
+        // No test kills the backend: a crash or a report of a sanitizer in it
+        // fails the test.
+        QVERIFY(Backend_.EndedWell());
     }
 
     // open waits for the first listing; a session that the listing lacks is
@@ -1566,6 +1577,35 @@ private slots:
         const QJsonObject again = Backend_.Await(id).value("result").toObject();
         QCOMPARE(ItemIds(again.value("items").toArray()), "c0,toolu-2,c2");
         QCOMPARE(ReadsOf(SID1), 3);
+    }
+
+    // A close while the open waits for the catch-up: the list is still the old
+    // one, so the next open waits for the read too.
+    void AGrownWarmChatClosedBeforeItsReadWaitsForItAgain() {
+        Script(SID1, QJsonArray{Play("tail.updates.ndjson", 0),
+                                QJsonObject{{"file", "tail.updates.ndjson"},
+                                            {"group", 1},
+                                            {"gate", "go"}},
+                                QJsonObject{{"empty", true}}});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        Touch(SID1, QString(300 * 1024, 'x') + "\n");
+        const qint64 first =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        QVERIFY(WaitForReads(2));
+        QVERIFY(Backend_.Close().contains("result"));
+        QVERIFY(Backend_.Await(first).contains("result"));
+        const qint64 second =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // A refusal of the backend is the barrier: the open is taken.
+        QVERIFY(Backend_.Open("nope").contains("error"));
+        QVERIFY(!Backend_.Answered(second));
+        WriteFile(Control("go"), "");
+        const QJsonObject again =
+            Backend_.Await(second).value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()), "c0,toolu-2,c2");
+        QVERIFY(Backend_.Of("claude.chat.s1.items").isEmpty());
     }
 
     void AGrownWarmChatWhoseReadFailsAnswersWithTheProblem() {
@@ -3412,6 +3452,29 @@ private slots:
         QVERIFY(Alive(Starts().first().value("pid").toInteger()));
     }
 
+    // With no open chat no limits are asked: the adapter of the limits goes
+    // with the last close, and the next open shows what it said last.
+    void TheAdapterOfTheLimitsGoesWithTheLastOpenChat() {
+        // The adapter that comes after the reopen is never answered: what the
+        // status line gets then is what was kept.
+        Quota(QJsonArray{Step(Pools(23.5, 41.2)), QJsonObject{{"hang", true}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "100"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QVERIFY(Backend_.Close().contains("result"));
+        // A process that is gone asks nothing: the barrier.
+        QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
+        QCOMPARE(QuotaStarts().size(), 1);
+        QVERIFY(Alive(Starts().first().value("pid").toInteger()));
+        QVERIFY(QFile::remove(Path("status-stdin.json")));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 2, TIMEOUT_MS);
+    }
+
     // A reader that crashes by itself does not make the adapter of the limits
     // start at once with it each time: the backoff stays (here: an hour).
     void ACrashOfTheReaderKeepsTheBackoffOfTheLimits() {
@@ -4274,6 +4337,8 @@ private slots:
         const int writer = Release(fifo);
         QVERIFY(writer >= 0);
         QVERIFY(Backend_.Await(files).contains("result"));
+        // The backend first: a listing with no writer would stand in the open.
+        Backend_.Stop();
         ::close(writer);
     }
 
@@ -4310,6 +4375,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             !Backend_.Of("claude.files.s4.changed").isEmpty(), TIMEOUT_MS);
         QVERIFY(Backend_.Of("claude.files.s3.changed").isEmpty());
+        // The backend first: a listing with no writer would stand in the open.
+        Backend_.Stop();
         ::close(writer);
     }
 
