@@ -225,13 +225,18 @@ FocusScope {
     function shownText(text) {
         const cut = text.length > maxLineChars;
         if (!cut) {
-            return text.replace(/\n/g, " ");
+            return oneRow(text);
         }
         // Not in the middle of a surrogate pair: a lone high surrogate shows as
         // a placeholder box.
         const last = text.charCodeAt(maxLineChars - 1);
         const end = last >= 0xD800 && last <= 0xDBFF ? maxLineChars - 1 : maxLineChars;
-        return text.slice(0, end).replace(/\n/g, " ") + "…";
+        return oneRow(text.slice(0, end)) + "…";
+    }
+
+    // Text breaks a row at U+2028 too.
+    function oneRow(text) {
+        return text.replace(/[\n\u2028]/g, " ");
     }
 
     function indexOfValue(choices, value) {
@@ -368,7 +373,7 @@ FocusScope {
         anchors.top: filters.bottom
         anchors.bottom: parent.bottom
         // The room of the bar below, so that it does not lie on the last line.
-        anchors.bottomMargin: sideways ? sidewaysBar.height + Roost.theme.cursorRingWidth : 0
+        anchors.bottomMargin: sideways ? sidewaysBar.height + Roost.theme.cursorRingWidth + 2 * Roost.theme.spaceSmall : 0
         anchors.topMargin: Roost.theme.space
         anchors.leftMargin: Roost.theme.space
         anchors.rightMargin: Roost.theme.space
@@ -383,15 +388,26 @@ FocusScope {
         cacheBuffer: 0
         model: logModel
 
-        // The widest line the list has made since the last reset. The model is
-        // not walked for the width: a line that is on screen has been made, so
-        // its end is always reachable; the range grows as longer lines come
-        // into view.
-        // shortcut: a line that left the ring keeps its width until a reset.
+        // The widest line the list has made since the last reset or change of
+        // the font. The model is not walked for the width, which would lay out
+        // every line of the ring at each update: a line that is on screen has
+        // been made, so its end is always reachable. So the range grows as
+        // longer lines come into view, and stays after they leave the ring.
         property real longestSeen: 0
         readonly property bool sideways: !root.wrap && contentWidth > width
         function noteWidth(width) {
             longestSeen = Math.max(longestSeen, Math.ceil(width));
+        }
+        // The widths of another font say nothing: the rows made are measured
+        // again.
+        function remeasure() {
+            let widest = 0;
+            for (let i = 0; i < count; ++i) {
+                widest = Math.max(widest, itemAtIndex(i)?.lineWidth ?? 0);
+            }
+            // One write: a zero in between would hide the bar, grow the list
+            // and make rows while contentWidth is being worked out.
+            longestSeen = Math.ceil(widest);
         }
         // The always-on vertical bar lies over the right edge.
         contentWidth: root.wrap ? width : Math.max(width, longestSeen + ScrollBar.vertical.width)
@@ -455,10 +471,12 @@ FocusScope {
                 scrollBy(height);
                 break;
             case Qt.Key_Home:
-                scrollBy(-contentHeight);
+                positionViewAtBeginning();
+                root.following = isAtEnd();
                 break;
             case Qt.Key_End:
-                scrollBy(contentHeight);
+                root.following = true;
+                toEnd();
                 break;
             default:
                 return;
@@ -470,6 +488,8 @@ FocusScope {
             id: lineMetrics
 
             font: Roost.theme.terminalFont
+            // Queued: the rows take the new font first.
+            onFontChanged: Qt.callLater(list.remeasure)
         }
 
         // Follow mode is the user's: it ends or resumes when a movement of the
@@ -494,6 +514,19 @@ FocusScope {
             // The user is moving the view, or has left the end (a key scroll
             // after the pin was queued): it is not taken from them.
             if (root.following && !movingVertically && !ScrollBar.vertical.pressed) {
+                toEnd();
+            }
+        }
+
+        // The end by the rows themselves, not by the guesses the list makes
+        // about those it has not made (wrapped rows are of many heights).
+        // The first call makes the last rows; the view may then be pulled to
+        // the guessed bound with no rows made for the new place, which a write
+        // of contentY does; the last call goes by the rows now made.
+        function toEnd() {
+            positionViewAtEnd();
+            if (count > 0) {
+                contentY -= 1;
                 positionViewAtEnd();
             }
         }
@@ -545,7 +578,7 @@ FocusScope {
             anchors.right: list.right
             anchors.bottom: parent.bottom
             // Clear of the ring of the panel along its edge.
-            anchors.bottomMargin: Roost.theme.cursorRingWidth
+            anchors.bottomMargin: Roost.theme.cursorRingWidth + Roost.theme.spaceSmall
             visible: list.sideways
         }
 
@@ -577,6 +610,7 @@ FocusScope {
             required property string source
             required property string category
             required property string text
+            readonly property real lineWidth: line.implicitWidth
 
             width: ListView.view.width
             height: line.height
@@ -615,7 +649,7 @@ FocusScope {
         Accessible.name: "To end"
         onClicked: {
             root.following = true;
-            list.positionViewAtEnd();
+            list.toEnd();
         }
     }
 

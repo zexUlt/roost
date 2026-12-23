@@ -420,6 +420,46 @@ private:
         QCoreApplication::sendEvent(window.Window(), &event);
     }
 
+    // The delegate of row `index`, null while the list has not made it.
+    static QQuickItem* RowItem(const LogWindow& window, int index) {
+        QQuickItem* item = nullptr;
+        QMetaObject::invokeMethod(window.List(), "itemAtIndex",
+                                  Q_RETURN_ARG(QQuickItem*, item),
+                                  Q_ARG(int, index));
+        return item;
+    }
+    // Where the view is by the delegates, not by the estimates of the list
+    // (contentHeight, originY): empty while the last row ends at the bottom
+    // edge and rows reach the top one, else what is wrong.
+    static QString NotAtTheEnd(const LogWindow& window) {
+        const QQuickItem* list = window.List();
+        const int count = list->property("count").toInt();
+        const QQuickItem* last = RowItem(window, count - 1);
+        if (last == nullptr) {
+            return QStringLiteral("no last row, top row %1 of %2")
+                .arg(TopRow(window))
+                .arg(count);
+        }
+        const double bottom =
+            list->mapRectFromItem(last, QRectF(0, 0, 1, last->height()))
+                .bottom();
+        if (qAbs(bottom - list->height()) > 1 || TopRow(window) < 0) {
+            return QStringLiteral("last row ends at %1 of %2, top row %3")
+                .arg(bottom)
+                .arg(list->height())
+                .arg(TopRow(window));
+        }
+        return {};
+    }
+    // The same for the other end: the first row starts at the top edge.
+    static bool AtTheStart(const LogWindow& window) {
+        const QQuickItem* first = RowItem(window, 0);
+        return first != nullptr &&
+               qAbs(window.List()
+                        ->mapRectFromItem(first, QRectF(0, 0, 1, 1))
+                        .top()) <= 1;
+    }
+
     // The click of a person on an item.
     static void Click(LogWindow& window, QQuickItem* item) {
         const QPointF center =
@@ -1952,7 +1992,12 @@ private slots:
         const double x = Number(list, "contentX");
         const double y = ContentY(*window);
         Wheel(*window, QPoint(0, 120), Qt::ShiftModifier);
-        QTRY_VERIFY_WITH_TIMEOUT(Number(list, "contentX") < x, TIMEOUT_MS);
+        // A wheel turn that the list takes moves it over later frames: the end
+        // of the movement is the barrier for "it did not go up".
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Number(list, "contentX") < x && !list->property("moving").toBool(),
+            TIMEOUT_MS);
+        QVERIFY(Frame(*window));
         QCOMPARE(ContentY(*window), y);
 
         // A trackpad goes sideways by itself, and lines that come do not take
@@ -1986,6 +2031,61 @@ private slots:
         QVERIFY(!bar->isVisible());
         QTRY_VERIFY_WITH_TIMEOUT(Settled(*window), TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(window->Window(), "wrapped"));
+    }
+
+    // Text breaks a row at a line separator as at a new line: not wrapped, a
+    // line with one is still one row.
+    void ALineSeparatorDoesNotBreakTheRow() {
+        QVERIFY(Append(RoostLog(), Line(1, 'I', "load", "plain") +
+                                       Line(2, 'I', "load",
+                                            QStringLiteral("before") +
+                                                QChar(0x2028) + "after")));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("plain") != nullptr &&
+                                     window->LineWith("after") != nullptr,
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(window->LineWith("after")->height(),
+                                  window->LineWith("plain")->height(),
+                                  TIMEOUT_MS);
+    }
+
+    // The sideways range is of the font the lines are in: a smaller font
+    // leaves no empty way to the right.
+    void ASmallerFontShortensTheSidewaysRange() {
+        QVERIFY(WriteLongAndShort(399));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->LineWith("END-MARK") != nullptr && Settled(*window),
+            TIMEOUT_MS);
+        const QQuickItem* list = window->List();
+        // The range ends a vertical bar after the longest line.
+        const auto spare = [&] {
+            const QQuickItem* line = window->LineWith("END-MARK");
+            return line == nullptr
+                       ? -1.0
+                       : Number(list, "contentWidth") - line->width();
+        };
+        const double bar = spare();
+        QVERIFY(bar >= 0 && bar < 30);
+        const double wide = Number(list, "contentWidth");
+        const QFuture<rpc::Result> writing = window->Api->Store().Set(
+            QStringLiteral("settings"),
+            QJsonObject{{"terminalFont", QJsonObject{{"size", 8}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+        QVERIFY(writing.result());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->LineWith("END-MARK") != nullptr &&
+                window->LineWith("END-MARK")->width() < wide - 100,
+            TIMEOUT_MS);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            qAbs(spare() - bar) <= 1,
+            qPrintable(
+                QStringLiteral("spare %1, was %2").arg(spare()).arg(bar)),
+            TIMEOUT_MS);
     }
 
     // Pictures of both modes with long and short lines, in ROOST_TEST_SNAPSHOTS
@@ -2088,6 +2188,100 @@ private slots:
         QVERIFY(testing::SaveSnapshot(window->Window(), "narrow-wrapped"));
     }
 
+    // Wrapped rows are of different heights and the list only guesses the
+    // height of those it has not made: the end and the start are still reached.
+    void WrappedRowsOfDifferentHeightsReachBothEnds_data() {
+        QTest::addColumn<int>("from");
+        QTest::addColumn<int>("to");
+        // Rows [from, to) are long; from < 0: every row has its own length.
+        QTest::newRow("mixed") << -1 << -1;
+        QTest::newRow("long-at-the-end") << 300 << 400;
+        QTest::newRow("long-at-the-start") << 0 << 100;
+    }
+    void WrappedRowsOfDifferentHeightsReachBothEnds() {
+        QFETCH(int, from);
+        QFETCH(int, to);
+        QByteArray lines;
+        for (int n = 0; n < 400; ++n) {
+            const int words = from < 0              ? n % 5 * 30
+                              : n >= from && n < to ? 90
+                                                    : 0;
+            lines += Line(n, 'I', "load",
+                          QStringLiteral("row %1").arg(n) +
+                              QStringLiteral(" word").repeated(words));
+        }
+        QVERIFY(Append(RoostLog(), lines));
+        auto window = OpenWindow();
+        QVERIFY(window != nullptr);
+        QVERIFY(OpenPanel(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 400, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            window->Area()->height(),
+            window->Area()->property("wantedHeight").toDouble(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Settled(*window) && ContentY(*window) > 0,
+                                 TIMEOUT_MS);
+        QQuickItem* toggle = window->Find("logWrapSwitch");
+        QQuickItem* toEnd = window->Find("logToEnd");
+        QVERIFY(toggle != nullptr && toEnd != nullptr);
+        window->List()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
+        const auto press = [&](Qt::Key key) {
+            QTest::keyClick(window->Window(), key);
+        };
+#define VERIFY_AT_THE_END()                                        \
+    QTRY_VERIFY2_WITH_TIMEOUT(                                     \
+        NotAtTheEnd(*window).isEmpty() && Following(*window) &&    \
+            !window->List()->property("pinQueued").toBool(),       \
+        qPrintable(NotAtTheEnd(*window) +                          \
+                   (Following(*window) ? "" : ", not following")), \
+        TIMEOUT_MS);                                               \
+    QVERIFY(Frame(*window));                                       \
+    QVERIFY2(NotAtTheEnd(*window).isEmpty(),                       \
+             qPrintable(NotAtTheEnd(*window)));                    \
+    QVERIFY(Following(*window))
+
+        // Switched on at the end.
+        Click(*window, toggle);
+        QTRY_VERIFY_WITH_TIMEOUT(Wrapped(*window), TIMEOUT_MS);
+        VERIFY_AT_THE_END();
+        window->List()->forceActiveFocus();
+
+        press(Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(AtTheStart(*window), TIMEOUT_MS);
+        QVERIFY(!Following(*window));
+        press(Qt::Key_End);
+        VERIFY_AT_THE_END();
+
+        press(Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(AtTheStart(*window) && toEnd->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        Click(*window, toEnd);
+        VERIFY_AT_THE_END();
+
+        // A page up leaves the end; pages down come back to it and follow.
+        window->List()->forceActiveFocus();
+        press(Qt::Key_PageUp);
+        press(Qt::Key_PageUp);
+        QVERIFY(Frame(*window));
+        QVERIFY(!Following(*window));
+        for (int i = 0; i < 20 && !Following(*window); ++i) {
+            press(Qt::Key_PageDown);
+            QVERIFY(Frame(*window));
+        }
+        VERIFY_AT_THE_END();
+
+        // Lines that come keep the end.
+        QVERIFY(Append(RoostLog(),
+                       Line(500, 'I', "load",
+                            "new" + QStringLiteral(" tail").repeated(80))));
+        QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 401, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("new tail") != nullptr,
+                                 TIMEOUT_MS);
+        VERIFY_AT_THE_END();
+#undef VERIFY_AT_THE_END
+    }
+
     // Scrolled up, the row at the top stays there across the switch, and new
     // lines do not move it.
     void TheReadingPlaceStaysAcrossTheSwitch() {
@@ -2115,17 +2309,36 @@ private slots:
         QVERIFY(!Following(*window));
         QQuickItem* toggle = window->Find("logWrapSwitch");
         QVERIFY(toggle != nullptr);
-        for (const bool wrap : {true, false}) {
-            Click(*window, toggle);
-            QTRY_COMPARE_WITH_TIMEOUT(Wrapped(*window), wrap, TIMEOUT_MS);
+        Click(*window, toggle);
+        QTRY_VERIFY_WITH_TIMEOUT(Wrapped(*window), TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(TopRow(*window), top, TIMEOUT_MS);
+        QVERIFY(!Following(*window));
+
+        // Into a row of several lines (every fifth is), a few lines below its
+        // start: not wrapped it is one line, and it is still the one at the
+        // top.
+        window->List()->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(window->List()->hasActiveFocus(), TIMEOUT_MS);
+        for (int i = 0; i < 50 && TopRow(*window) % 5 != 4; ++i) {
+            QTest::keyClick(window->Window(), Qt::Key_Down);
             QVERIFY(Frame(*window));
-            QTRY_COMPARE_WITH_TIMEOUT(TopRow(*window), top, TIMEOUT_MS);
-            QVERIFY(!Following(*window));
         }
+        const int longRow = TopRow(*window);
+        QCOMPARE(longRow % 5, 4);
+        QTest::keyClick(window->Window(), Qt::Key_Down);
+        QTest::keyClick(window->Window(), Qt::Key_Down);
+        QVERIFY(Frame(*window));
+        QCOMPARE(TopRow(*window), longRow);
+        Click(*window, toggle);
+        QTRY_VERIFY_WITH_TIMEOUT(!Wrapped(*window), TIMEOUT_MS);
+        QVERIFY(Frame(*window));
+        QTRY_COMPARE_WITH_TIMEOUT(TopRow(*window), longRow, TIMEOUT_MS);
+        QVERIFY(!Following(*window));
         QVERIFY(Append(RoostLog(), Line(500, 'I', "load", "a new line")));
         QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 401, TIMEOUT_MS);
         QVERIFY(Frame(*window));
-        QCOMPARE(TopRow(*window), top);
+        QCOMPARE(TopRow(*window), longRow);
     }
 
     // The choice is in the store: a new window has it, and can turn it off.
