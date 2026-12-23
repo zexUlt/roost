@@ -19,8 +19,11 @@
 #include <QTest>
 #include <QTimeZone>
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <memory>
@@ -148,6 +151,14 @@ public:
         environment.insert("ROOST_TEST_MARKER", "backend");
         environment.insert("ROOST_CLAUDE_MANAGED_SETTINGS",
                            root + "/managed/managed-settings.json");
+        // The sanitizers of the run go to the backend too: its reports change
+        // its exit code, which cleanup() checks.
+        for (const char* name :
+             {"TSAN_OPTIONS", "ASAN_OPTIONS", "UBSAN_OPTIONS"}) {
+            if (qEnvironmentVariableIsSet(name)) {
+                environment.insert(name, qEnvironmentVariable(name));
+            }
+        }
         Process_.setProcessEnvironment(environment);
         Process_.setProcessChannelMode(QProcess::SeparateChannels);
         Buffer_.clear();
@@ -157,6 +168,16 @@ public:
                                    root + "/home/jobs", "--poll-ms", "100"} +
                            flags);
         return Process_.waitForStarted(TIMEOUT_MS);
+    }
+
+    // stdin closes, as when roostd wants the backend gone.
+    void CloseInput() { Process_.closeWriteChannel(); }
+    bool Ended() { return Process_.waitForFinished(0); }
+    bool EndedWell() {
+        return (Process_.state() == QProcess::NotRunning ||
+                Process_.waitForFinished(TIMEOUT_MS)) &&
+               Process_.exitStatus() == QProcess::NormalExit &&
+               Process_.exitCode() == 0;
     }
 
     void Stop() {
@@ -724,6 +745,9 @@ private slots:
     void cleanup() {
         Backend_.Stop();
         Backend_.Events.clear();
+        // No test kills the backend: a crash or a report of a sanitizer in it
+        // fails the test.
+        QVERIFY(Backend_.EndedWell());
     }
 
     // open waits for the first listing; a session that the listing lacks is
@@ -1608,17 +1632,97 @@ private slots:
                  "cannot read the transcript");
     }
 
-    // A file that grew by more than a catch-up should publish is read from its
-    // start by a cold open; the adapter stays.
-    void AWarmChatWhoseFileGrewALotIsOpenedCold() {
-        Touch(SID1);
+    // A catch-up bigger than a page of events is read before the answer, by
+    // the cursor, and goes in the answer only.
+    void AWarmChatWhoseFileGrewALotIsCaughtUpBeforeTheAnswer() {
+        Script(SID1, QJsonArray{Play("tail.updates.ndjson", 0),
+                                Play("tail.updates.ndjson", 1)});
         QVERIFY(StartBackend());
         QVERIFY(Backend_.Open().contains("result"));
         QVERIFY(Backend_.Close().contains("result"));
         Touch(SID1, QString(300 * 1024, 'x') + "\n");
-        QVERIFY(Backend_.Open().contains("result"));
-        QCOMPARE(StartReadsOf(SID1), 2);
+        const QJsonObject again = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()), "c0,toolu-2,c2");
+        QCOMPARE(StartReadsOf(SID1), 1);
+        QCOMPARE(ReadsOf(SID1), 2);
         QCOMPARE(Starts().size(), 1);
+        QVERIFY(Backend_.Of("claude.chat.s1.items").isEmpty());
+        QVERIFY(Backend_.Of("claude.chat.s1.reset").isEmpty());
+    }
+
+    // The read that was going at the close may not have the growth: the answer
+    // waits for the one after it.
+    void AGrownWarmChatWaitsForTheReadAfterTheGoingOne() {
+        Script(SID1, QJsonArray{Play("tail.updates.ndjson", 0),
+                                QJsonObject{{"file", "tail.updates.ndjson"},
+                                            {"group", 1},
+                                            {"gate", "go"}},
+                                QJsonObject{{"empty", true}}});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1);
+        QVERIFY(WaitForReads(2));
+        QVERIFY(Backend_.Close().contains("result"));
+        Touch(SID1, QString(300 * 1024, 'x') + "\n");
+        const qint64 id =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // A refusal of the backend is the barrier: the open is taken.
+        QVERIFY(Backend_.Open("nope").contains("error"));
+        QVERIFY(!Backend_.Answered(id));
+        WriteFile(Control("go"), "");
+        const QJsonObject again = Backend_.Await(id).value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()), "c0,toolu-2,c2");
+        QCOMPARE(ReadsOf(SID1), 3);
+    }
+
+    // A close while the open waits for the catch-up: the list is still the old
+    // one, so the next open waits for the read too.
+    void AGrownWarmChatClosedBeforeItsReadWaitsForItAgain() {
+        Script(SID1, QJsonArray{Play("tail.updates.ndjson", 0),
+                                QJsonObject{{"file", "tail.updates.ndjson"},
+                                            {"group", 1},
+                                            {"gate", "go"}},
+                                QJsonObject{{"empty", true}}});
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        Touch(SID1, QString(300 * 1024, 'x') + "\n");
+        const qint64 first =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        QVERIFY(WaitForReads(2));
+        QVERIFY(Backend_.Close().contains("result"));
+        QVERIFY(Backend_.Await(first).contains("result"));
+        const qint64 second =
+            Backend_.Send("claude.chat.open", Backend::Session("s1"));
+        // A refusal of the backend is the barrier: the open is taken.
+        QVERIFY(Backend_.Open("nope").contains("error"));
+        QVERIFY(!Backend_.Answered(second));
+        WriteFile(Control("go"), "");
+        const QJsonObject again =
+            Backend_.Await(second).value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()), "c0,toolu-2,c2");
+        QVERIFY(Backend_.Of("claude.chat.s1.items").isEmpty());
+    }
+
+    void AGrownWarmChatWhoseReadFailsAnswersWithTheProblem() {
+        Script(SID1,
+               QJsonArray{
+                   Play("plain_turn.updates.ndjson"),
+                   QJsonObject{
+                       {"error",
+                        QJsonObject{
+                            {"code", -32603},
+                            {"message", "cannot read the transcript"},
+                            {"data", QJsonObject{{"reason",
+                                                  "history_read_failed"}}}}}}});
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        Touch(SID1, QString(300 * 1024, 'x') + "\n");
+        const QJsonObject again = Backend_.Open().value("result").toObject();
+        QCOMPARE(ItemIds(again.value("items").toArray()), "c0,c1");
+        QCOMPARE(again.value("status").toObject().value("problem").toString(),
+                 "cannot read the transcript");
     }
 
     // At most MAX closed chats stay: the one closed first goes with its cursor.
@@ -3444,6 +3548,29 @@ private slots:
         QVERIFY(Alive(Starts().first().value("pid").toInteger()));
     }
 
+    // With no open chat no limits are asked: the adapter of the limits goes
+    // with the last close, and the next open shows what it said last.
+    void TheAdapterOfTheLimitsGoesWithTheLastOpenChat() {
+        // The adapter that comes after the reopen is never answered: what the
+        // status line gets then is what was kept.
+        Quota(QJsonArray{Step(Pools(23.5, 41.2)), QJsonObject{{"hang", true}}});
+        WriteStatusScript("limits.sh", "echo ok");
+        WriteStatusSetting("config/settings.json", Path("limits.sh"));
+        QVERIFY(StartBackend({"--quota-poll-ms", "100"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QVERIFY(Backend_.Close().contains("result"));
+        // A process that is gone asks nothing: the barrier.
+        QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
+        QCOMPARE(QuotaStarts().size(), 1);
+        QVERIFY(Alive(Starts().first().value("pid").toInteger()));
+        QVERIFY(QFile::remove(Path("status-stdin.json")));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 2, TIMEOUT_MS);
+    }
+
     // A reader that crashes by itself does not make the adapter of the limits
     // start at once with it each time: the backoff stays (here: an hour).
     void ACrashOfTheReaderKeepsTheBackoffOfTheLimits() {
@@ -4292,7 +4419,148 @@ private slots:
         QVERIFY(Backend_.Of("claude.files.s2.changed").isEmpty());
     }
 
+    // The read of s2 stands in the open of its transcript, a FIFO with no
+    // writer: the backend answers the chats meanwhile.
+    void AFilesReadThatStandsDoesNotHoldTheChat() {
+        FilesSession("s2", SID2);
+        const QString fifo = MakeFifo(SID2);
+        QVERIFY(!fifo.isEmpty());
+        QVERIFY(StartBackend());
+        const qint64 files =
+            Backend_.Send("claude.files.open", Backend::Session("s2"));
+        QVERIFY(Backend_.Open().contains("result"));
+        QVERIFY(!Backend_.Answered(files));
+        const int writer = Release(fifo);
+        QVERIFY(writer >= 0);
+        QVERIFY(Backend_.Await(files).contains("result"));
+        // The backend first: a listing with no writer would stand in the open.
+        Backend_.Stop();
+        ::close(writer);
+    }
+
+    // The open and the close both wait behind the standing read: the close
+    // counts, so the session is not watched.
+    void ACloseBeforeTheAnswerOfItsOpenCounts() {
+        Agents({Entry("s2", "working", SID2, FilesCwd()),
+                Entry("s3", "working", SID1, FilesCwd()),
+                Entry("s4", "working", "44444444-4444-4444-8444-444444444444",
+                      FilesCwd())});
+        const QString fifo = MakeFifo(SID2);
+        QVERIFY(!fifo.isEmpty());
+        const QString s3 = Transcript(Dir_->path(), SID1, FilesCwd());
+        const QString s4 = Transcript(
+            Dir_->path(), "44444444-4444-4444-8444-444444444444", FilesCwd());
+        AppendTo(s3, "{}\n");
+        AppendTo(s4, "{}\n");
+        QVERIFY(StartBackend());
+        Backend_.Send("claude.files.open", Backend::Session("s2"));
+        const qint64 open =
+            Backend_.Send("claude.files.open", Backend::Session("s3"));
+        const qint64 close =
+            Backend_.Send("claude.files.close", Backend::Session("s3"));
+        QVERIFY(Backend_.Await(close).contains("result"));
+        QVERIFY(!Backend_.Answered(open));
+        const int writer = Release(fifo);
+        QVERIFY(writer >= 0);
+        QVERIFY(Backend_.Await(open).contains("result"));
+        QVERIFY(!Backend_.Run("claude.files.open", Backend::Session("s4"))
+                     .contains("error"));
+        WriteFileAt(FilesCwd() + "/out/chart.csv", AfterRecords());
+        AppendTo(s3, RealRecords(0, 1));
+        AppendTo(s4, RealRecords(0, 1));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.files.s4.changed").isEmpty(), TIMEOUT_MS);
+        QVERIFY(Backend_.Of("claude.files.s3.changed").isEmpty());
+        // The backend first: a listing with no writer would stand in the open.
+        Backend_.Stop();
+        ::close(writer);
+    }
+
+    void TheBackendEndsWellWithAFilesReadGoing() {
+        FilesSession("s2", SID2);
+        const QString fifo = MakeFifo(SID2);
+        QVERIFY(!fifo.isEmpty());
+        QVERIFY(StartBackend());
+        Backend_.Send("claude.files.open", Backend::Session("s2"));
+        QVERIFY(Backend_.Open().contains("result"));
+        Backend_.CloseInput();
+        // The writer lets the read go on; the backend that has ended before
+        // it got to the FIFO needs none.
+        int writer = -1;
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                writer = ::open(QFile::encodeName(fifo).constData(),
+                                O_WRONLY | O_NONBLOCK);
+                return writer >= 0 || Backend_.Ended();
+            },
+            TIMEOUT_MS));
+        QVERIFY(Backend_.EndedWell());
+        if (writer >= 0) {
+            ::close(writer);
+        }
+    }
+
+    void AReopenedFilesPanelReadsOnlyWhatWasAdded_data() {
+        QTest::addColumn<QStringList>("flags");
+        QTest::addColumn<int>("files");
+        QTest::newRow("kept") << QStringList{} << 3;
+        // Nothing is kept: the read from the start sees the new record only.
+        QTest::newRow("not kept") << QStringList{"--max-warm-chats", "0"} << 1;
+    }
+    // What was read before the close is spoiled in place: a panel that read it
+    // again would not list its files.
+    void AReopenedFilesPanelReadsOnlyWhatWasAdded() {
+        QFETCH(QStringList, flags);
+        QFETCH(int, files);
+        FilesSession("s2", SID2);
+        const QString transcript = Transcript(Dir_->path(), SID2, FilesCwd());
+        AppendTo(transcript, RealRecords(0, 3));
+        for (const char* name :
+             {"/out/chart.csv", "/out/shot.png", "/notes.md"}) {
+            WriteFileAt(FilesCwd() + name, AfterRecords());
+        }
+        QVERIFY(StartBackend(flags));
+        const auto open = [this] {
+            return FilePaths(
+                Backend_.Run("claude.files.open", Backend::Session("s2"))
+                    .value("result")
+                    .toObject());
+        };
+        QCOMPARE(open().size(), 2);
+        QVERIFY(Backend_.Run("claude.files.close", Backend::Session("s2"))
+                    .contains("result"));
+        QFile file(transcript);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        const qint64 size = file.size();
+        file.write(QByteArray(size - 1, ' ') + '\n');
+        file.write(RealRecords(8, 9));
+        file.close();
+        QCOMPARE(open().size(), files);
+    }
+
 private:
+    // The transcript of s2 as a FIFO; empty when it was not made.
+    QString MakeFifo(const QString& sid) const {
+        const QString path = Transcript(Dir_->path(), sid, FilesCwd());
+        return QDir().mkpath(QFileInfo(path).absolutePath()) &&
+                       ::mkfifo(QFile::encodeName(path).constData(), 0600) == 0
+                   ? path
+                   : QString();
+    }
+    // Waits for the reader of the FIFO to stand in its open and lets it go;
+    // the writer's end, to be closed by the caller, or -1.
+    static int Release(const QString& fifo) {
+        int writer = -1;
+        (void)QTest::qWaitFor(
+            [&] {
+                writer = ::open(QFile::encodeName(fifo).constData(),
+                                O_WRONLY | O_NONBLOCK);
+                return writer >= 0;
+            },
+            TIMEOUT_MS);
+        return writer;
+    }
+
     std::unique_ptr<QTemporaryDir> Dir_;
     Backend Backend_;
 };

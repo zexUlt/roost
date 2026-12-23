@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QThread>
 #include <QTimer>
 
 #include <chrono>
@@ -293,8 +294,10 @@ private:
     ChatRuntime Chat_;
     // The chats of the open sessions: files, reads, events.
     ChatSessions Sessions_;
-    // The files of the sessions that have a client.
-    FilesSessions Files_;
+    // The files of the sessions that have a client. It lives in FilesThread_:
+    // calls are posted to it, its answers and events are posted back.
+    QThread FilesThread_;
+    FilesSessions* Files_ = nullptr;
     // The first chat command subscribes to store.changed and reads the
     // document; the backend that nobody opens a chat in does neither.
     bool DocumentRequested_ = false;

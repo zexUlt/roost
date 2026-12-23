@@ -40,9 +40,10 @@ inline constexpr int MAX_IMAGES = 8;
 // A chat that is closed to zero stays loaded (list, cursor, the adapter): at
 // most this many of them, each for this long, the oldest closed goes first.
 inline constexpr std::size_t MAX_WARM_CHATS = 4;
-// A warm chat whose file grew more than this is opened cold.
+// The open of a warm chat whose file grew more than this waits for the
+// catch-up read, whose items then go in the answer and not in events.
 inline constexpr std::int64_t MAX_WARM_GROWTH_BYTES = 256 * 1024;
-inline constexpr std::chrono::milliseconds WARM_CHAT_MS{5 * 60 * 1000};
+inline constexpr std::chrono::milliseconds WARM_CHAT_MS{30 * 60 * 1000};
 
 struct ChatHost {
     // bus.publish of an event of this plugin.
@@ -185,6 +186,7 @@ private:
     // With `epoch`, only the warm chat of that close.
     void DropWarm(QString id, std::optional<quint64> epoch = std::nullopt);
     // The file grew since the close by more than a catch-up should publish.
+    // Finds the transcript of the chat.
     bool GrewTooMuch(Chat& chat);
     void MakeStatusLine(Chat& chat);
 

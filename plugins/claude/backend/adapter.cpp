@@ -234,12 +234,22 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
                                PollSoon();
                            }
                        }},
-          Options_.Reading),
-      Files_([this](const QString& name, const QJsonObject& payload) {
-          Notify(QStringLiteral("bus.publish"),
-                 {{QStringLiteral("name"), name},
-                  {QStringLiteral("payload"), payload}});
-      }) {
+          Options_.Reading) {
+    Files_ = new FilesSessions(
+        [this](const QString& name, const QJsonObject& payload) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, name, payload] {
+                    Notify(QStringLiteral("bus.publish"),
+                           {{QStringLiteral("name"), name},
+                            {QStringLiteral("payload"), payload}});
+                },
+                Qt::QueuedConnection);
+        },
+        Options_.Reading.MaxWarmChats, Options_.Reading.WarmFor);
+    Files_->moveToThread(&FilesThread_);
+    connect(&FilesThread_, &QThread::finished, Files_, &QObject::deleteLater);
+    FilesThread_.start();
     connect(&Chat_, &ChatRuntime::Changed, this,
             [this](const QJsonObject& runtime) {
                 Notify(QStringLiteral("bus.publish"),
@@ -290,6 +300,10 @@ Adapter::Adapter(AdapterOptions options, Send send, QObject* parent)
 
 Adapter::~Adapter() {
     Stopping_ = true;
+    // A read that is going stops at its next chunk.
+    FilesThread_.requestInterruption();
+    FilesThread_.quit();
+    FilesThread_.wait();
     // Kills the commands still running and fails their requests.
     for (ClaudeRun* run :
          findChildren<ClaudeRun*>(Qt::FindDirectChildrenOnly)) {
@@ -551,14 +565,31 @@ QFuture<jsonrpc::Result> Adapter::RunFilesCommand(const QString& id,
             QStringLiteral("%1 takes {session}: a session id").arg(id)));
     }
     if (id == FILES_CLOSE) {
-        Files_.Close(session);
-        return jsonrpc::Ready(QJsonValue());
+        // The same line as the open it follows, which may wait for the first
+        // listing.
+        return Async([=, this](ChatSessions::Reply reply) {
+            AfterPolled([=, this] {
+                QMetaObject::invokeMethod(Files_, [files = Files_, session] {
+                    files->Close(session);
+                });
+                reply(QJsonValue());
+            });
+        });
     }
-    return WhenPolled([=, this]() -> jsonrpc::Result {
-        if (!*Last_) {
-            return Failed(Last_->error());
-        }
-        return Files_.Open(session);
+    return Async([=, this](ChatSessions::Reply reply) {
+        AfterPolled([=, this] {
+            if (!*Last_) {
+                reply(Failed(Last_->error()));
+                return;
+            }
+            QMetaObject::invokeMethod(Files_, [=, this, files = Files_] {
+                // Posted before the events of any later change.
+                QMetaObject::invokeMethod(
+                    this,
+                    [reply, result = files->Open(session)] { reply(result); },
+                    Qt::QueuedConnection);
+            });
+        });
     });
 }
 
@@ -1146,7 +1177,9 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         Known_ = std::move(known);
         Last_ = std::move(listing->Sessions);
         Sessions_.OnListing(**Last_, PollRun_);
-        Files_.OnListing(**Last_);
+        QMetaObject::invokeMethod(Files_, [files = Files_, sessions = **Last_] {
+            files->OnListing(sessions);
+        });
     }
     std::vector<Waiting> waiting = std::exchange(Waiting_, {});
     for (Waiting& one : waiting) {

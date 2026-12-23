@@ -719,6 +719,8 @@ target_compile_definitions(claude_chat_reader_test PRIVATE
     FAKE_ACP_PATH="$<TARGET_FILE:fake_acp_adapter>"
     FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_dependencies(claude_chat_reader_test claude-adapter fake_acp_adapter)
+# The backend reads the files of the sessions in a thread of its own.
+set_tests_properties(claude_chat_reader_test PROPERTIES LABELS threads)
 
 # The dialogs of a session answered in the chat: the real helper of the hook,
 # the real adapter behind a fake `claude`, the test as roostd.

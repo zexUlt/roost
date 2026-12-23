@@ -295,8 +295,10 @@ void QuotaWatcher::Reset(bool unexpected) {
     RestartTimer_.stop();
     Request_ = 0;
     Session_.clear();
-    UsageAnswered_ = false;
-    SetLimits({});
+    if (!Releasing_) {
+        UsageAnswered_ = false;
+        SetLimits({});
+    }
     if (unexpected) {
         ScheduleRestart();
     }
@@ -306,6 +308,14 @@ void QuotaWatcher::Stop() {
     Reset(false);
     Failures_ = 0;
     Disabled_ = false;
+}
+
+void QuotaWatcher::Release() {
+    Releasing_ = true;
+    Reader_.Stop();
+    // A restart that was waiting goes too.
+    Reset(false);
+    Releasing_ = false;
 }
 
 void QuotaWatcher::Lost() {
