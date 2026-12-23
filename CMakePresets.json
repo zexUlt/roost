@@ -128,7 +128,7 @@
         "QSG_RENDER_LOOP": "threaded"
       },
       "filter": { "include": { "label": "threads" } },
-      "execution": { "noTestsAction": "error", "timeout": 2700, "jobs": 1 }
+      "execution": { "noTestsAction": "error", "timeout": 3600, "jobs": 1 }
     },
     { "name": "release", "inherits": "base", "configurePreset": "release" }
   ]

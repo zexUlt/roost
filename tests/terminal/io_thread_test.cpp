@@ -17,7 +17,6 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
-#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -825,6 +824,7 @@ private slots:
     }
 
     void ALowerLimitCutsTheHistoryOfAnOpenShell() {
+        std::atomic<int> updates{0};
         const auto io = ConnectedIo();
         QVERIFY(io);
         const QString id = SpawnPrintedShell(*io);
@@ -834,11 +834,11 @@ private slots:
         QCOMPARE_GE(HistoryRows(shell), 99000U);
         // The frame and the scroll bar follow the new limit.
         io->AcknowledgeUpdate(shell.Channel);
-        QSignalSpy updated(io.get(), &IoThread::Updated);
+        CountUpdates(*io, updates);
         io->SetShellScrollback(50000);
         QTRY_VERIFY_WITH_TIMEOUT(HistoryRows(shell) < 51000U, TIMEOUT_MS);
         QCOMPARE_GE(HistoryRows(shell), 49000U);
-        QTRY_VERIFY_WITH_TIMEOUT(!updated.isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(updates.load() > 0, TIMEOUT_MS);
     }
 
     void AShellOpenedAfterTheLimitChangedGetsTheNewLimit() {

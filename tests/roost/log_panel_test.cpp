@@ -1360,7 +1360,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Total(*window), 452, TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(window->LineWith("row 501") != nullptr,
                                  TIMEOUT_MS);
-        QVERIFY(AtEnd(*window));
+        // The scroll to the end is queued after the rows.
+        QTRY_VERIFY_WITH_TIMEOUT(AtEnd(*window), TIMEOUT_MS);
     }
 
     // The first show reads every line there is, up to the ring: no first page
