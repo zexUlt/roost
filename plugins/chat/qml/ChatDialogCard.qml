@@ -352,6 +352,27 @@ FocusScope {
             }
 
             Label {
+                objectName: "chatDialogReplaceAll"
+                Layout.fillWidth: true
+                visible: root.dialog.replaceAll === true
+                text: "Replaces every occurrence (replace_all)"
+                wrapMode: Text.Wrap
+                font: Roost.theme.metaFont
+                color: Roost.theme.error
+            }
+
+            Label {
+                objectName: "chatDialogReplacesFile"
+                Layout.fillWidth: true
+                visible: root.dialog.replacesFile === true || root.dialog.mayReplaceFile === true
+                text: root.dialog.replacesFile === true ? "Replaces the existing file" : "Creates or replaces the file"
+                wrapMode: Text.Wrap
+                font: Roost.theme.metaFont
+                // Not knowing is no warning.
+                color: root.dialog.replacesFile === true ? Roost.theme.error : Roost.theme.textSecondary
+            }
+
+            Label {
                 objectName: "chatDialogInBackground"
                 Layout.fillWidth: true
                 visible: root.dialog.inBackground === true

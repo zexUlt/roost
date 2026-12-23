@@ -46,6 +46,7 @@
 #include <memory>
 #include <optional>
 
+#include "helpers/announcements.hpp"
 #include "helpers/chat_fixture.hpp"
 #include "helpers/layout_window.hpp"
 #include "helpers/scoped_env.hpp"
@@ -672,6 +673,25 @@ private:
         QSignalSpy swapped(Window(), SIGNAL(frameSwapped()));
         Window()->update();
         QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
+    }
+
+    // settings.expandThoughts of the plugin's document, and the panel has
+    // heard it.
+    void ExpandThoughts(bool on) {
+        const QFuture<rpc::Result> writing = Api_->Store().Set(
+            QStringLiteral("chat"),
+            QJsonObject{{"settings", QJsonObject{{"expandThoughts", on}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+        QVERIFY(writing.result().has_value());
+        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("expandThoughts").toBool(),
+                                  on, TIMEOUT_MS);
+    }
+
+    // Whether the thought of the row, made by the feed, shows its text.
+    bool Unfolded(int row) {
+        QQuickItem* item = RowItem(row);
+        return item != nullptr && item->property("unfolded").toBool() &&
+               item->findChild<QQuickItem*>("chatThought") != nullptr;
     }
 
     // Home, then a click on the line of the thought in the first row.
@@ -2800,9 +2820,31 @@ private slots:
         QCOMPARE(Calls("send").size(), 1);
     }
 
+    // "Not sent: " is put before an error, but not before one that cannot
+    // tell whether the message went.
+    void ASendThatFailsKeepsTheTextAndSaysWhy_data() {
+        QTest::addColumn<QJsonObject>("failure");
+        QTest::addColumn<QString>("shown");
+        QTest::newRow("not sent")
+            << Failure("nothing to send to") << "Not sent: nothing to send to";
+        const QString maybe =
+            "May not have been sent: Claude asks a question in the terminal. "
+            "Check there before you send it again.";
+        QTest::newRow("unconfirmed")
+            << QJsonObject{{"error",
+                            QJsonObject{
+                                {"code", -32603},
+                                {"message", maybe},
+                                {"data", QJsonObject{{"unconfirmed", true}}}}}}
+            << maybe;
+    }
+
     void ASendThatFailsKeepsTheTextAndSaysWhy() {
+        QFETCH(QJsonObject, failure);
+        QFETCH(QString, shown);
+        const testing::Announcements announcements;
         Boot({{"open", Result(Snapshot(Messages(0, 2), "idle"))},
-              {"send", Failure("nothing to send to")}});
+              {"send", failure}});
         if (QTest::currentTestFailed()) {
             return;
         }
@@ -2811,12 +2853,10 @@ private slots:
         Type("hi");
         QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatSend"), TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            Shown(In("chatActionError")) && In("chatActionError")
-                                                ->property("text")
-                                                .toString()
-                                                .contains("nothing to send to"),
-            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatActionError")), TIMEOUT_MS);
+        QCOMPARE(In("chatActionError")->property("text").toString(), shown);
+        QTRY_VERIFY_WITH_TIMEOUT(announcements.Texts().contains(shown),
+                                 TIMEOUT_MS);
         QCOMPARE(In("chatInput")->property("text").toString(), QString("hi"));
     }
 
@@ -4741,6 +4781,65 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatDialogInBackground")),
                                  TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_long_command"));
+    }
+
+    // What a file tool does beyond its diff is a line of the card.
+    void AFileCardSaysWhatItsDiffDoesNot_data() {
+        QTest::addColumn<QString>("flag");
+        QTest::addColumn<QString>("line");
+        QTest::addColumn<QString>("shown");
+        QTest::addColumn<bool>("dark");
+        for (const bool dark : {false, true}) {
+            const QByteArray theme = dark ? " dark" : " light";
+            QTest::newRow("replace all" + theme)
+                << "replaceAll" << "chatDialogReplaceAll"
+                << "Replaces every occurrence (replace_all)" << dark;
+            QTest::newRow("existing file" + theme)
+                << "replacesFile" << "chatDialogReplacesFile"
+                << "Replaces the existing file" << dark;
+            QTest::newRow("unknown file" + theme)
+                << "mayReplaceFile" << "chatDialogReplacesFile"
+                << "Creates or replaces the file" << dark;
+        }
+    }
+
+    void AFileCardSaysWhatItsDiffDoesNot() {
+        QFETCH(QString, flag);
+        QFETCH(QString, line);
+        QFETCH(QString, shown);
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+            QVERIFY(WriteSettings({{"theme", "test"}}));
+        }
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const bool edit = flag == "replaceAll";
+        ShowDialog(
+            {{"id", "3"},
+             {"kind", "permission"},
+             {"tool", edit ? "Edit" : "Write"},
+             {"summary", "/work/p1/a.txt"},
+             {"suggestions", QJsonArray{"mode acceptEdits"}},
+             {"diffs", QJsonArray{QJsonObject{{"path", "/work/p1/a.txt"},
+                                              {"oldText", edit ? "one\n" : ""},
+                                              {"newText", "three\n"}}}},
+             {flag, true}},
+            2);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In(qPrintable(line))), TIMEOUT_MS);
+        QCOMPARE(In(qPrintable(line))->property("text").toString(), shown);
+        QVERIFY(testing::SaveSnapshot(
+            Window(),
+            QStringLiteral("dialog_%1_%2").arg(flag, dark ? "dark" : "light")));
     }
 
     // One choice is a radio button, several are check boxes.
@@ -7587,6 +7686,10 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(FocusedPill(), 4, TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Backtab, Qt::ShiftModifier);
         QTRY_VERIFY_WITH_TIMEOUT(full->hasActiveFocus(), TIMEOUT_MS);
+        // Nor is it expanded for a screen reader when the setting unfolds.
+        ExpandThoughts(true);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(3), TIMEOUT_MS);
+        QVERIFY(!AccessibleOf(empty)->state().expanded);
     }
 
     // Unfolding scrolls just enough for the whole text: the last line of a
@@ -7647,6 +7750,209 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), 43, TIMEOUT_MS);
         NextFrame();
         QCOMPARE(line->mapToScene(QPointF()).y(), at);
+    }
+
+    // With the setting every thought is unfolded: the one of the snapshot, one
+    // that comes later and one from the history. A person still folds one,
+    // until the setting is switched or its row is reused.
+    void TheSettingUnfoldsEveryThought() {
+        QJsonArray items{
+            Message(100, "thinking", "A thought of the snapshot.")};
+        for (const QJsonValue& item : Messages(101, 60)) {
+            items.append(item);
+        }
+        Boot({{"open", Result(Snapshot(items, "idle", "ready", true))},
+              {"history:100",
+               Result(QJsonObject{
+                   {"rev", 1},
+                   {"items",
+                    QJsonArray{Message(99, "thinking", "An older thought.")}},
+                   {"more", false}})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(true);
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        Publish(
+            ONE + ".items",
+            {{"rev", 2},
+             {"items", QJsonArray{Message(161, "thinking", "A new one.")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 62, TIMEOUT_MS);
+        // Unfolding by the setting does not stop the following.
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(61) && FeedAtEnd(), TIMEOUT_MS);
+
+        Feed()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 63, TIMEOUT_MS);
+        // The page is in before the feed is put back to what was read: a Home
+        // sent between the two would be undone.
+        QTRY_COMPARE_WITH_TIMEOUT(TopRow(), 1, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0) && Unfolded(1), TIMEOUT_MS);
+
+        QQuickItem* line = RowItem(0)->findChild<QQuickItem*>("chatThought");
+        Click(line);
+        QTRY_VERIFY_WITH_TIMEOUT(!Unfolded(0), TIMEOUT_MS);
+        QVERIFY(Unfolded(1));
+        line->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(line->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!Unfolded(0), TIMEOUT_MS);
+
+        // Switching the setting drops what the person did. The keyboard of a
+        // text that goes is on its line.
+        QQuickItem* text = Named("chatThoughtText");
+        QVERIFY(text != nullptr);
+        text->forceActiveFocus(Qt::OtherFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
+        ExpandThoughts(false);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Window()->activeFocusItem() != nullptr &&
+                Window()->activeFocusItem()->objectName() == "chatThought",
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") == nullptr,
+                                 TIMEOUT_MS);
+        ExpandThoughts(true);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0) && Unfolded(1), TIMEOUT_MS);
+
+        // A row that went to the pool comes back unfolded.
+        Click(RowItem(0)->findChild<QQuickItem*>("chatThought"));
+        QTRY_VERIFY_WITH_TIMEOUT(!Unfolded(0), TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(Feed(), "positionViewAtEnd"));
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(62), TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(Feed(), "positionViewAtBeginning"));
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0), TIMEOUT_MS);
+        QVERIFY(SaveCapture("expanded"));
+    }
+
+    // A feed that fits whole once the thoughts are folded follows again, also
+    // when the person had scrolled up in it.
+    void FoldingByTheSettingFollowsAFeedThatThenFits() {
+        const QString thought = QString("A thought to read. ").repeated(40);
+        QJsonArray items;
+        for (int seq = 0; seq < 6; ++seq) {
+            items.append(Message(seq, "thinking", thought));
+        }
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(true);
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)) && FeedAtEnd(), TIMEOUT_MS);
+        ScrollToTopKeepingTheInput();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(false);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(5)) && FeedAtEnd(), TIMEOUT_MS);
+        Publish(ONE + ".items", {{"rev", 2}, {"items", Messages(6, 60)}});
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 66, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(65)) && FeedAtEnd(), TIMEOUT_MS);
+    }
+
+    // A panel that is made anew takes the saved setting.
+    void ANewPanelTakesTheSavedSetting() {
+        Boot({{"open",
+               Result(Snapshot({Message(0, "thinking", "A thought.")}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(true);
+        const Layout both = Shell_->CurrentLayout();
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        Layout only;
+        only.Root = std::move(list);
+        const QPointer<QQuickItem> old = Panel();
+        Shell_->SetLayout(only);
+        QTRY_VERIFY_WITH_TIMEOUT(old == nullptr, TIMEOUT_MS);
+        Shell_->SetLayout(both);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("list") != nullptr &&
+                                     Panel() != nullptr &&
+                                     Panel()->width() > 200,
+                                 TIMEOUT_MS);
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0), TIMEOUT_MS);
+    }
+
+    // Switching the setting keeps the row at the top of the view where it is,
+    // and a feed at its end stays there while the thought grows.
+    void SwitchingTheThoughtsKeepsThePlace_data() {
+        QTest::addColumn<bool>("end");
+        // The row at the top of the view when it is not at the end: a message
+        // between thoughts, or a thought that is partly above the view.
+        QTest::addColumn<int>("top");
+        QTest::newRow("message") << false << 21;
+        QTest::newRow("thought") << false << 20;
+        QTest::newRow("end") << true << -1;
+    }
+
+    void SwitchingTheThoughtsKeepsThePlace() {
+        QFETCH(bool, end);
+        QFETCH(int, top);
+        const QString thought = QString("A thought to read. ").repeated(40);
+        QJsonArray items;
+        for (int seq = 0; seq < 40; ++seq) {
+            items.append(seq % 2 == 0
+                             ? Message(seq, "thinking", thought)
+                             : Message(seq, "assistant",
+                                       QString("Message number %1").arg(seq)));
+        }
+        items.append(Message(40, "thinking", thought));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(40)) && FeedAtEnd(), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        int row = -1;
+        qreal at = 0;
+        if (!end) {
+            feed->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+            // A key of the person: the feed no longer follows.
+            QTest::keyClick(Window(), Qt::Key_PageUp);
+            QVERIFY(QMetaObject::invokeMethod(feed, "positionViewAtIndex",
+                                              Q_ARG(int, top), Q_ARG(int, 0)));
+            feed->setProperty("contentY",
+                              feed->property("contentY").toDouble() + 6);
+            NextFrame();
+            row = TopRow();
+            QCOMPARE(row, top);
+            QVERIFY(!FeedAtEnd());
+            at = RowItem(row)->mapToItem(feed, QPointF()).y();
+        }
+        const auto kept = [&] {
+            NextFrame();
+            if (end) {
+                return FeedAtEnd();
+            }
+            return TopRow() == row &&
+                   qAbs(RowItem(row)->mapToItem(feed, QPointF()).y() - at) < 1;
+        };
+        for (const bool on : {true, false, true}) {
+            ExpandThoughts(on);
+            QVERIFY2(
+                kept(),
+                qPrintable(
+                    QString("row %1 at %2, on %3").arg(row).arg(at).arg(on)));
+        }
+        if (end) {
+            Publish(ONE + ".items",
+                    {{"rev", 2},
+                     {"items", QJsonArray{Message(40, "thinking",
+                                                  thought.repeated(3))}}});
+            QTRY_VERIFY_WITH_TIMEOUT(
+                RowItem(40)->height() > feed->height() / 2 && FeedAtEnd(),
+                TIMEOUT_MS);
+        }
     }
 
     // In a feed that fits whole, unfolding does not move the line and stops
