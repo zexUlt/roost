@@ -25,9 +25,9 @@ one is left without colour, not an error. On the 145 inputs of
 `test/markup` of highlight.js the output of QJSEngine with `v4-source.js` is
 the same as that of node, but for two of markup with names that are not ASCII.
 
-The files are Qt resources of the chat plugin (`plugins/chat/CMakeLists.txt`)
-and are run in the order of `PRISM_FILES` in
-`plugins/chat/highlight/code_highlighter.cpp`.
+The files are Qt resources of the Markdown library of the plugins
+(`plugins/common/markdown/CMakeLists.txt`) and are run in the order of
+`PRISM_FILES` in `plugins/common/markdown/highlight/code_highlighter.cpp`.
 
 Update: take the files of the new tag, add the ones that its `components.json`
 requires, replace the files here, change the version, the commit and the year

@@ -1,6 +1,7 @@
-// The quote of a range of a message (plugins/chat/qml_types/chat_quote): the
-// real QTextDocument that the markdown becomes and then the HTML that the
-// feed hands to a TextEdit, the real fragment writer of Qt, no QML engine.
+// The quote of a range of a message
+// (plugins/common/markdown/qml_types/chat_quote): the real QTextDocument that
+// the markdown becomes and then the HTML that the feed hands to a TextEdit, the
+// real fragment writer of Qt, no QML engine.
 
 #include <QFont>
 #include <QTest>
@@ -9,7 +10,7 @@
 
 #include <memory>
 
-#include "chat/qml_types/chat_quote.hpp"
+#include "common/markdown/qml_types/chat_quote.hpp"
 
 using namespace roost::chat;
 

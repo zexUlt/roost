@@ -1,4 +1,4 @@
-#include "chat/qml_types/chat_quote.hpp"
+#include "common/markdown/qml_types/chat_quote.hpp"
 
 #include <QFont>
 #include <QStringList>

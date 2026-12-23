@@ -1,6 +1,6 @@
-// The colours of the code blocks of the chat (plugins/chat/highlight): the real
-// Prism in a real QJSEngine, and the real QTextDocument that the markdown
-// becomes, with no QML engine.
+// The colours of the code blocks of the chat
+// (plugins/common/markdown/highlight): the real Prism in a real QJSEngine, and
+// the real QTextDocument that the markdown becomes, with no QML engine.
 
 #include <QRegularExpression>
 #include <QSemaphore>
@@ -10,7 +10,7 @@
 #include <QTextDocument>
 #include <QTextFragment>
 
-#include "chat/highlight/code_highlighter.hpp"
+#include "common/markdown/highlight/code_highlighter.hpp"
 
 using namespace roost::chat;
 
