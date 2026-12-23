@@ -1,7 +1,9 @@
 #include "common/markdown/qml_types/chat_markdown.hpp"
 
 #include <QAbstractTextDocumentLayout>
+#include <QFileInfo>
 #include <QFontInfo>
+#include <QFontMetricsF>
 #include <QQuickTextDocument>
 #include <QRectF>
 #include <QTextBlock>
@@ -9,13 +11,82 @@
 #include <QTextDocument>
 #include <QTextFragment>
 #include <QTextLayout>
+#include <QTextLength>
+#include <QUrl>
 
 #include "common/markdown/qml_types/chat_quote.hpp"
 
+#include <cmath>
 #include <utility>
 #include <vector>
 
 namespace roost::chat {
+
+namespace {
+
+// The address of a picture that lies beside the file, or an empty one: only a
+// relative address of a regular file, so that nothing is fetched.
+QUrl localPicture(const QString& name, const QString& baseDir) {
+    const QUrl url(name);
+    if (baseDir.isEmpty() || !url.scheme().isEmpty() ||
+        !url.authority().isEmpty() || url.path().startsWith('/')) {
+        return {};
+    }
+    const QUrl file = QUrl::fromLocalFile(baseDir + '/').resolved(url);
+    return QFileInfo(file.toLocalFile()).isFile() ? file : QUrl();
+}
+
+// The fonts of the headings, from the scale of the caller.
+void styleHeadings(QTextDocument& document, const QVariantMap& options,
+                   const QColor& color) {
+    QTextCursor cursor(&document);
+    for (QTextBlock block = document.begin(); block.isValid();
+         block = block.next()) {
+        const int level = block.blockFormat().headingLevel();
+        const QString key = level == 1 ? "headingFont" : "subheadingFont";
+        if (level == 0 || !options.contains(key)) {
+            continue;
+        }
+        const auto font = options.value(key).value<QFont>();
+        // Not a heading for Qt: the HTML importer gives <h1> a relative size
+        // that overrides the one set here. quoteOf does not read the level.
+        QTextBlockFormat paragraph = block.blockFormat();
+        paragraph.clearProperty(QTextFormat::HeadingLevel);
+        const qreal line = QFontMetricsF(font).height();
+        paragraph.setTopMargin(block.position() == 0 ? 0 : std::round(line));
+        paragraph.setBottomMargin(std::round(line / 4));
+        cursor.setPosition(block.position());
+        cursor.setBlockFormat(paragraph);
+        std::vector<std::pair<int, int>> spans;
+        std::vector<QTextCharFormat> formats;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            QTextCharFormat format = fragment.charFormat();
+            // The size of the markdown reader is relative: it goes.
+            format.clearProperty(QTextFormat::FontSizeAdjustment);
+            if (font.pixelSize() > 0) {
+                format.setProperty(QTextFormat::FontPixelSize,
+                                   font.pixelSize());
+            } else {
+                format.setFontPointSize(font.pointSizeF());
+            }
+            format.setFontWeight(font.weight());
+            if (color.isValid() && !format.isAnchor()) {
+                format.setForeground(color);
+            }
+            spans.emplace_back(fragment.position(), fragment.length());
+            formats.push_back(format);
+        }
+        for (size_t i = 0; i < spans.size(); ++i) {
+            cursor.setPosition(spans[i].first);
+            cursor.setPosition(spans[i].first + spans[i].second,
+                               QTextCursor::KeepAnchor);
+            cursor.setCharFormat(formats[i]);
+        }
+    }
+}
+
+}  // namespace
 
 ChatMarkdown::ChatMarkdown(QObject* parent) : QObject(parent) {
     connect(&Highlighter_, &AsyncHighlighter::Done, this,
@@ -30,7 +101,8 @@ QString ChatMarkdown::quote(QQuickTextDocument* document, int start,
 
 QString ChatMarkdown::html(const QString& markdown, const QFont& font,
                            const QFont& codeFont, const QVariantMap& colors,
-                           qreal padding, qreal labelHeight) {
+                           qreal padding, qreal labelHeight,
+                           const QVariantMap& options) {
     QTextDocument document;
     document.setDefaultFont(font);
     document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(
@@ -91,10 +163,22 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
     palette[static_cast<size_t>(ETokenKind::Inserted)] =
         colors.value("inserted").value<QColor>();
     HighlightCodeBlocks(document, markdown, Highlighter_, palette);
+    styleHeadings(document, options, colors.value("heading").value<QColor>());
+    const QString baseDir = options.value("baseDir").toString();
     for (auto it = images.rbegin(); it != images.rend(); ++it) {
         cursor.setPosition(it->first);
+        cursor.setPosition(it->first + 1, QTextCursor::KeepAnchor);
+        QTextImageFormat image = cursor.charFormat().toImageFormat();
+        const QUrl file = localPicture(image.name(), baseDir);
+        cursor.setPosition(it->first);
         cursor.setPosition(it->first + it->second, QTextCursor::KeepAnchor);
-        cursor.removeSelectedText();
+        if (file.isEmpty()) {
+            cursor.removeSelectedText();
+            continue;
+        }
+        image.setName(file.toString(QUrl::FullyEncoded));
+        image.setMaximumWidth(QTextLength(QTextLength::PercentageLength, 100));
+        cursor.setCharFormat(image);
     }
     markCodeBlocks(document);
     reserveCodeChrome(document, padding, labelHeight);

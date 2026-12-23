@@ -14,8 +14,9 @@ namespace roost::chat {
 // The markdown of the assistant as HTML for Text.RichText, with no way to a
 // fetch: the parser takes no raw HTML (MarkdownNoHTML) and every picture, in
 // any form of markdown, is cut out of the document. The window would otherwise
-// load the address of a picture that an agent wrote. A QML module registers it
-// with QML_FOREIGN.
+// load the address of a picture that an agent wrote. The viewer of a file may
+// keep the local pictures beside it (`options` of `html`). A QML module
+// registers it with QML_FOREIGN.
 class ChatMarkdown : public QObject {
     Q_OBJECT
     // Grows once when the queue of the colours of code has run empty and
@@ -38,9 +39,15 @@ public:
     // `padding` is the room around a block of code (the card is drawn by the
     // caller over it), `labelHeight` that of the line with its language and
     // Copy, which a block with a language has above its code.
+    // `options` is for the viewer of a file; empty is the chat. `baseDir`: the
+    // folder of the file; a picture with a relative address that is a file
+    // there stays, no wider than the line, every other one is cut as before.
+    // `headingFont` is the font of a level 1 heading, `subheadingFont` of the
+    // ones below, and the key `heading` of `colors` their colour.
     Q_INVOKABLE QString html(const QString& markdown, const QFont& font,
                              const QFont& codeFont, const QVariantMap& colors,
-                             qreal padding, qreal labelHeight);
+                             qreal padding, qreal labelHeight,
+                             const QVariantMap& options = {});
 
     // The blocks of code of the document of a message, each {language, code,
     // x, y, width, height}: the language and the lines as the agent wrote them,
