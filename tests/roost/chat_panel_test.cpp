@@ -27,6 +27,7 @@
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlExtensionPlugin>
 #include <QQmlIncubator>
 #include <QQmlProperty>
@@ -3910,6 +3911,30 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_edit"));
     }
 
+    // The answer on the card is a draft of the session too: another session
+    // and back, the picks and the text are there.
+    void TheAnswerOnACardOutlivesASwitchOfSession() {
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        ShowDialog(QuestionDialog(), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("chatDialogOption").size(), 4,
+                                  TIMEOUT_MS);
+        Click(ItemsNamed("chatDialogOption").at(1));
+        QTRY_COMPARE_WITH_TIMEOUT(Card()->property("shown").toInt(), 1,
+                                  TIMEOUT_MS);
+        ClickWhenStill(ItemsNamed("chatDialogOption").at(2));
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
+        Open(TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(!Shown(Card()), TIMEOUT_MS);
+        Open(ONE);
+        ShowDialog(QuestionDialog(), 3);
+        QTRY_VERIFY_WITH_TIMEOUT(Enabled("chatDialogSubmit"), TIMEOUT_MS);
+        QCOMPARE(Card()->property("shown").toInt(), 1);
+    }
+
     // A question: Submit waits for an answer of each question; a single select
     // takes one option, a multi select several, Other takes free text.
     void AQuestionCardSendsItsAnswers() {
@@ -6416,14 +6441,24 @@ private slots:
         NextFrame();
         QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
-        QVERIFY(Panel()->setProperty("sending", true));
+        {
+            QQmlExpression set(qmlContext(Panel()), Panel(),
+                               "ChatDrafts.setSending(shownDraftKey, true)");
+            set.evaluate();
+            QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+        }
         QTRY_COMPARE_WITH_TIMEOUT(In("chatSend")->property("tip").toString(),
                                   QString("Sending…"), TIMEOUT_MS);
         NextFrame();
         QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
         QVERIFY(testing::SaveSnapshot(Window(), "width_sending"));
-        QVERIFY(Panel()->setProperty("sending", false));
+        {
+            QQmlExpression set(qmlContext(Panel()), Panel(),
+                               "ChatDrafts.setSending(shownDraftKey, false)");
+            set.evaluate();
+            QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+        }
         Publish(ONE + ".status", {{"rev", 2}, {"state", "working"}});
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInterrupt")), TIMEOUT_MS);
         NextFrame();

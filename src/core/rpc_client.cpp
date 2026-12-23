@@ -182,6 +182,13 @@ void RpcClient::SendInput(std::uint32_t channel, QByteArrayView bytes) {
 }
 
 void RpcClient::Disconnect() {
+    // Lose aborts the socket: what was asked just before, such as the last
+    // write of a window that closes, is given to the system first. That does
+    // not guarantee delivery: a unix socket of macOS whose peer did not read
+    // took only 8192 bytes, and the rest is dropped by the abort.
+    if (State_ == EState::Connected) {
+        Socket_->flush();
+    }
     Lose(QStringLiteral("disconnected by the client"));
 }
 
