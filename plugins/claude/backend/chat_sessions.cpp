@@ -1729,7 +1729,7 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                 QStringLiteral("session %1 is not in the listing").arg(id)));
             return;
         }
-        // An open dialog only: Enter would pick its highlighted option. A
+        // An open dialog only: it would take the message and lose it. A
         // `blocked` without it (a question in plain text) takes a prompt.
         if (DialogOpen(session->WaitingFor, session->Status)) {
             reply(Failed(DialogText(session->WaitingFor)));
@@ -1769,6 +1769,9 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                                     {Key("paste"), *EscapedPath(*path)}});
             }
         }
+        // The paste and Enter are one request. Into a dialog that opened
+        // meanwhile they answer nothing, while an Enter on its own approves a
+        // permission prompt (probes with claude 2.1.355, ADR 015 §4).
         QJsonObject last{{Key("agent"), Key("claude")},
                          {Key("session"), id},
                          {Key("keys"), QJsonArray{Key("Enter")}}};
@@ -1777,7 +1780,19 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
                         pictures.empty() ? text : QStringLiteral(" ") + text);
         }
         requests.push_back(std::move(last));
-        SendInTurn(std::move(requests), 0, std::move(reply));
+        // Into a dialog the message is lost all the same, so `ok` of roostd
+        // is not the end of it.
+        SendInTurn(
+            std::move(requests), 0,
+            [this, id, mark = MarkTranscript(*session),
+             command = text.startsWith(u'/'), pictured = !pictures.empty(),
+             reply](jsonrpc::Result result) {
+                if (!result) {
+                    reply(std::move(result));
+                    return;
+                }
+                ConfirmArrived(id, mark, command, pictured, reply);
+            });
     });
 }
 
@@ -1842,6 +1857,70 @@ void ChatSessions::SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                             SendInTurn(requests, at + 1, reply);
                         });
                 });
+        });
+}
+
+ChatSessions::TranscriptMark ChatSessions::MarkTranscript(
+    const Session& session) {
+    const QString path = FindTranscriptFile(session.WorkingDirectory,
+                                            session.TranscriptId, true);
+    return {.Path = path, .Size = path.isEmpty() ? 0 : QFileInfo(path).size()};
+}
+
+// Whether the transcript has a message of the person after `mark`. True where
+// that cannot be told: the session moved to another file, or it cannot be read.
+bool ChatSessions::ArrivedSince(const TranscriptMark& mark,
+                                const Session& session) {
+    const QString path = FindTranscriptFile(session.WorkingDirectory,
+                                            session.TranscriptId, true);
+    if (path.isEmpty()) {
+        return false;
+    }
+    if (!mark.Path.isEmpty() && path != mark.Path) {
+        return true;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || !file.seek(mark.Size)) {
+        return true;
+    }
+    QueuedPrompts added;
+    for (const QByteArray& line : file.readAll().split('\n')) {
+        added.Feed(line);
+    }
+    return added.Received() > 0;
+}
+
+// A dialog that opened between the listing of a send and the write took the
+// message. It is told by both: the dialog, and no record of the message (one
+// that was taken and then led to a dialog has its record).
+void ChatSessions::ConfirmArrived(const QString& id, const TranscriptMark& mark,
+                                  bool command, bool pictured, Reply reply) {
+    const unsigned long long started = BeginListing();
+    Host_.RunListing(
+        [this, id, started, mark, command, pictured, reply = std::move(reply)](
+            std::expected<std::vector<Session>, QString> run) {
+            if (run) {
+                OnListing(*run, started);
+            }
+            const Session* session = run ? Find(*run, id) : nullptr;
+            // A slash command may open a dialog of its own and leave no record
+            // until it closes: only the prompts of Claude count for one.
+            if (session == nullptr ||
+                !DialogOpen(session->WaitingFor, session->Status) ||
+                (command && session->WaitingFor != Key("permission prompt") &&
+                 session->WaitingFor != Key("input needed")) ||
+                ArrivedSince(mark, *session)) {
+                reply(QJsonValue());
+                return;
+            }
+            QString why =
+                DialogText(session->WaitingFor) +
+                QStringLiteral("; the transcript has no record of the message");
+            if (pictured) {
+                why += QStringLiteral(
+                    " (the images may be in the input of the terminal)");
+            }
+            reply(Failed(why));
         });
 }
 

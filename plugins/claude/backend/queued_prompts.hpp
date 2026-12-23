@@ -51,6 +51,10 @@ public:
     // when Claude Code takes them. At most MAX_WAITING, the text cut.
     const QStringList& Waiting() const { return Waiting_; }
 
+    // How many records of a message of the person the scan met: queued, typed
+    // or taken from the queue. A send looks here for what it sent.
+    qint64 Received() const { return Received_; }
+
     // The record types, attachment types and notification statuses that the
     // scan met and does not know, one line for each, once per chat: the name
     // of the kind and nothing of the file's content.
@@ -100,6 +104,7 @@ private:
     std::optional<TokenUsage> Usage_;
     bool WideWindow_ = false;
     qint64 Turns_ = 0;
+    qint64 Received_ = 0;
     qint64 Compactions_ = 0;
     BackgroundWork Work_;
     std::vector<SlashCommand> Skills_;

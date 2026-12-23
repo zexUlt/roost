@@ -4718,6 +4718,56 @@ private slots:
         QVERIFY(testing::SaveSnapshot(Window(), "dialog_long_command"));
     }
 
+    // What a file tool does beyond its diff is a line of the card.
+    void AFileCardSaysWhatItsDiffDoesNot_data() {
+        QTest::addColumn<QString>("flag");
+        QTest::addColumn<QString>("line");
+        QTest::addColumn<QString>("shown");
+        QTest::addColumn<bool>("dark");
+        for (const bool dark : {false, true}) {
+            const QByteArray theme = dark ? " dark" : " light";
+            QTest::newRow("replace all" + theme)
+                << "replaceAll" << "chatDialogReplaceAll"
+                << "Replaces every occurrence (replace_all)" << dark;
+            QTest::newRow("existing file" + theme)
+                << "replacesFile" << "chatDialogReplacesFile"
+                << "Replaces the existing file" << dark;
+            QTest::newRow("unknown file" + theme)
+                << "mayReplaceFile" << "chatDialogReplacesFile"
+                << "Creates or replaces the file" << dark;
+        }
+    }
+
+    void AFileCardSaysWhatItsDiffDoesNot() {
+        QFETCH(QString, flag);
+        QFETCH(QString, line);
+        QFETCH(QString, shown);
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+            QVERIFY(WriteSettings({{"theme", "test"}}));
+        }
+        Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QJsonObject dialog = PermissionDialog();
+        dialog.insert(flag, true);
+        ShowDialog(dialog, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In(qPrintable(line))), TIMEOUT_MS);
+        QCOMPARE(In(qPrintable(line))->property("text").toString(), shown);
+        QVERIFY(testing::SaveSnapshot(
+            Window(),
+            QStringLiteral("dialog_%1_%2").arg(flag, dark ? "dark" : "light")));
+    }
+
     // One choice is a radio button, several are check boxes.
     void ASingleChoiceIsRadioAndMultiChoiceIsCheckBoxes() {
         Boot({{"open", Result(Snapshot(Messages(0, 2), "blocked"))}});

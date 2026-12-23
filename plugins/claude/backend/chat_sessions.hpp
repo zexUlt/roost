@@ -237,6 +237,20 @@ private:
     void SendInTurn(std::vector<QJsonObject> requests, std::size_t at,
                     Reply reply);
 
+    // Where the transcript of a session ends before a send.
+    struct TranscriptMark {
+        QString Path;
+        qint64 Size = 0;
+    };
+    static TranscriptMark MarkTranscript(const Session& session);
+    static bool ArrivedSince(const TranscriptMark& mark,
+                             const Session& session);
+    // The reply of a send that roostd took: an error if a dialog is open and
+    // the transcript did not get the message. `command`: the text is a slash
+    // command.
+    void ConfirmArrived(const QString& id, const TranscriptMark& mark,
+                        bool command, bool pictured, Reply reply);
+
     QJsonObject OpenResult(const Chat& chat) const;
     QJsonObject StatusOf(const Chat& chat) const;
     void PublishStatus(Chat& chat);

@@ -2184,6 +2184,72 @@ private slots:
         QCOMPARE(Backend_.Sends.size(), 2);
     }
 
+    void ADialogThatTookTheMessageIsNotSent_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("waitingFor");
+        QTest::addColumn<QByteArray>("written");
+        QTest::addColumn<bool>("sent");
+        const QByteArray typed =
+            R"({"type":"user","promptSource":"typed","message":)"
+            R"({"role":"user","content":"hi"}})"
+            "\n";
+        const QByteArray queued =
+            R"({"type":"queue-operation","operation":"enqueue",)"
+            R"("content":"hi"})"
+            "\n";
+        const QByteArray notification =
+            R"({"type":"queue-operation","operation":"enqueue",)"
+            R"("content":"<task-notification>x</task-notification>"})"
+            "\n";
+        const QString permission = "permission prompt";
+        QTest::newRow("no record")
+            << "hi" << permission << QByteArray() << false;
+        QTest::newRow("a notification")
+            << "hi" << permission << notification << false;
+        QTest::newRow("typed") << "hi" << permission << typed << true;
+        QTest::newRow("queued") << "hi" << permission << queued << true;
+        QTest::newRow("command with a dialog of its own")
+            << "/model" << "dialog open" << QByteArray() << true;
+        QTest::newRow("command into a permission prompt")
+            << "/compact" << permission << QByteArray() << false;
+    }
+
+    // A dialog that opened between the listing and the write: an error unless
+    // the transcript got the message.
+    void ADialogThatTookTheMessageIsNotSent() {
+        QFETCH(QString, text);
+        QFETCH(QString, waitingFor);
+        QFETCH(QByteArray, written);
+        QFETCH(bool, sent);
+        QVERIFY(StartBackend({"--poll-ms", "600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const qsizetype runs = AgentsRuns();
+        Backend_.HoldSends = true;
+        const qint64 id = Backend_.Send(
+            "claude.chat.send", QJsonObject{{"session", "s1"}, {"text", text}});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        // The text and Enter are one request.
+        QCOMPARE(Backend_.Sends.at(0),
+                 (QJsonObject{{"agent", "claude"},
+                              {"session", "s1"},
+                              {"paste", text},
+                              {"keys", QJsonArray{"Enter"}}}));
+        AppendTo(Transcript(Dir_->path(), SID1), written);
+        Agents({Entry("s1", "needs_input", SID1, "/work/p1", waitingFor)});
+        Backend_.HoldSends = false;
+        Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
+        const QJsonObject result = Backend_.Await(id);
+        QCOMPARE(result.contains("error"), !sent);
+        if (!sent) {
+            QCOMPARE(
+                result.value("error").toObject().value("message").toString(),
+                "Claude asks for permission in the terminal; the transcript "
+                "has no record of the message");
+        }
+        // One listing before the write, one after it.
+        QCOMPARE(AgentsRuns(), runs + 2);
+    }
+
     // The bytes of a PNG are of no matter to the backend: a name for each.
     static QJsonObject Image(const QByteArray& bytes) {
         return {{"mime", "image/png"},

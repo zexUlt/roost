@@ -112,6 +112,7 @@ void QueuedPrompts::Reset() {
     Usage_.reset();
     WideWindow_ = false;
     Turns_ = 0;
+    Received_ = 0;
     Compactions_ = 0;
     Work_.Clear();
     Skills_.clear();
@@ -261,6 +262,7 @@ void QueuedPrompts::FeedQueueOperation(QByteArrayView line) {
             text.startsWith(QStringLiteral("<agent-message"))) {
             return;
         }
+        ++Received_;
         Waiting_.append(text.left(MAX_WAITING_TEXT));
         if (Waiting_.size() > MAX_WAITING) {
             Waiting_.removeFirst();
@@ -287,6 +289,7 @@ void QueuedPrompts::FeedQueueOperation(QByteArrayView line) {
 void QueuedPrompts::FeedUserSource(QByteArrayView line) {
     const QString source = After(line, "\"promptSource\":\"");
     if (source == QStringLiteral("typed")) {
+        ++Received_;
         Waiting_.clear();
         Absorbed_.clear();
     } else if (source == QStringLiteral("queued")) {
@@ -299,6 +302,7 @@ void QueuedPrompts::FeedUserSource(QByteArrayView line) {
         if (!origin.isEmpty() && origin != QStringLiteral("human")) {
             return;
         }
+        ++Received_;
         const QJsonValue content =
             record.value(Key("message")).toObject().value(Key("content"));
         QString text = content.toString();
@@ -405,6 +409,7 @@ void QueuedPrompts::Feed(QByteArrayView line) {
             record.value(Key("isSidechain")).toBool() || uuid.isEmpty()) {
             return;
         }
+        ++Received_;
         QJsonArray blocks = BlocksOf(attachment.value(Key("prompt")));
         if (blocks.isEmpty()) {
             return;
