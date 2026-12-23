@@ -5,7 +5,7 @@
 #            environment: MACOS_SIGN_P12 (base64 of a .p12) and
 #            MACOS_SIGN_PASSWORD. Prints the identity for ROOST_SIGN_IDENTITY
 #            on stdout: the SHA-1 of packaging/macos/roost-signing.crt, or `-`
-#            (ad hoc) without the secrets (a pull request from a fork). With
+#            (ad hoc) without the secrets (a run of a fork). With
 #            ROOST_SIGN_REQUIRED=true (a release, the beta) no secrets is an
 #            error.
 #   cleanup  removes the keychain; safe to run when setup did nothing.

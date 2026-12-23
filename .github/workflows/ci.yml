@@ -365,8 +365,8 @@ jobs:
       # The beta: the macOS release build, packaged and checked like a release
       # of package.yml, and handed to job `beta` (the tests ran above). The SDK
       # job is not here, so no native plugin fixtures: no --native-qml.
-      # Only this step sees the secrets (11-build.md). A pull request from a
-      # fork has none and packages ad hoc; a trunk push, the beta, must not.
+      # Only this step sees the secrets (11-build.md). A run of a fork has none
+      # and packages ad hoc; a trunk push, the beta, must not.
       - name: Signing keychain
         id: signing
         if: env.NEEDED == 'true' && matrix.preset == 'release' && runner.os == 'macOS'

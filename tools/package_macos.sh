@@ -16,7 +16,7 @@
 # Usage: tools/package_macos.sh <build dir> <out dir>
 #
 # ROOST_SIGN_IDENTITY is what `codesign --sign` takes; unset or `-` is ad hoc (a
-# local build, a pull request from a fork). CI passes the identity of the
+# local build, a run of a fork). CI passes the identity of the
 # roost certificate, whose keychain tools/macos_signing.sh makes.
 set -euo pipefail
 
