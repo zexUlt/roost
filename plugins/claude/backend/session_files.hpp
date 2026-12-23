@@ -26,9 +26,9 @@ inline constexpr std::array<std::string_view, 14> FILE_EXTENSIONS{
 // What roost-show may show besides FILE_EXTENSIONS: documents, data and media.
 // An allow list, as the panel offers to open a listed file: nothing that the
 // default app would run or install, no archive or disk image.
-inline constexpr std::array<std::string_view, 17> SHOWN_EXTENSIONS{
+inline constexpr std::array<std::string_view, 18> SHOWN_EXTENSIONS{
     "docx", "xlsx", "pptx",    "odt",   "ods",  "odp", "rtf", "tsv", "yaml",
-    "yml",  "xml",  "parquet", "ipynb", "webp", "mp4", "mov", "mp3"};
+    "yml",  "xml",  "parquet", "ipynb", "webp", "mp4", "mov", "mp3", "wav"};
 
 // What roost calls a path of a directory of projects/ of Claude Code: every
 // character that is no ASCII letter or digit becomes "-".
