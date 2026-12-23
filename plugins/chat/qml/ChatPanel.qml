@@ -143,6 +143,59 @@ FocusScope {
     // The feed is at its end and stays there when items come.
     property bool following: true
 
+    // `settings.expandThoughts` of the plugin's document: every thought of the
+    // feed shows its whole text.
+    property bool expandThoughts: false
+
+    // Asked before `open`: roostd answers store.get itself and in order, so the
+    // rows are made already unfolded.
+    function readSettings() {
+        Roost.store.get(pluginId, (error, result) => {
+            if (!error) {
+                applyDocument(result.document);
+            }
+        });
+    }
+
+    // Folds or unfolds every thought. What the person reads keeps its place,
+    // and a feed at its end stays there.
+    function applyDocument(document) {
+        const expand = document?.settings?.expandThoughts === true;
+        if (expand === expandThoughts) {
+            return;
+        }
+        const atEnd = following || feed.isAtEnd();
+        let row = feed.indexAt(0, feed.contentY + 1);
+        if (row < 0) {
+            row = feed.indexAt(0, feed.contentY + 1 + feed.spacing);
+        }
+        const item = row >= 0 ? feed.itemAtIndex(row) : null;
+        const offset = item ? feed.contentY - item.y : 0;
+        expandThoughts = expand;
+        feed.forceLayout();
+        if (atEnd) {
+            following = true;
+            feed.positionViewAtEnd();
+        } else if (item) {
+            feed.positionViewAtIndex(row, ListView.Beginning);
+            feed.contentY += Math.min(offset, feed.itemAtIndex(row)?.height ?? 0);
+        }
+        // A page of history on its way comes back to the place as it is now.
+        if (feed.anchorRow >= 0) {
+            feed.captureAnchor();
+        }
+    }
+
+    Connections {
+        target: Roost.store
+
+        function onChanged(plugin, document) {
+            if (plugin === root.pluginId) {
+                root.applyDocument(document);
+            }
+        }
+    }
+
     readonly property string state: chat ? chat.state : ""
     readonly property string runtimeState: chat ? chat.runtimeState : ""
     // The line instead of the feed: one of consent, declined, installing,
@@ -292,6 +345,7 @@ FocusScope {
         actionError = "";
         sending = false;
         following = true;
+        readSettings();
         model.historyRequested.connect(before => requestHistory(model, ref, before));
         const prefix = ref.agent + ".chat.";
         try {
@@ -1756,18 +1810,31 @@ FocusScope {
 
                             readonly property Item pillItem: thought
                             readonly property bool foldable: text !== ""
-                            // The person unfolded it.
-                            property bool unfolded: false
+                            // As the setting says, until the person folds or unfolds it.
+                            property bool unfolded: root.expandThoughts
 
                             width: ListView.view.width
                             implicitHeight: thought.height + 8 + (thoughtBody.active ? Roost.theme.spaceSmall + thoughtBody.height : 0)
 
-                            // A pooled row is reused for another thought: it is folded again.
+                            // A pooled row is reused for another thought: what the person did to it goes.
                             ListView.onPooled: {
                                 leaveTheKeyboard();
-                                unfolded = false;
+                                unfolded = root.expandThoughts;
                             }
                             ListView.onReused: leaveTheKeyboard()
+
+                            Connections {
+                                target: root
+
+                                function onExpandThoughtsChanged() {
+                                    // The keyboard of a text that goes stays on its line.
+                                    if (!root.expandThoughts && thoughtBody.focus) {
+                                        thoughtBody.focus = false;
+                                        thought.focus = true;
+                                    }
+                                    thinkingRow.unfolded = root.expandThoughts;
+                                }
+                            }
 
                             // The Loader is a focus scope: its own focus is cleared too. The
                             // keyboard moves only when the row has it, not another panel.

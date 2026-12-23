@@ -673,6 +673,25 @@ private:
         QVERIFY(swapped.wait(TIMEOUT_MS) || !swapped.isEmpty());
     }
 
+    // settings.expandThoughts of the plugin's document, and the panel has
+    // heard it.
+    void ExpandThoughts(bool on) {
+        const QFuture<rpc::Result> writing = Api_->Store().Set(
+            QStringLiteral("chat"),
+            QJsonObject{{"settings", QJsonObject{{"expandThoughts", on}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+        QVERIFY(writing.result().has_value());
+        QTRY_COMPARE_WITH_TIMEOUT(Panel()->property("expandThoughts").toBool(),
+                                  on, TIMEOUT_MS);
+    }
+
+    // Whether the thought of the row, made by the feed, shows its text.
+    bool Unfolded(int row) {
+        QQuickItem* item = RowItem(row);
+        return item != nullptr && item->property("unfolded").toBool() &&
+               item->findChild<QQuickItem*>("chatThought") != nullptr;
+    }
+
     // Home, then a click on the line of the thought in the first row.
     void UnfoldTheFirstThought() {
         Feed()->forceActiveFocus(Qt::TabFocusReason);
@@ -7612,6 +7631,157 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), 43, TIMEOUT_MS);
         NextFrame();
         QCOMPARE(line->mapToScene(QPointF()).y(), at);
+    }
+
+    // With the setting every thought is unfolded: the one of the snapshot, one
+    // that comes later and one from the history. A person still folds one,
+    // until the setting is switched or its row is reused.
+    void TheSettingUnfoldsEveryThought() {
+        QJsonArray items{
+            Message(100, "thinking", "A thought of the snapshot.")};
+        for (const QJsonValue& item : Messages(101, 60)) {
+            items.append(item);
+        }
+        Boot({{"open", Result(Snapshot(items, "idle", "ready", true))},
+              {"history:100",
+               Result(QJsonObject{
+                   {"rev", 1},
+                   {"items",
+                    QJsonArray{Message(99, "thinking", "An older thought.")}},
+                   {"more", false}})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ExpandThoughts(true);
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        Publish(
+            ONE + ".items",
+            {{"rev", 2},
+             {"items", QJsonArray{Message(161, "thinking", "A new one.")}}});
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 62, TIMEOUT_MS);
+        // Unfolding by the setting does not stop the following.
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(61) && FeedAtEnd(), TIMEOUT_MS);
+
+        Feed()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 63, TIMEOUT_MS);
+        // The page is in before the feed is put back to what was read: a Home
+        // sent between the two would be undone.
+        QTRY_COMPARE_WITH_TIMEOUT(TopRow(), 1, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Home);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0) && Unfolded(1), TIMEOUT_MS);
+
+        QQuickItem* line = RowItem(0)->findChild<QQuickItem*>("chatThought");
+        Click(line);
+        QTRY_VERIFY_WITH_TIMEOUT(!Unfolded(0), TIMEOUT_MS);
+        QVERIFY(Unfolded(1));
+        line->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(line->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(!Unfolded(0), TIMEOUT_MS);
+
+        // Switching the setting drops what the person did. The keyboard of a
+        // text that goes is on its line.
+        QQuickItem* text = Named("chatThoughtText");
+        QVERIFY(text != nullptr);
+        text->forceActiveFocus(Qt::OtherFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
+        ExpandThoughts(false);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Window()->activeFocusItem() != nullptr &&
+                Window()->activeFocusItem()->objectName() == "chatThought",
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Named("chatThoughtText") == nullptr,
+                                 TIMEOUT_MS);
+        ExpandThoughts(true);
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0) && Unfolded(1), TIMEOUT_MS);
+
+        // A row that went to the pool comes back unfolded.
+        Click(RowItem(0)->findChild<QQuickItem*>("chatThought"));
+        QTRY_VERIFY_WITH_TIMEOUT(!Unfolded(0), TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(Feed(), "positionViewAtEnd"));
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(62), TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(Feed(), "positionViewAtBeginning"));
+        QTRY_VERIFY_WITH_TIMEOUT(Unfolded(0), TIMEOUT_MS);
+        QVERIFY(SaveCapture("expanded"));
+    }
+
+    // Switching the setting keeps the row at the top of the view where it is,
+    // and a feed at its end stays there while the thought grows.
+    void SwitchingTheThoughtsKeepsThePlace_data() {
+        QTest::addColumn<bool>("end");
+        // The row at the top of the view when it is not at the end: a message
+        // between thoughts, or a thought that is partly above the view.
+        QTest::addColumn<int>("top");
+        QTest::newRow("message") << false << 21;
+        QTest::newRow("thought") << false << 20;
+        QTest::newRow("end") << true << -1;
+    }
+
+    void SwitchingTheThoughtsKeepsThePlace() {
+        QFETCH(bool, end);
+        QFETCH(int, top);
+        const QString thought = QString("A thought to read. ").repeated(40);
+        QJsonArray items;
+        for (int seq = 0; seq < 40; ++seq) {
+            items.append(seq % 2 == 0
+                             ? Message(seq, "thinking", thought)
+                             : Message(seq, "assistant",
+                                       QString("Message number %1").arg(seq)));
+        }
+        items.append(Message(40, "thinking", thought));
+        Boot({{"open", Result(Snapshot(items))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(40)) && FeedAtEnd(), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        int row = -1;
+        qreal at = 0;
+        if (!end) {
+            feed->forceActiveFocus(Qt::TabFocusReason);
+            QTRY_VERIFY_WITH_TIMEOUT(feed->hasActiveFocus(), TIMEOUT_MS);
+            // A key of the person: the feed no longer follows.
+            QTest::keyClick(Window(), Qt::Key_PageUp);
+            QVERIFY(QMetaObject::invokeMethod(feed, "positionViewAtIndex",
+                                              Q_ARG(int, top), Q_ARG(int, 0)));
+            feed->setProperty("contentY",
+                              feed->property("contentY").toDouble() + 6);
+            NextFrame();
+            row = TopRow();
+            QCOMPARE(row, top);
+            QVERIFY(!FeedAtEnd());
+            at = RowItem(row)->mapToItem(feed, QPointF()).y();
+        }
+        const auto kept = [&] {
+            NextFrame();
+            if (end) {
+                return FeedAtEnd();
+            }
+            return TopRow() == row &&
+                   qAbs(RowItem(row)->mapToItem(feed, QPointF()).y() - at) < 1;
+        };
+        for (const bool on : {true, false, true}) {
+            ExpandThoughts(on);
+            QVERIFY2(
+                kept(),
+                qPrintable(
+                    QString("row %1 at %2, on %3").arg(row).arg(at).arg(on)));
+        }
+        if (end) {
+            Publish(ONE + ".items",
+                    {{"rev", 2},
+                     {"items", QJsonArray{Message(40, "thinking",
+                                                  thought.repeated(3))}}});
+            QTRY_VERIFY_WITH_TIMEOUT(
+                RowItem(40)->height() > feed->height() / 2 && FeedAtEnd(),
+                TIMEOUT_MS);
+        }
     }
 
     // In a feed that fits whole, unfolding does not move the line and stops
