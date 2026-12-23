@@ -16,7 +16,7 @@
 #   REF      github.ref: refs/tags/vX.Y.Z on a tag, refs/heads/trunk otherwise
 #   RELEASE  the dispatch input `release` (true | false)
 #   DRAFT    the dispatch input `draft_release` (true | false)
-#   BETA     true for a beta build of ci.yml (a trunk push), default false
+#   BETA     true for a beta build (ci.yml on a trunk push, beta.yml), default false
 #   HEAD_REV the commit to plan for, default HEAD
 #
 # The rules
