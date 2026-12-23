@@ -70,10 +70,11 @@ QJsonObject ToJson(const Session& session) {
     return json;
 }
 
-std::optional<QStringList> ReadPrs(const QString& jobsDir, const QString& id) {
+std::optional<JobState> ReadJobState(const QString& jobsDir,
+                                     const QString& id) {
     if (jobsDir.isEmpty() || id.isEmpty() || id.contains(u'/') ||
         id.startsWith(u'.')) {
-        return QStringList{};
+        return JobState{};
     }
     QFile file(jobsDir + u'/' + id + QStringLiteral("/state.json"));
     if (!file.open(QIODevice::ReadOnly)) {
@@ -83,7 +84,9 @@ std::optional<QStringList> ReadPrs(const QString& jobsDir, const QString& id) {
     if (!document.isObject()) {
         return std::nullopt;
     }
-    QStringList prs;
+    JobState state;
+    state.ResumeSessionId =
+        document.object().value(QStringLiteral("resumeSessionId")).toString();
     for (const QJsonValue& child :
          document.object().value(QStringLiteral("children")).toArray()) {
         const QJsonObject object = child.toObject();
@@ -91,11 +94,11 @@ std::optional<QStringList> ReadPrs(const QString& jobsDir, const QString& id) {
         if (object.value(QStringLiteral("kind")).toString() ==
                 QStringLiteral("pr") &&
             href.startsWith(QStringLiteral("https://")) &&
-            !prs.contains(href)) {
-            prs.append(href);
+            !state.Prs.contains(href)) {
+            state.Prs.append(href);
         }
     }
-    return prs;
+    return state;
 }
 
 QString ReadDetail(const QString& jobsDir, const QString& id,

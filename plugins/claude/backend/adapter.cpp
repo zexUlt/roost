@@ -596,13 +596,14 @@ void Adapter::RunListing(
          .WorkingDirectory = {},
          .Timeout = Options_.PollTimeout},
         this);
-    run->Start().then(this, [done = std::move(done)](RunResult result) {
+    run->Start().then(this, [this, done = std::move(done)](RunResult result) {
         if (!result) {
             done(std::unexpected(result.error()));
         } else if (result->ExitCode != 0) {
             done(std::unexpected(
                 FailureReason(*result, QStringLiteral("agents"))));
         } else if (auto listing = ParseAgents(result->StandardOutput)) {
+            AddJobState(*listing);
             done(std::move(listing->Sessions));
         } else {
             done(std::unexpected(listing.error()));
@@ -1101,19 +1102,9 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
             }
         }
         AddDetails(*listing);
+        // Before AddActivity, which stats the transcript.
+        AddJobState(*listing);
         AddActivity(*listing);
-        for (Session& session : listing->Sessions) {
-            if (std::optional<QStringList> prs =
-                    ReadPrs(Options_.JobsDir, session.Id)) {
-                session.Prs = *std::move(prs);
-            } else if (Known_) {
-                // A torn or missing file is no "no pull requests".
-                const auto before = Known_->constFind(session.Id);
-                if (before != Known_->cend()) {
-                    session.Prs = before->Prs;
-                }
-            }
-        }
         QHash<QString, Session> known;
         QStringList ids;
         for (const Session& session : listing->Sessions) {
@@ -1160,6 +1151,34 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
     std::vector<Waiting> waiting = std::exchange(Waiting_, {});
     for (Waiting& one : waiting) {
         Settle(one.Promise, one.Answer());
+    }
+}
+
+void Adapter::AddJobState(Listing& listing) {
+    for (Session& session : listing.Sessions) {
+        std::optional<JobState> state =
+            ReadJobState(Options_.JobsDir, session.Id);
+        if (state) {
+            session.Prs = std::move(state->Prs);
+            // With no process the listing names the first transcript of the
+            // session, not the one it went on in.
+            if (session.Ended && IsTranscriptId(state->ResumeSessionId)) {
+                session.TranscriptId = std::move(state->ResumeSessionId);
+            }
+        } else if (Known_) {
+            // A torn or missing file is no "no pull requests".
+            const auto before = Known_->constFind(session.Id);
+            if (before != Known_->cend()) {
+                session.Prs = before->Prs;
+                // A torn one is no way back to the first transcript either;
+                // with none the listing is all there is.
+                if (session.Ended &&
+                    QFile::exists(Options_.JobsDir + u'/' + session.Id +
+                                  QStringLiteral("/state.json"))) {
+                    session.TranscriptId = before->TranscriptId;
+                }
+            }
+        }
     }
 }
 

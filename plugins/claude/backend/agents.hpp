@@ -33,7 +33,8 @@ struct Session {
     // https URLs of the pull requests in `children` of its state.json.
     QStringList Prs;
     // For the chat only (design.md §7, "Chat Claude"), never sent to roostd:
-    // `sessionId` of the transcript, what the session waits for
+    // `sessionId` of the transcript (see Adapter::AddJobState), what the
+    // session waits for
     // (`waitingFor`), and `status` (`waiting`: a dialog is open).
     QString TranscriptId;
     QString WaitingFor;
@@ -62,10 +63,18 @@ QJsonObject ToJson(const Session& session);
 QString ReadDetail(const QString& jobsDir, const QString& id,
                    const QString& state, QString& problem);
 
-// The https URLs of "children" of jobsDir/<id>/state.json whose "kind" is "pr",
-// in file order. Empty if the id is no directory name; nullopt if the file is
-// missing or broken, so that the caller keeps what it knew.
-std::optional<QStringList> ReadPrs(const QString& jobsDir, const QString& id);
+// What every listing takes from jobsDir/<id>/state.json.
+struct JobState {
+    // The https URLs of "children" whose "kind" is "pr", in file order.
+    QStringList Prs;
+    // "resumeSessionId": the current transcript of the session, which the
+    // listing of one with no process does not name. Not checked to be an id.
+    QString ResumeSessionId;
+};
+
+// Empty if the id is no directory name; nullopt if the file is missing or
+// broken, so that the caller keeps what it knew.
+std::optional<JobState> ReadJobState(const QString& jobsDir, const QString& id);
 
 struct Listing {
     // Background sessions in the order Claude Code lists them.
