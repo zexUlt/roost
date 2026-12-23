@@ -7,7 +7,9 @@
 // mtimes between the timestamps of a call and of its result. A case that the
 // real session has no record for says so and names the real record that it
 // changes. The plan cases use plan_mode_real.jsonl, a captured session too.
-// The cases of the results use reply_real.jsonl, also captured.
+// The cases of the results use reply_real.jsonl, also captured. The call of
+// AskUserQuestion is record 2 of question_rejected.jsonl, which capture.py
+// wrote after the live run of #374: not a captured record.
 
 #include <QDateTime>
 #include <QDir>
@@ -219,15 +221,45 @@ private:
         return names;
     }
 
+    // The paths, under the root of the test, of the files that are results.
+    QStringList InRoot(const std::vector<SessionFile>& list) const {
+        const qsizetype skip = QDir(Root_->path()).canonicalPath().size() + 1;
+        QStringList paths;
+        for (const SessionFile& file : list) {
+            if (file.Result) {
+                paths.append(file.Path.mid(skip));
+            }
+        }
+        paths.sort();
+        return paths;
+    }
+
+    // The session after its prompt, then a reply that says `text`.
+    std::vector<SessionFile> Replied(const QString& text,
+                                     const QString& config = {}) const {
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply(text));
+        return files.List(Cwd(), config);
+    }
+
     std::unique_ptr<QTemporaryDir> Root_;
+    QByteArray Home_;
 
 private slots:
     void init() {
         Root_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Root_->isValid());
+        // A home of the test, for `~/`.
+        Home_ = qgetenv("HOME");
+        QVERIFY(QDir().mkpath(Root_->path() + "/home"));
+        qputenv("HOME", (Root_->path() + "/home").toUtf8());
     }
 
-    void cleanup() { qunsetenv("CLAUDE_CONFIG_DIR"); }
+    void cleanup() {
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        qputenv("HOME", Home_);
+    }
 
     // The whole real session: the CSV that a Bash command redirects to and its
     // result names, the copy, the Write of a document. icon.png, the source of
@@ -435,6 +467,123 @@ private slots:
         QCOMPARE(list.size(), SessionFiles::MAX_FILES);
         QCOMPARE(Results(list), (QStringList{"made.md"}));
         QVERIFY(list.back().Result);
+    }
+
+    // A folder named by a span, a link or an absolute or home word: the
+    // pictures directly in it, not older than the transcript. A relative bare
+    // word is no folder.
+    void AFolderOfAReplyGivesItsPicturesOnly() {
+        for (const char* name :
+             {"span/a.png", "span/b.SVG", "span/notes.md", "span/nested/c.png",
+              "link/d.jpg", "bare/e.gif", "word/f.png"}) {
+            Make(Cwd() + "/" + name, AfterStart(5000));
+        }
+        Make(Cwd() + "/span/old.png", AfterStart(-60'000));
+        Make(Root_->path() + "/home/shots/g.jpeg", AfterStart(5000));
+        QCOMPARE(InRoot(Replied(
+                     QStringLiteral(
+                         "`span/`, [shots](link), in %1/bare. And ~/shots, not "
+                         "word/")
+                         .arg(Cwd()))),
+                 (QStringList{"home/shots/g.jpeg", "project/bare/e.gif",
+                              "project/link/d.jpg", "project/span/a.png",
+                              "project/span/b.SVG"}));
+    }
+
+    // The lines of such a reply hold no listed extension.
+    void TheCwdTheHomeAndTheRootAreNoFolders() {
+        Make(Cwd() + "/a.png", AfterStart(5000));
+        Make(Root_->path() + "/home/b.png", AfterStart(5000));
+        Make(Config() + "/c.png", AfterStart(5000));
+        Make(Cwd() + "/shots/d.png", AfterStart(5000));
+        QCOMPARE(InRoot(Replied(
+                     QStringLiteral("`%1` `.` `~/` `~` `/` `%2` and `shots`")
+                         .arg(Cwd(), Config()),
+                     Config())),
+                 (QStringList{"project/shots/d.png"}));
+    }
+
+    void AFileOfAReplyOutOfTheCwdIsAResult() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        Make(Elsewhere() + "/report.md", AfterStart(5000));
+        Make(Elsewhere() + "/shots/a.png", AfterStart(5000));
+        QCOMPARE(
+            InRoot(Replied(
+                QStringLiteral("`%1/report.md` `%1/shots`").arg(Elsewhere()))),
+            (QStringList{"elsewhere/report.md", "elsewhere/shots/a.png"}));
+    }
+
+    // Out of the cwd the config dir and whatever is hidden stay closed, by the
+    // canonical path: a link does not open them.
+    void HiddenAndConfigFilesOutOfTheCwdStayClosed() {
+        for (const QString& path :
+             {Config() + "/secret.json", Config() + "/shots/a.png",
+              Elsewhere() + "/.ssh/key.txt", Elsewhere() + "/.aws/b.png",
+              Elsewhere() + "/.env.json"}) {
+            Make(path, AfterStart(5000));
+        }
+        QVERIFY(QFile::link(Config() + "/secret.json",
+                            Elsewhere() + "/config.json"));
+        QVERIFY(QFile::link(Elsewhere() + "/.ssh", Elsewhere() + "/keys"));
+        QVERIFY(QDir().mkpath(Elsewhere() + "/pictures"));
+        QVERIFY(QFile::link(Elsewhere() + "/.aws/b.png",
+                            Elsewhere() + "/pictures/b.png"));
+        const QString reply =
+            QStringLiteral(
+                "`%1/secret.json` `%1/shots` `%2/.ssh/key.txt` `%2/.aws` "
+                "`%2/.env.json` `%2/config.json` `%2/keys/key.txt` "
+                "`%2/pictures`")
+                .arg(Config(), Elsewhere());
+        QCOMPARE(InRoot(Replied(reply, Config())), QStringList{});
+    }
+
+    void AFileOutOfTheCwdThatOnlyAToolNamesIsNotListed() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        // Now: newer than the record of the call.
+        Make(Elsewhere() + "/made.md");
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(WithCommand(0, "cp " + Elsewhere() + "/made.md ."));
+        QVERIFY(files.List(Cwd()).empty());
+    }
+
+    // The question is for the person, though its message calls a tool.
+    void ANameInAQuestionIsAResult() {
+        Make(Cwd() + "/draft.md", AfterStart(5000));
+        Make(Elsewhere() + "/shots/a.png", AfterStart(5000));
+        QFile file(
+            QStringLiteral(FIXTURES_DIR "/claude_acp/question_rejected.jsonl"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray record = file.readAll().split('\n').at(1);
+        record.replace("Neutral question?",
+                       "Keep draft.md and " + Elsewhere().toUtf8() + "/shots?");
+        record.replace(
+            "2026-01-01T00:00:02.000Z",
+            AfterStart(1000).toUTC().toString(Qt::ISODateWithMs).toUtf8());
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(record);
+        QCOMPARE(InRoot(files.List(Cwd())),
+                 (QStringList{"elsewhere/shots/a.png", "project/draft.md"}));
+    }
+
+    // The pictures of a folder are newer than the named file and the plan:
+    // the cut to MAX_FILES takes pictures.
+    void ALargeFolderDoesNotPushOutNamedFiles() {
+        for (int i = 0; i < SessionFiles::MAX_FILES + 50; ++i) {
+            Make(Cwd() + QStringLiteral("/img/%1.png").arg(i),
+                 Time(2028).addSecs(i));
+        }
+        Make(Cwd() + "/made.md", AfterStart(5000));
+        Make(Plans() + "/plan-how-to-add-vectorized-cook.md", Time(2027));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("made.md and `img`"));
+        FeedPlan(files, Plans());
+        const std::vector<SessionFile> list = files.List(Cwd(), Config());
+        QCOMPARE(list.size(), SessionFiles::MAX_FILES);
+        QVERIFY(std::ranges::any_of(list, &SessionFile::Plan));
+        QVERIFY(InRoot(list).contains("project/made.md"));
     }
 
     // The CSV is written between the call (0) and its result (1), so the

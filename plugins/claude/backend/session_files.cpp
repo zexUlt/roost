@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -94,10 +95,26 @@ QString WithoutFences(const QString& text) {
     return kept.join(u'\n');
 }
 
+// The name ends in a listed extension, so it is a file's.
+bool NamesFile(const QString& name) {
+    static const QRegularExpression NAMED(
+        QStringLiteral(R"([^/]\.(?:%1)\z)").arg(ExtensionGroup()),
+        QRegularExpression::CaseInsensitiveOption);
+    return NAMED.match(name).hasMatch();
+}
+
+bool IsPicture(const QString& path) {
+    static const QRegularExpression PICTURE(
+        QStringLiteral(R"(\.(?:png|jpe?g|gif|svg)\z)"),
+        QRegularExpression::CaseInsensitiveOption);
+    return PICTURE.match(path).hasMatch();
+}
+
 // The names of a reply: whole inline code spans (the only form with spaces),
-// the targets of links, bare words outside the spans that count, typographic
-// quotes apart. A span or a target counts if it ends in a listed extension,
-// without a `:12` or `#L10` after it.
+// the targets of links, bare words outside the spans that name a file,
+// typographic quotes apart; a `:12` or `#L10` after a name is dropped. A name
+// with no listed extension may be a folder: a span, a target, or a bare word
+// that starts with `/` or `~/`.
 QStringList ReplyNames(const QString& reply) {
     static const QRegularExpression SPAN(
         QStringLiteral(R"((?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`))"));
@@ -105,18 +122,15 @@ QStringList ReplyNames(const QString& reply) {
         R"(\]\(\s*(?:<([^>\n]*)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"[^"\n]*")?\s*\))"));
     static const QRegularExpression PLACE(
         QStringLiteral(R"((?:#[^/.]*|:\d+(?::\d+)?)\z)"));
-    static const QRegularExpression NAMED(
-        QStringLiteral(R"([^/]\.(?:%1)\z)").arg(ExtensionGroup()),
-        QRegularExpression::CaseInsensitiveOption);
     const QString text = WithoutFences(reply);
     QStringList names;
     const auto whole = [&names](QString name) {
         name.remove(PLACE);
-        if (!NAMED.match(name).hasMatch()) {
+        if (name.isEmpty()) {
             return false;
         }
         names.append(name);
-        return true;
+        return NamesFile(name);
     };
     QString bare = text;
     for (auto spans = SPAN.globalMatch(text); spans.hasNext();) {
@@ -140,6 +154,16 @@ QStringList ReplyNames(const QString& reply) {
     bare.replace(QUOTES, QStringLiteral(" "));
     for (auto words = PathPattern().globalMatch(bare); words.hasNext();) {
         names.append(words.next().captured());
+    }
+    static const QRegularExpression ABSOLUTE(
+        QStringLiteral(R"((?<![^\s"'`(])~?/[^\s"'`<>()\[\]{}|;,=:*?\\]+)"));
+    for (auto words = ABSOLUTE.globalMatch(bare); words.hasNext();) {
+        QString word = words.next().captured();
+        // The full stop of the sentence.
+        while (word.endsWith(u'.')) {
+            word.chop(1);
+        }
+        names.append(word);
     }
     names.removeDuplicates();
     return names;
@@ -226,6 +250,7 @@ void SessionFiles::Clear() {
     Ignored_.clear();
     Calls_.clear();
     Replies_.clear();
+    Folders_.clear();
     Started_ = 0;
 }
 
@@ -234,10 +259,11 @@ void SessionFiles::NoteReply(QString text, const QString& cwd, qint64 at) {
                  QLatin1StringView("$CLAUDE_JOB_DIR"));
     for (const QString& name : ReplyNames(text)) {
         const std::pair key{name, cwd};
-        if (!Replies_.contains(key) && Replies_.size() >= MAX_CHECKED) {
-            DropOldestQuarter(Replies_, [](qint64 last) { return last; });
+        auto& names = NamesFile(name) ? Replies_ : Folders_;
+        if (!names.contains(key) && names.size() >= MAX_CHECKED) {
+            DropOldestQuarter(names, [](qint64 last) { return last; });
         }
-        Replies_[key] = at;
+        names[key] = at;
     }
 }
 
@@ -245,8 +271,9 @@ void SessionFiles::Feed(QByteArrayView line) {
     // A call is parsed, whether or not it names a file: its id and time are
     // what the result is matched to, and a Grep call has no extension in it.
     // Until the start of the transcript is known every line is read.
+    // A reply may name a folder only, with no extension in the line.
     if (Started_ != 0 && !MentionsExtension(line) &&
-        !line.contains("\"tool_use\"")) {
+        !line.contains("\"tool_use\"") && !line.contains("\"type\":\"text\"")) {
         return;
     }
     const QJsonObject record =
@@ -290,11 +317,11 @@ void SessionFiles::Feed(QByteArrayView line) {
         note({attachment.value(Key("planFilePath")).toString()}, at);
     }
     const QJsonObject message = record.value(Key("message")).toObject();
-    const bool reply =
+    const bool main =
         record.value(Key("type")).toString() == QStringLiteral("assistant") &&
-        !record.value(Key("isSidechain")).toBool() &&
-        message.value(Key("stop_reason")).toString() !=
-            QStringLiteral("tool_use");
+        !record.value(Key("isSidechain")).toBool();
+    const bool reply = main && message.value(Key("stop_reason")).toString() !=
+                                   QStringLiteral("tool_use");
     const QJsonValue content = message.value(Key("content"));
     if (!content.isArray()) {
         return;
@@ -320,6 +347,13 @@ void SessionFiles::Feed(QByteArrayView line) {
             }
             Calls_.insert(id, at);
             CollectStrings(block.value(Key("input")), strings);
+            // The question is for the person: its names are a reply's.
+            if (main && block.value(Key("name")).toString() ==
+                            QStringLiteral("AskUserQuestion")) {
+                for (const QString& text : std::as_const(strings)) {
+                    NoteReply(text, record.value(Key("cwd")).toString(), at);
+                }
+            }
         } else if (type == QStringLiteral("tool_result")) {
             const QString id = block.value(Key("tool_use_id")).toString();
             if (Ignored_.remove(id)) {
@@ -416,9 +450,11 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
         // the job folder of the session.
         const bool inConfig =
             !config.isEmpty() && canonical.startsWith(config + u'/');
+        // Out of the cwd only what a reply names, and nothing hidden.
+        const bool inRoot =
+            !root.isEmpty() && canonical.startsWith(root + u'/');
         if (!plan && !inJob &&
-            (inConfig || root.isEmpty() ||
-             !canonical.startsWith(root + u'/'))) {
+            (inConfig || (!inRoot && (!named || canonical.contains(u"/."))))) {
             return;
         }
         // The files of Claude Code itself in the job folder.
@@ -436,15 +472,52 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
                          inJob ? canonical.mid(job.size() + 1) : QString(),
                          named || plan});
     };
+    const auto resolveReply = [&](const std::pair<QString, QString>& key) {
+        const auto& [name, recordCwd] = key;
+        const QString canonical =
+            recordCwd.isEmpty() ? QString() : resolve(recordCwd, name);
+        return canonical.isEmpty() ? resolve(cwd, name) : canonical;
+    };
     // First the replies, so that a file a tool names too is a result.
     for (auto it = Replies_.cbegin(); it != Replies_.cend(); ++it) {
-        const auto& [name, recordCwd] = it.key();
-        QString canonical =
-            recordCwd.isEmpty() ? QString() : resolve(recordCwd, name);
-        if (canonical.isEmpty()) {
-            canonical = resolve(cwd, name);
+        add(resolveReply(it.key()), Started_, true);
+    }
+    // Then the pictures directly in the folders the replies name, the folder
+    // named last first.
+    std::vector<std::pair<qint64, QString>> folders;
+    const QString home = QDir::home().canonicalPath();
+    for (auto it = Folders_.cbegin(); it != Folders_.cend(); ++it) {
+        const QString folder = resolveReply(it.key());
+        // The roots of everything are no folders of results.
+        if (folder.isEmpty() || folder == u"/" || folder == home ||
+            folder == root || folder == config ||
+            folder == QFileInfo(it.key().second).canonicalFilePath() ||
+            !QFileInfo(folder).isDir()) {
+            continue;
         }
-        add(canonical, Started_, true);
+        folders.emplace_back(it.value(), folder);
+    }
+    std::ranges::sort(folders, std::greater{});
+    QSet<QString> fromFolders;
+    // shortcut: at most MAX_CHECKED files of all the folders together are
+    // looked at, so that a huge folder does not hold up the read; a picture
+    // past that is found only when a reply names it.
+    qsizetype budget = MAX_CHECKED;
+    for (const auto& [at, folder] : folders) {
+        QDirIterator entries(folder, QDir::Files);
+        qsizetype taken = 0;
+        while (budget > 0 && taken < MAX_FILES && entries.hasNext()) {
+            const QString entry = entries.next();
+            --budget;
+            const std::size_t before = found.size();
+            if (IsPicture(entry)) {
+                add(QFileInfo(entry).canonicalFilePath(), Started_, true);
+            }
+            if (found.size() > before) {
+                fromFolders.insert(found.back().Path);
+                ++taken;
+            }
+        }
     }
     for (const auto& [name, times] : names) {
         add(resolve(cwd, name), times.First, false);
@@ -453,9 +526,17 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
         return a.Mtime != b.Mtime ? a.Mtime > b.Mtime : a.Path < b.Path;
     };
     if (found.size() > static_cast<std::size_t>(MAX_FILES)) {
+        // What a reply names by itself and the plans, then the pictures of the
+        // folders, then the rest.
+        const auto rank = [&fromFolders](const SessionFile& file) {
+            if (!file.Result) {
+                return 2;
+            }
+            return fromFolders.contains(file.Path) ? 1 : 0;
+        };
         std::ranges::sort(
             found, [&](const SessionFile& a, const SessionFile& b) {
-                return a.Result != b.Result ? a.Result : newer(a, b);
+                return rank(a) != rank(b) ? rank(a) < rank(b) : newer(a, b);
             });
         found.resize(MAX_FILES);
     }
