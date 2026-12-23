@@ -1513,6 +1513,9 @@ private slots:
             }
         }
         QVERIFY(tab != nullptr);
+        if (tab == nullptr) {
+            return;
+        }
         tab->forceActiveFocus(Qt::TabFocusReason);
         QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsTab"),
                                   TIMEOUT_MS);
