@@ -1489,8 +1489,18 @@ void Shell::OnRefused(const rpc::Error& error) {
 }
 
 void Shell::OnRetry() {
+    const bool refused = Connection_ == QLatin1String("refused");
     SetConnection(QStringLiteral("connecting"), {});
-    Api_.Connect(SocketPath_);
+    if (Launcher_ != nullptr) {
+        Launcher_->AllowStart();
+    }
+    // After a refusal the Api waits to be told; otherwise it retries by itself
+    // and only its backoff is cut short.
+    if (refused) {
+        Api_.Connect(SocketPath_);
+    } else {
+        Api_.RetryNow();
+    }
 }
 
 void Shell::OnRestartRequested() {
@@ -1543,6 +1553,8 @@ void Shell::SetConnection(const QString& state, const QString& message) {
     Root_.setProperty("connection", shown);
     Root_.setProperty("connectionMessage", shownMessage);
     Root_.setProperty("restartOffered", offerRestart);
+    Root_.setProperty("startGivenUp", shown == QLatin1String("startFailed") &&
+                                          Launcher_->GaveUp());
     // What the Plugins page of the settings window says of a restart it asked
     // for (the same launcher, the same restart as the banner's).
     Root_.setProperty("daemonRestartable", Launcher_ != nullptr);

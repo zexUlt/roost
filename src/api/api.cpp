@@ -60,6 +60,14 @@ void Api::Connect(const QString& socketPath) {
     Attempt();
 }
 
+void Api::RetryNow() {
+    if (!CheckThread(*this, "Api::RetryNow") || !RetryTimer_.isActive()) {
+        return;
+    }
+    Delay_ = Options_.FirstReconnectDelay;
+    RetryTimer_.start(0);
+}
+
 void Api::Attempt() {
     Io_.Connect(SocketPath_).then(this, [this](const rpc::Result& hello) {
         OnHello(hello);

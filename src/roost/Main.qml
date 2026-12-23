@@ -65,7 +65,10 @@ ApplicationWindow {
     // off; releaseOpened follows either way.
     property bool opensUrls: true
 
-    // The Retry button of a refused connection.
+    // Whether roostd refused to start and is not started again until Retry.
+    property bool startGivenUp: false
+
+    // The Retry button of a refused connection and of a given up start.
     signal retryRequested
     // The Restart roostd button of a version mismatch, and the one of the
     // Plugins page of the settings window.
@@ -1081,7 +1084,10 @@ ApplicationWindow {
 
                 FormButton {
                     objectName: "retryButton"
-                    visible: root.connection === "refused"
+                    // As the Restart button: a click leaves the keyboard in
+                    // the panel.
+                    focusPolicy: Qt.TabFocus
+                    visible: root.connection === "refused" || root.startGivenUp
                     text: "Retry"
                     onClicked: root.retryRequested()
                 }

@@ -144,8 +144,9 @@ int main(int argc, char* argv[]) {
 
     const auto config = roost::ConfigDirectory();
     if (!config) {
-        qCritical("roostd: %s", qUtf8Printable(config.error()));
-        return 1;
+        qCritical("roostd: %s, %s", qUtf8Printable(config.error()),
+                  roost::protocol::DAEMON_RESTART_ROOST);
+        return roost::protocol::DAEMON_EXIT_REFUSED;
     }
     if (!roost::StopOnSignals(app)) {
         qCritical("roostd: cannot handle signals: %s", strerror(errno));
@@ -154,6 +155,11 @@ int main(int argc, char* argv[]) {
 
     roost::Server server;
     const QString socketPath = roost::protocol::SocketPath();
+    if (auto ready = roost::Server::PrepareSocket(socketPath); !ready) {
+        qCritical("roostd: %s", qUtf8Printable(ready.error().Reason));
+        return ready.error().Permanent ? roost::protocol::DAEMON_EXIT_REFUSED
+                                       : 1;
+    }
     if (auto listening = server.Listen(socketPath); !listening) {
         qCritical("roostd: %s", qUtf8Printable(listening.error()));
         return 1;
