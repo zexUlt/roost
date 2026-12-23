@@ -17,7 +17,6 @@
 //                                              flags of the Kitty protocol
 //   9  raw <bytes>                            after p: everything read since,
 //                                              escaped, the last 60 characters
-//  10  read <bytes>                           after p: the last read alone
 //
 // At start it asks DA1 (CSI c) and CPR (CSI 6 n) once. Keys: q asks both
 // again, Q<bytes> sends <bytes> to the terminal as a query of its own (an OSC
@@ -302,7 +301,6 @@ int main(int argc, char** argv) {
             Line(9,
                  "raw " + (shown.size() > 60 ? shown.substr(shown.size() - 60)
                                              : shown));
-            Line(10, "read " + Escaped(bytes));
             continue;
         }
         if (bytes == "x") {

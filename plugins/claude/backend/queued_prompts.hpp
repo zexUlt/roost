@@ -51,8 +51,10 @@ public:
     // when Claude Code takes them. At most MAX_WAITING, the text cut.
     const QStringList& Waiting() const { return Waiting_; }
 
-    // How many records of a message of the person the scan met: queued, typed
-    // or taken from the queue. A send looks here for what it sent.
+    // How many records the scan met that a message of the person that was just
+    // sent leaves: queued with its text, typed, or a slash command. A send
+    // looks here for what it sent. Taking from the queue is not one: what is
+    // taken may be an earlier message.
     qint64 Received() const { return Received_; }
 
     // The record types, attachment types and notification statuses that the

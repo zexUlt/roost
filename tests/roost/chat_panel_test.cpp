@@ -4758,9 +4758,18 @@ private slots:
             return;
         }
         Open();
-        QJsonObject dialog = PermissionDialog();
-        dialog.insert(flag, true);
-        ShowDialog(dialog, 2);
+        const bool edit = flag == "replaceAll";
+        ShowDialog(
+            {{"id", "3"},
+             {"kind", "permission"},
+             {"tool", edit ? "Edit" : "Write"},
+             {"summary", "/work/p1/a.txt"},
+             {"suggestions", QJsonArray{"mode acceptEdits"}},
+             {"diffs", QJsonArray{QJsonObject{{"path", "/work/p1/a.txt"},
+                                              {"oldText", edit ? "one\n" : ""},
+                                              {"newText", "three\n"}}}},
+             {flag, true}},
+            2);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In(qPrintable(line))), TIMEOUT_MS);
         QCOMPARE(In(qPrintable(line))->property("text").toString(), shown);
         QVERIFY(testing::SaveSnapshot(

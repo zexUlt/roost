@@ -302,7 +302,6 @@ void QueuedPrompts::FeedUserSource(QByteArrayView line) {
         if (!origin.isEmpty() && origin != QStringLiteral("human")) {
             return;
         }
-        ++Received_;
         const QJsonValue content =
             record.value(Key("message")).toObject().value(Key("content"));
         QString text = content.toString();
@@ -326,6 +325,21 @@ void QueuedPrompts::Feed(QByteArrayView line) {
     if (line.contains("\"promptSource\":\"") &&
         line.contains("\"type\":\"user\"")) {
         FeedUserSource(line);
+    }
+    // A slash command that was run has no `promptSource`.
+    if (line.contains("<command-name>") && line.contains("\"type\":\"user\"")) {
+        const QJsonObject record =
+            QJsonDocument::fromJson(line.toByteArray()).object();
+        const QString content = record.value(Key("message"))
+                                    .toObject()
+                                    .value(Key("content"))
+                                    .toString();
+        if (record.value(Key("type")).toString() == QStringLiteral("user") &&
+            !record.value(Key("isMeta")).toBool() &&
+            !record.value(Key("isSidechain")).toBool() &&
+            content.startsWith(QStringLiteral("<command-"))) {
+            ++Received_;
+        }
     }
     // The mode is the last `permissionMode` of a `permission-mode` record or
     // of a `user` one: some sessions have only the latter. `"type":"user"`
@@ -409,7 +423,6 @@ void QueuedPrompts::Feed(QByteArrayView line) {
             record.value(Key("isSidechain")).toBool() || uuid.isEmpty()) {
             return;
         }
-        ++Received_;
         QJsonArray blocks = BlocksOf(attachment.value(Key("prompt")));
         if (blocks.isEmpty()) {
             return;

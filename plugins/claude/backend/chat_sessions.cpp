@@ -1772,14 +1772,14 @@ void ChatSessions::Send(const QString& id, const QJsonValue& text,
         // The paste and Enter are one request. Into a dialog that opened
         // meanwhile they answer nothing, while an Enter on its own approves a
         // permission prompt (probes with claude 2.1.355, ADR 015 §4).
-        QJsonObject last{{Key("agent"), Key("claude")},
-                         {Key("session"), id},
-                         {Key("keys"), QJsonArray{Key("Enter")}}};
-        if (!text.isEmpty()) {
-            last.insert(Key("paste"),
-                        pictures.empty() ? text : QStringLiteral(" ") + text);
-        }
-        requests.push_back(std::move(last));
+        // So pictures with no text get a space to paste with their Enter (the
+        // text is empty only with pictures).
+        requests.push_back(
+            {{Key("agent"), Key("claude")},
+             {Key("session"), id},
+             {Key("paste"),
+              pictures.empty() ? text : QStringLiteral(" ") + text},
+             {Key("keys"), QJsonArray{Key("Enter")}}});
         // Into a dialog the message is lost all the same, so `ok` of roostd
         // is not the end of it.
         SendInTurn(
@@ -1867,21 +1867,19 @@ ChatSessions::TranscriptMark ChatSessions::MarkTranscript(
     return {.Path = path, .Size = path.isEmpty() ? 0 : QFileInfo(path).size()};
 }
 
-// Whether the transcript has a message of the person after `mark`. True where
-// that cannot be told: the session moved to another file, or it cannot be read.
+// Whether the transcript shows a message of the person after `mark`. False
+// where it cannot be told too (no file, another file, one that cannot be read):
+// there is no proof of the message then.
 bool ChatSessions::ArrivedSince(const TranscriptMark& mark,
                                 const Session& session) {
     const QString path = FindTranscriptFile(session.WorkingDirectory,
                                             session.TranscriptId, true);
-    if (path.isEmpty()) {
+    if (path.isEmpty() || (!mark.Path.isEmpty() && path != mark.Path)) {
         return false;
-    }
-    if (!mark.Path.isEmpty() && path != mark.Path) {
-        return true;
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || !file.seek(mark.Size)) {
-        return true;
+        return false;
     }
     QueuedPrompts added;
     for (const QByteArray& line : file.readAll().split('\n')) {
@@ -1896,32 +1894,47 @@ bool ChatSessions::ArrivedSince(const TranscriptMark& mark,
 void ChatSessions::ConfirmArrived(const QString& id, const TranscriptMark& mark,
                                   bool command, bool pictured, Reply reply) {
     const unsigned long long started = BeginListing();
-    Host_.RunListing(
-        [this, id, started, mark, command, pictured, reply = std::move(reply)](
-            std::expected<std::vector<Session>, QString> run) {
-            if (run) {
-                OnListing(*run, started);
-            }
-            const Session* session = run ? Find(*run, id) : nullptr;
-            // A slash command may open a dialog of its own and leave no record
-            // until it closes: only the prompts of Claude count for one.
-            if (session == nullptr ||
-                !DialogOpen(session->WaitingFor, session->Status) ||
-                (command && session->WaitingFor != Key("permission prompt") &&
-                 session->WaitingFor != Key("input needed")) ||
-                ArrivedSince(mark, *session)) {
-                reply(QJsonValue());
-                return;
-            }
-            QString why =
-                DialogText(session->WaitingFor) +
-                QStringLiteral("; the transcript has no record of the message");
-            if (pictured) {
-                why += QStringLiteral(
-                    " (the images may be in the input of the terminal)");
-            }
-            reply(Failed(why));
-        });
+    Host_.RunListing([this, id, started, mark, command, pictured,
+                      reply = std::move(reply)](
+                         std::expected<std::vector<Session>, QString> run) {
+        if (run) {
+            OnListing(*run, started);
+        } else {
+            qWarning("claude-adapter: a send is not checked: %s",
+                     qUtf8Printable(run.error()));
+        }
+        const Session* session = run ? Find(*run, id) : nullptr;
+        // A slash command may open a dialog of its own and leave no record
+        // until it closes: only the prompts of Claude count for one.
+        if (session == nullptr ||
+            !DialogOpen(session->WaitingFor, session->Status) ||
+            (command && session->WaitingFor != Key("permission prompt") &&
+             session->WaitingFor != Key("input needed")) ||
+            ArrivedSince(mark, *session)) {
+            reply(QJsonValue());
+            return;
+        }
+        // The record may be on its way to the disk: one more look.
+        QTimer::singleShot(
+            Options_.ArrivalSettle, this,
+            [mark, session = *session, pictured, reply] {
+                if (ArrivedSince(mark, session)) {
+                    reply(QJsonValue());
+                    return;
+                }
+                // The panel puts "Not sent: " before it.
+                QString why =
+                    QStringLiteral(
+                        "as far as the transcript shows. %1; the message "
+                        "may not have arrived. Check the terminal before "
+                        "you send it again")
+                        .arg(DialogText(session.WaitingFor));
+                if (pictured) {
+                    why += QStringLiteral(" (the images may be in its input)");
+                }
+                reply(Failed(why + u'.'));
+            });
+    });
 }
 
 void ChatSessions::Interrupt(const QString& id, Reply reply) {

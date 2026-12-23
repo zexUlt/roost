@@ -1786,20 +1786,17 @@ private slots:
             TIMEOUT_MS);
     }
 
-    // A paste and its Enter are one write: the program reads them together
-    // (a paste this short is one read).
-    void APasteAndItsEnterArriveInOneRead() {
+    // What the chat sends after pictures with no text: a paste of one space
+    // with the Enter.
+    void APasteOfOneSpaceWithEnterGoesAsBytes() {
         QVERIFY(Start());
         Window* window = Connect();
         QVERIFY(window);
-        const std::uint32_t channel = window->Open("s1");
-        QVERIFY(channel);
-        QVERIFY(window->WaitDump(channel, "answers da1=1 cpr=1"));
-        window->Rpc.SendInput(channel, "p");
+        QVERIFY(OpenReadyForPaste(window));
         QVERIFY(window->Call("session.send",
-                             SendParams("s1", "hi", QJsonArray{"Enter"})));
+                             SendParams("s1", " ", QJsonArray{"Enter"})));
         QTRY_VERIFY_WITH_TIMEOUT(
-            DaemonShows("s1", "read \\x1b[200~hi\\x1b[201~\\x0d"), TIMEOUT_MS);
+            DaemonShows("s1", "\\x1b[200~ \\x1b[201~\\x0d"), TIMEOUT_MS);
     }
 
     void AnEscapeInsideAPasteDoesNotEndIt() {

@@ -328,7 +328,8 @@ FocusScope {
                 text: root.dialog.replacesFile === true ? "Replaces the existing file" : "Creates or replaces the file"
                 wrapMode: Text.Wrap
                 font: Roost.theme.metaFont
-                color: Roost.theme.error
+                // Not knowing is no warning.
+                color: root.dialog.replacesFile === true ? Roost.theme.error : Roost.theme.textSecondary
             }
 
             Label {

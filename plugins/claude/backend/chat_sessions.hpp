@@ -89,6 +89,9 @@ struct ChatOptions {
     // is ready; replace it when one appears (the `[Image #N]` mark in the
     // input of the session, or a state of the listing).
     std::chrono::milliseconds PasteSettle{1'000};
+    // How long a send that found a dialog and no record of its message waits
+    // before it reads the transcript again and says so.
+    std::chrono::milliseconds ArrivalSettle{400};
     // A run of the status line command longer than this is killed.
     std::chrono::milliseconds StatusLineTimeout{5'000};
     // The managed settings of an organisation, where the status line is read
