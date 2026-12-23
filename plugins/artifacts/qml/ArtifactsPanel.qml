@@ -12,9 +12,9 @@ import RoostArtifacts
 // closes the list with `<agent>.files.close` when the session changes or the
 // panel goes (the loader sets `unloading`).
 //
-// The list has two tabs: Workspace (the files under the cwd) and Agent (the
-// files of the job folder of the session and its plans), each grouped by
-// folder, and a filter by file name over both. The chosen tab is kept in the
+// The list has two tabs: Results (the files the backend marks `result`: plans
+// and files named in a reply), newest first, and All files, every file grouped
+// by folder with a filter by file name. The chosen tab is kept in the
 // document `artifacts` of the store (`view.<instanceId>.tab`), the query is
 // not.
 //
@@ -43,12 +43,12 @@ FocusScope {
     readonly property var markdownExtensions: ["md", "markdown"]
     readonly property var textExtensions: ["txt", "log", "json", "csv"]
 
-    // The files of the session, newest first: {side, group, groupKey,
-    // groupTitle, path, name, mtime, time, plan}; `side` is "workspace" or
-    // "agent", `group` the header of the folder in its tab, `groupKey` what
+    // The files of the session, newest first: {group, groupKey, groupTitle,
+    // path, name, mtime, size, time, plan, result}; `group` the header of the
+    // folder in All files, `groupKey` what
     // tells the folders apart (the folder for the workspace: two folders can
     // have one header), `groupTitle` its whole path for the tooltip; `rawFiles` is the list as the backend sent it ({path, mtime,
-    // size, kind?: "plan" or "job", jobPath?}), kept to be shown again when
+    // size, kind?: "plan" or "job", jobPath?, result?: true}), kept to be shown again when
     // the cwd changes.
     property var files: []
     property var rawFiles: []
@@ -62,8 +62,8 @@ FocusScope {
     // applyFiles is replacing the list.
     property bool applying: false
 
-    // The tab shown, "workspace" or "agent", and the query of the filter.
-    property string tab: "workspace"
+    // The tab shown, "results" or "all", and the query of the filter.
+    property string tab: "results"
     property string query: ""
     // The id of the panel in the layout; the tab is kept under it.
     property string instanceId: ""
@@ -86,10 +86,10 @@ FocusScope {
         return name => pattern.test(name.toLowerCase());
     }
 
-    // The files of a tab that the filter lets through: groups by their newest
-    // file, files of a group newest first.
-    function shownOf(side) {
-        const list = files.filter(file => file.side === side && (matcher === null || matcher(file.name)));
+    // The files of All files that the filter lets through: groups by their
+    // newest file, files of a group newest first.
+    readonly property var shownAll: {
+        const list = files.filter(file => matcher === null || matcher(file.name));
         const newest = {};
         for (const file of list) {
             newest[file.groupKey] = Math.max(newest[file.groupKey] ?? 0, file.mtime);
@@ -97,14 +97,21 @@ FocusScope {
         list.sort((a, b) => a.groupKey === b.groupKey ? b.mtime - a.mtime : newest[b.groupKey] - newest[a.groupKey] || (a.groupKey < b.groupKey ? -1 : 1));
         return list;
     }
-
-    readonly property var shownWorkspace: shownOf("workspace")
-    readonly property var shownAgent: shownOf("agent")
-    readonly property var shownFiles: tab === "agent" ? shownAgent : shownWorkspace
-    // The files of the tab with no filter.
-    readonly property int totalOfTab: files.filter(file => file.side === tab).length
+    readonly property var shownResults: files.filter(file => file.result).sort((a, b) => b.mtime - a.mtime)
+    readonly property var shownFiles: tab === "all" ? shownAll : shownResults
+    // Files are there, and none is a result.
+    readonly property bool noResults: tab === "results" && shownResults.length === 0
 
     onShownFilesChanged: reselect()
+
+    // The list and the button that replaces it pass the panel's focus on to
+    // each other, so the keyboard is never on a hidden one.
+    onNoResultsChanged: {
+        const from = noResults ? fileList : showAllButton;
+        if (from.focus) {
+            (noResults ? showAllButton : fileList).focus = true;
+        }
+    }
 
     // The chosen file of the shown tab: the pick, if the list shows it, else
     // the file that is chosen now, else the first. A filter that hides the
@@ -125,7 +132,7 @@ FocusScope {
         fileList.model = shownFiles;
         fileList.currentIndex = shownFiles.findIndex(file => file.path === path);
         applying = false;
-        if (matcher === null && path !== "") {
+        if ((tab === "results" || matcher === null) && path !== "") {
             remember(path);
         }
     }
@@ -207,6 +214,20 @@ FocusScope {
         return textExtensions.indexOf(extension) >= 0 ? "text" : "external";
     }
 
+    // The mark of a row. Tabler Icons, icons/outline/list-check.svg,
+    // photo.svg, file-text.svg and file.svg (THIRD_PARTY_LICENSES).
+    function iconOf(file) {
+        if (file.plan) {
+            return '<path d="M3.5 5.5l1.5 1.5l2.5 -2.5"/><path d="M3.5 11.5l1.5 1.5l2.5 -2.5"/><path d="M3.5 17.5l1.5 1.5l2.5 -2.5"/><path d="M11 6l9 0"/><path d="M11 12l9 0"/><path d="M11 18l9 0"/>';
+        }
+        const kind = kindOf(file.path);
+        if (kind === "image") {
+            return '<path d="M15 8h.01"/><path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z"/><path d="M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5"/><path d="M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"/>';
+        }
+        const sheet = '<path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z"/>';
+        return kind === "external" ? sheet : sheet + '<path d="M9 9l1 0"/><path d="M9 13l6 0"/><path d="M9 17l6 0"/>';
+    }
+
     function fileUrl(path) {
         return "file://" + path.split("/").map(part => encodeURIComponent(part)).join("/");
     }
@@ -224,17 +245,15 @@ FocusScope {
         return fileUrl(directoryOf(selected.path)) + "/" + link;
     }
 
-    // The tab, the header and the key of the folder of a file. The job folder and the
-    // plans are the Agent tab: `plans` for the plans, `job` (`job/<sub>`) for
-    // the job folder, which lies in ~/.claude/jobs/<id>, a long path that tells
-    // nothing (`jobPath` is the path inside it). The rest is the Workspace tab:
-    // the folder relative to the cwd, the cwd itself under its own name, the
+    // The header and the key of the folder of a file: `plans` for the plans,
+    // `job` (`job/<sub>`) for the job folder, which lies in
+    // ~/.claude/jobs/<id>, a long path that tells nothing (`jobPath` is the
+    // path inside it). For the rest the folder relative to the cwd, the cwd itself under its own name, the
     // home as "~" outside it. The backend sends canonical paths, so the cwd is
     // taken canonical too.
     function placeOf(path, kind, jobPath) {
         if (kind === "plan") {
             return {
-                "side": "agent",
                 "group": "plans",
                 "key": "plans"
             };
@@ -243,7 +262,6 @@ FocusScope {
             const sub = directoryOf(jobPath);
             const group = sub === "" ? "job" : "job/" + sub;
             return {
-                "side": "agent",
                 "group": group,
                 "key": group
             };
@@ -251,21 +269,18 @@ FocusScope {
         const directory = directoryOf(path);
         if (cwd !== "" && directory === cwd) {
             return {
-                "side": "workspace",
                 "group": cwd.slice(cwd.lastIndexOf("/") + 1) || "/",
                 "key": directory
             };
         }
         if (cwd !== "" && directory.startsWith(cwd + "/")) {
             return {
-                "side": "workspace",
                 "group": directory.slice(cwd.length + 1),
                 "key": directory
             };
         }
         const home = ArtifactFiles.homePath();
         return {
-            "side": "workspace",
             "group": home !== "" && home !== "/" && (directory === home || directory.startsWith(home + "/")) ? "~" + directory.slice(home.length) : directory,
             "key": directory
         };
@@ -279,7 +294,8 @@ FocusScope {
     }
 
     // `list` is the `files` of the answer or of the event: [{path, mtime,
-    // size, kind?, jobPath?}] (`kind` is "plan" or "job"; `jobPath` only with "job").
+    // size, kind?, jobPath?, result?}] (`kind` is "plan" or "job"; `jobPath`
+    // only with "job"; a file without `result` is no result).
     function applyFiles(list) {
         rawFiles = list ?? [];
         const entries = [];
@@ -287,7 +303,6 @@ FocusScope {
             const path = String(file.path);
             const place = placeOf(path, file.kind, file.jobPath ? String(file.jobPath) : "");
             entries.push({
-                "side": place.side,
                 "group": place.group,
                 "groupKey": place.key,
                 "groupTitle": directoryOf(path),
@@ -296,7 +311,8 @@ FocusScope {
                 "mtime": Number(file.mtime),
                 "size": Number(file.size ?? 0),
                 "time": shownTime(Number(file.mtime)),
-                "plan": file.kind === "plan"
+                "plan": file.kind === "plan",
+                "result": file.result === true
             });
         }
         const titles = {};
@@ -607,19 +623,20 @@ FocusScope {
         }
     }
 
-    // The list grows with the font: not narrower than 20 letters of rowFont.
-    readonly property real listLeast: Math.max(200, Math.ceil(20 * metrics.averageCharacterWidth))
+    // The list grows with the font: not narrower than 20 letters of rowFont
+    // or the tabs.
+    readonly property real listLeast: Math.max(200, Math.ceil(20 * metrics.averageCharacterWidth), plate.implicitWidth + 2 * Roost.theme.panelPadding)
     readonly property real listWidth: Math.round(Math.min(Math.max(320, listLeast), Math.max(listLeast, root.width * 0.35)))
     readonly property var tabsModel: [
         {
-            "name": "workspace",
-            "label": "Workspace",
-            "count": root.shownWorkspace.length
+            "name": "results",
+            "label": "Results",
+            "count": root.shownResults.length
         },
         {
-            "name": "agent",
-            "label": "Agent",
-            "count": root.shownAgent.length
+            "name": "all",
+            "label": "All files",
+            "count": root.shownAll.length
         }
     ]
 
@@ -633,7 +650,7 @@ FocusScope {
     function showTab(name, keyboard) {
         // The keyboard moves first: a tab that has it cannot stop being the
         // stop of Tab.
-        const target = tabRepeater.itemAt(name === "agent" ? 1 : 0);
+        const target = tabRepeater.itemAt(name === "all" ? 1 : 0);
         if (target !== null && (keyboard || tabRepeater.itemAt(0).activeFocus || tabRepeater.itemAt(1).activeFocus)) {
             target.forceActiveFocus(Qt.TabFocusReason);
         }
@@ -665,8 +682,14 @@ FocusScope {
         }
         Roost.store.get("artifacts", (error, result) => {
             const saved = error ? "" : result?.document?.view?.[root.instanceId]?.tab;
-            if (!root.tabTouched && (saved === "workspace" || saved === "agent")) {
+            if (root.tabTouched) {
+                return;
+            }
+            if (saved === "results" || saved === "all") {
                 root.tab = saved;
+            } else if (saved === "workspace" || saved === "agent") {
+                // The tabs of earlier versions, both in All files now.
+                root.tab = "all";
             }
         });
     }
@@ -677,7 +700,8 @@ FocusScope {
 
     // artifacts.filter: the keyboard in the filter, its text selected.
     function focusFilter() {
-        if (filterField.visible) {
+        if (files.length > 0) {
+            showTab("all", false);
             filterField.forceActiveFocus(Qt.ShortcutFocusReason);
             filterField.selectAll();
         }
@@ -688,13 +712,11 @@ FocusScope {
     property string announcement: ""
 
     function announceCounts() {
-        announcement = shownWorkspace.length + " in Workspace, " + shownAgent.length + " in Agent";
+        announcement = shownAll.length + " in All files";
         Accessible.announce(announcement, Accessible.Polite);
     }
 
     onQueryChanged: Qt.callLater(announceCounts)
-
-    readonly property string emptyTabText: query.trim() !== "" && totalOfTab > 0 ? "No file names match \"" + query.trim() + "\". Esc clears the filter." : tab === "agent" ? "No files yet. The agent's plans and the files in its own folder appear here." : "No files yet. Files the session writes in its working directory appear here."
 
     Connections {
         target: Roost
@@ -712,7 +734,7 @@ FocusScope {
         visible: root.files.length > 0
         spacing: 0
 
-        // One line across the panel: the filter over the list, the name and
+        // One line across the panel: the tabs over the list, the name and
         // the buttons over the viewer.
         RowLayout {
             Layout.fillWidth: true
@@ -723,28 +745,65 @@ FocusScope {
                 Layout.preferredWidth: root.listWidth
                 Layout.alignment: Qt.AlignTop
                 Layout.preferredHeight: Math.max(implicitHeight, viewerHead.implicitHeight + 2 * Roost.theme.spaceSmall)
-                implicitHeight: filterField.implicitHeight + 2 * Roost.theme.spaceSmall
+                implicitHeight: plate.implicitHeight + 2 * Roost.theme.spaceSmall
 
-                RoostField {
-                    id: filterField
+                // The tabs: a plate with two segments, the chosen one a
+                // card (as the questions of a chat dialog). One stop of Tab,
+                // the chosen tab; the arrows switch.
+                Rectangle {
+                    id: plate
 
-                    objectName: "artifactsFilter"
+                    objectName: "artifactsTabs"
                     x: Roost.theme.panelPadding
-                    width: parent.width - 2 * Roost.theme.panelPadding
                     anchors.verticalCenter: parent.verticalCenter
-                    minHeight: Roost.theme.controlHeight
-                    placeholderText: "Filter by name, e.g. *.md"
-                    Accessible.name: "Filter files by name"
-                    text: root.query
-                    onTextEdited: root.query = text
-                    Keys.onDownPressed: root.focusList()
-                    Keys.onReturnPressed: root.focusList()
-                    Keys.onEnterPressed: root.focusList()
-                    Keys.onEscapePressed: {
-                        if (text !== "") {
-                            root.query = "";
-                        } else {
-                            root.focusList();
+                    width: implicitWidth
+                    height: implicitHeight
+                    implicitWidth: plateRow.implicitWidth + 2 * Roost.theme.space
+                    implicitHeight: plateRow.implicitHeight + 2 * Roost.theme.space
+                    radius: Roost.theme.radiusControl
+                    color: Roost.theme.canvas
+                    Accessible.role: Accessible.PageTabList
+                    Accessible.name: "Files"
+
+                    Row {
+                        id: plateRow
+
+                        // The ring of a segment (2 + cursorRingWidth) stays inside
+                        // the plate and off the other segment.
+                        x: Roost.theme.space
+                        y: Roost.theme.space
+                        spacing: Roost.theme.space
+
+                        Repeater {
+                            id: tabRepeater
+
+                            model: root.tabsModel
+
+                            RoostTab {
+                                id: tabButton
+
+                                required property var modelData
+                                required property int index
+
+                                objectName: "artifactsTab"
+                                current: root.tab === modelData.name
+                                focusPolicy: current ? Qt.TabFocus : Qt.NoFocus
+                                width: implicitWidth
+                                label: modelData.label
+                                count: modelData.count
+                                onClicked: root.showTab(modelData.name, false)
+                                Keys.onLeftPressed: root.showTab("results", true)
+                                Keys.onRightPressed: root.showTab("all", true)
+                                Keys.onPressed: event => {
+                                    if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                                        root.showTab(event.key === Qt.Key_Home ? "results" : "all", true);
+                                        event.accepted = true;
+                                    }
+                                }
+                                Accessible.role: Accessible.PageTab
+                                Accessible.name: modelData.label + ", " + modelData.count + (modelData.count === 1 ? " file" : " files")
+                                Accessible.selected: current
+                            }
                         }
                     }
                 }
@@ -753,6 +812,7 @@ FocusScope {
             Rectangle {
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
+                visible: !root.noResults
                 color: Roost.theme.line
             }
 
@@ -854,9 +914,58 @@ FocusScope {
             color: Roost.theme.line
         }
 
+        // Results is empty: the way to the rest.
+        Item {
+            objectName: "artifactsNoResults"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: root.noResults
+
+            Column {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 2 * Roost.theme.panelPadding, 360)
+                spacing: Roost.theme.spaceSmall
+
+                Label {
+                    objectName: "artifactsNoResultsTitle"
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    font: Roost.theme.headingFont
+                    color: Roost.theme.textStrong
+                    text: "No results yet."
+                }
+
+                Label {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    font: Roost.theme.metaFont
+                    color: Roost.theme.textSecondary
+                    text: "Plans and the files the agent names in its replies appear here."
+                    bottomPadding: Roost.theme.spaceSmall
+                }
+
+                RoostButton {
+                    id: showAllButton
+
+                    objectName: "artifactsShowAll"
+                    // As `noResults` is at the start.
+                    focus: true
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Show all " + root.files.length + (root.files.length === 1 ? " file" : " files")
+                    onClicked: {
+                        root.showTab("all", false);
+                        root.focusList();
+                    }
+                }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !root.noResults
             spacing: 0
 
             ColumnLayout {
@@ -867,63 +976,28 @@ FocusScope {
                 Layout.fillHeight: true
                 spacing: 0
 
-                // The tabs: a plate with two equal segments, the chosen one a
-                // card (as the questions of a chat dialog). One stop of Tab,
-                // the chosen tab; the arrows switch.
-                Rectangle {
-                    id: plate
+                RoostField {
+                    id: filterField
 
-                    objectName: "artifactsTabs"
+                    objectName: "artifactsFilter"
                     Layout.fillWidth: true
                     Layout.leftMargin: Roost.theme.panelPadding
                     Layout.rightMargin: Roost.theme.panelPadding
                     Layout.topMargin: Roost.theme.space
-                    implicitHeight: plateRow.implicitHeight + 2 * Roost.theme.space
-                    radius: Roost.theme.radiusControl
-                    color: Roost.theme.canvas
-                    Accessible.role: Accessible.PageTabList
-                    Accessible.name: "Files"
-
-                    Row {
-                        id: plateRow
-
-                        // The ring of a segment (2 + cursorRingWidth) stays inside
-                        // the plate and off the other segment.
-                        x: Roost.theme.space
-                        y: Roost.theme.space
-                        width: parent.width - 2 * Roost.theme.space
-                        spacing: Roost.theme.space
-
-                        Repeater {
-                            id: tabRepeater
-
-                            model: root.tabsModel
-
-                            RoostTab {
-                                id: tabButton
-
-                                required property var modelData
-                                required property int index
-
-                                objectName: "artifactsTab"
-                                current: root.tab === modelData.name
-                                focusPolicy: current ? Qt.TabFocus : Qt.NoFocus
-                                width: (plateRow.width - Roost.theme.space) / 2
-                                label: modelData.label
-                                count: modelData.count
-                                onClicked: root.showTab(modelData.name, false)
-                                Keys.onLeftPressed: root.showTab("workspace", true)
-                                Keys.onRightPressed: root.showTab("agent", true)
-                                Keys.onPressed: event => {
-                                    if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
-                                        root.showTab(event.key === Qt.Key_Home ? "workspace" : "agent", true);
-                                        event.accepted = true;
-                                    }
-                                }
-                                Accessible.role: Accessible.PageTab
-                                Accessible.name: modelData.label + ", " + modelData.count + (modelData.count === 1 ? " file" : " files")
-                                Accessible.selected: current
-                            }
+                    visible: root.tab === "all"
+                    minHeight: Roost.theme.controlHeight
+                    placeholderText: "Filter by name, e.g. *.md"
+                    Accessible.name: "Filter files by name"
+                    text: root.query
+                    onTextEdited: root.query = text
+                    Keys.onDownPressed: root.focusList()
+                    Keys.onReturnPressed: root.focusList()
+                    Keys.onEnterPressed: root.focusList()
+                    Keys.onEscapePressed: {
+                        if (text !== "") {
+                            root.query = "";
+                        } else {
+                            root.focusList();
                         }
                     }
                 }
@@ -940,11 +1014,11 @@ FocusScope {
                         anchors.top: parent.top
                         anchors.margins: Roost.theme.panelPadding
                         anchors.leftMargin: 20 // grid-exception: 18-style.md, left of the panel title
-                        visible: root.shownFiles.length === 0
+                        visible: root.tab === "all" && root.shownAll.length === 0
                         wrapMode: Text.Wrap
                         font: Roost.theme.metaFont
                         color: Roost.theme.textMuted
-                        text: root.emptyTabText
+                        text: "No file names match \"" + root.query.trim() + "\". Esc clears the filter."
                     }
 
                     ListView {
@@ -952,7 +1026,6 @@ FocusScope {
 
                         objectName: "artifactsList"
                         anchors.fill: parent
-                        focus: true
                         clip: true
                         // Set by `reselect`, with the cursor.
                         model: []
@@ -961,7 +1034,7 @@ FocusScope {
                         activeFocusOnTab: true
                         boundsBehavior: Flickable.StopAtBounds
                         Accessible.role: Accessible.List
-                        Accessible.name: root.tab === "agent" ? "Agent files" : "Workspace files"
+                        Accessible.name: root.tab === "all" ? "All files" : "Results"
                         Keys.onEscapePressed: event => {
                             event.accepted = root.query !== "";
                             root.query = "";
@@ -976,7 +1049,7 @@ FocusScope {
                         ScrollBar.vertical: ScrollBar {}
 
                         // The headers are no stops of the cursor.
-                        section.property: "groupKey"
+                        section.property: root.tab === "all" ? "groupKey" : ""
                         section.criteria: ViewSection.FullString
                         section.delegate: Item {
                             id: groupHead
@@ -1024,14 +1097,29 @@ FocusScope {
                             required property var modelData
                             required property int index
                             readonly property bool current: ListView.isCurrentItem
+                            // In Results a plan is "Plan", its file name the
+                            // second line.
+                            readonly property bool planResult: modelData.plan && root.tab === "results"
+                            readonly property string title: planResult ? "Plan" : modelData.name
 
                             objectName: "artifactsRow"
                             width: ListView.view.width
-                            height: Math.max(Roost.theme.controlHeight, Math.ceil(nameLabel.implicitHeight) + 12)
+                            height: Math.max(Roost.theme.controlHeight, Math.ceil(lines.implicitHeight) + 12)
                             color: current ? Roost.theme.selectedBackground : rowMouse.containsMouse ? Roost.theme.hoverBackground : "transparent"
                             Accessible.role: Accessible.ListItem
-                            Accessible.name: modelData.name + ", " + modelData.group + ", " + modelData.time
+                            Accessible.name: (planResult ? "Plan, " : "") + modelData.name + ", " + modelData.group + ", " + modelData.time
                             Accessible.selected: current
+
+                            // The chosen file, as the open session.
+                            Rectangle {
+                                visible: row.current
+                                x: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 3
+                                height: parent.height - 2 * Roost.theme.space
+                                radius: 2
+                                color: Roost.theme.accent
+                            }
 
                             // The cursor, while the keyboard is in the list.
                             Rectangle {
@@ -1060,15 +1148,37 @@ FocusScope {
                                 anchors.rightMargin: Roost.theme.panelPadding
                                 spacing: Roost.theme.space
 
-                                Label {
-                                    id: nameLabel
+                                Icon {
+                                    objectName: "artifactsIcon"
+                                    size: Math.round(16 * Roost.theme.fontScale)
+                                    paths: root.iconOf(row.modelData)
+                                    color: row.current ? Roost.theme.accent : Roost.theme.textSecondary
+                                }
 
-                                    objectName: "artifactsName"
+                                ColumnLayout {
+                                    id: lines
+
                                     Layout.fillWidth: true
-                                    elide: Text.ElideMiddle
-                                    font: Roost.theme.rowFont
-                                    color: Roost.theme.textStrong
-                                    text: row.modelData.name
+                                    spacing: 0
+
+                                    Label {
+                                        objectName: "artifactsName"
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideMiddle
+                                        font: row.current ? Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold) : Roost.theme.rowFont
+                                        color: row.current ? Roost.theme.accent : Roost.theme.textStrong
+                                        text: row.title
+                                    }
+
+                                    Label {
+                                        objectName: "artifactsDetail"
+                                        Layout.fillWidth: true
+                                        visible: row.planResult
+                                        elide: Text.ElideMiddle
+                                        font: Roost.theme.metaFont
+                                        color: Roost.theme.textSecondary
+                                        text: row.planResult ? row.modelData.name : ""
+                                    }
                                 }
 
                                 Label {
