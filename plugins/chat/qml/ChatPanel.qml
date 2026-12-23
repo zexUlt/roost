@@ -124,7 +124,8 @@ FocusScope {
             Accessible.announce(actionError, Accessible.Assertive);
         }
     }
-    property bool sending: false
+    // A send of the shown session is not answered yet (ChatDrafts.send).
+    readonly property bool sending: ChatDrafts.sending[shownDraftKey] === true
     // A picture of a message opens in the system viewer (as the Files panel opens a file). Off in a test.
     property bool openExternally: true
     signal imageOpened(url file)
@@ -242,8 +243,6 @@ FocusScope {
     // set from the draft, which is no edit.
     property string shownDraftKey: ""
     property bool loadingDraft: false
-    // The send of this panel that is not answered yet (ChatDrafts.send).
-    property int sendToken: 0
     // The draft changed under the panel; the card of the feed takes its part.
     signal draftLoaded
 
@@ -285,12 +284,8 @@ FocusScope {
             }
         }
 
-        function onSendFinished(token, error) {
-            if (token !== root.sendToken) {
-                return;
-            }
-            root.sending = false;
-            if (error) {
+        function onSendFinished(key, error) {
+            if (key === root.shownDraftKey && error) {
                 root.actionError = "Not sent: " + root.errorText(error);
             }
         }
@@ -331,7 +326,6 @@ FocusScope {
         openError = "";
         noChat = false;
         actionError = "";
-        sending = false;
         following = true;
         model.historyRequested.connect(before => requestHistory(model, ref, before));
         const prefix = ref.agent + ".chat.";
@@ -392,8 +386,6 @@ FocusScope {
         openError = "";
         noChat = false;
         actionError = "";
-        sending = false;
-        sendToken = 0;
         // The commands are the session's own.
         slashCommands = [];
         slashBegun = false;
@@ -436,7 +428,6 @@ FocusScope {
         if (!canSend) {
             return;
         }
-        sending = true;
         actionError = "";
         const ref = openedRef;
         const sentImages = images;
@@ -453,7 +444,7 @@ FocusScope {
                         "data": image.data
                     }));
         }
-        sendToken = ChatDrafts.send(ref, shownDraftKey, args, text, sentImages);
+        ChatDrafts.send(ref, shownDraftKey, args, text, sentImages);
     }
 
     function mebibytes(bytes) {

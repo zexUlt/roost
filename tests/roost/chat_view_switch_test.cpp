@@ -517,19 +517,135 @@ private slots:
         QCOMPARE(TextOf(Chat()), QString());
     }
 
-    void TheDraftOfASessionThatIsGoneIsRemoved() {
+    // A listing may miss a session once: its row goes and comes back, and the
+    // draft is still there.
+    void TheDraftOutlivesARowThatGoesAndComesBack() {
         Boot();
         if (QTest::currentTestFailed()) {
             return;
         }
         OpenTheChatOfOne();
-        Enter(Chat(), "of a deleted session");
+        Enter(Chat(), "of a missed session");
         QTRY_COMPARE_WITH_TIMEOUT(StoredText(ONE),
-                                  QString("of a deleted session"), TIMEOUT_MS);
+                                  QString("of a missed session"), TIMEOUT_MS);
         Api_->Bus().Publish("session.removed",
                             QJsonObject{{"agent", "fixchat"}, {"id", ONE}});
+        QTRY_VERIFY_WITH_TIMEOUT(RowOfId("list", ONE) < 0, TIMEOUT_MS);
+        Api_->Bus().Publish("session.stateChanged",
+                            QJsonObject{{"agent", "fixchat"},
+                                        {"id", ONE},
+                                        {"state", "idle"},
+                                        {"title", "Chat " + ONE},
+                                        {"cwd", "/"}});
+        Select("fixchat", TWO);
+        OpenTheChatOfOne();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(Chat()),
+                                  QString("of a missed session"), TIMEOUT_MS);
+        QCOMPARE(StoredText(ONE), QString("of a missed session"));
+    }
+
+    // The session is left and shown again before the send is answered: the
+    // message is not sent twice.
+    void ASendThatIsNotAnsweredIsNotSentAgain() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        Enter(Chat(), "once");
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->property("canSend").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(Chat(), "send"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send"), 1, TIMEOUT_MS);
+        QPointer<QQuickItem> before = Chat();
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(Chat()), QString("once"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->property("sending").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(!Chat()->property("canSend").toBool());
+        QFile release(Dir_->filePath("release-send"));
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(Chat()), QString(), TIMEOUT_MS);
+        QVERIFY(!Chat()->property("sending").toBool());
+        QCOMPARE(Calls("send"), 1);
+    }
+
+    // A text over 32 Ki characters stays in the window only: every draft of
+    // the document must fit in one frame.
+    void ALongTextIsNotStored() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        const QString longest(32 * 1024, 'x');
+        Enter(Chat(), longest);
+        QTRY_COMPARE_WITH_TIMEOUT(StoredText(ONE).size(), longest.size(),
+                                  TIMEOUT_MS);
+        Enter(Chat(), "y");
         QTRY_VERIFY_WITH_TIMEOUT(!StoredDrafts().contains(DraftKey(ONE)),
                                  TIMEOUT_MS);
+        QCOMPARE(TextOf(Chat()).size(), longest.size() + 1);
+    }
+
+    // The limit of drafts holds on a write: the oldest leaves the document.
+    void AWriteKeepsTheNewestDraftsOnly() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QJsonObject seeded;
+        for (int i = 1; i <= 50; ++i) {
+            seeded.insert(DraftKey(QString("old-%1").arg(i)),
+                          QJsonObject{{"text", "old"}, {"at", i}});
+        }
+        const QFuture<rpc::Result> patch =
+            Api_->Store().Patch("chat", QJsonObject{{"drafts", seeded}});
+        QTRY_VERIFY_WITH_TIMEOUT(patch.isFinished(), TIMEOUT_MS);
+        QVERIFY(patch.result().has_value());
+        OpenTheChatOfOne();
+        Enter(Chat(), "new");
+        QTRY_COMPARE_WITH_TIMEOUT(StoredText(ONE), QString("new"), TIMEOUT_MS);
+        const QJsonObject kept = StoredDrafts();
+        QCOMPARE(kept.size(), 50);
+        QVERIFY(!kept.contains(DraftKey("old-1")));
+        QVERIFY(kept.contains(DraftKey("old-2")));
+    }
+
+    // A write before the store has answered leaves what is not known yet: the
+    // text of a draft whose card was answered, the card of one that was typed
+    // into.
+    void AWriteBeforeTheStoreAnswersKeepsWhatIsStored() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        const QJsonObject draft{{"text", "saved"}, {"card", "{}"}};
+        const QFuture<rpc::Result> patch = Api_->Store().Patch(
+            "chat",
+            QJsonObject{{"drafts", QJsonObject{{DraftKey("a"), draft},
+                                               {DraftKey("b"), draft}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(patch.isFinished(), TIMEOUT_MS);
+        QVERIFY(patch.result().has_value());
+        QQmlExpression write(
+            qmlContext(Chat()), Chat(),
+            "ChatDrafts.read(); ChatDrafts.setCard(\"fixchat\\na\", null); "
+            "ChatDrafts.setText(\"fixchat\\nb\", \"typed\", null); "
+            "ChatDrafts.flush()");
+        write.evaluate();
+        QVERIFY2(!write.hasError(), qPrintable(write.error().toString()));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredText("b"), QString("typed"),
+                                  TIMEOUT_MS);
+        const QJsonObject kept = StoredDrafts();
+        QCOMPARE(kept.value(DraftKey("a")).toObject().value("text").toString(),
+                 QString("saved"));
+        QCOMPARE(kept.value(DraftKey("b")).toObject().value("card").toString(),
+                 QString("{}"));
     }
 
     // Two panels of one session show one draft: an edit in one is not undone

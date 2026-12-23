@@ -27,6 +27,7 @@
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlExpression>
 #include <QQmlExtensionPlugin>
 #include <QQmlIncubator>
 #include <QQmlProperty>
@@ -6440,14 +6441,24 @@ private slots:
         NextFrame();
         QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
-        QVERIFY(Panel()->setProperty("sending", true));
+        {
+            QQmlExpression set(qmlContext(Panel()), Panel(),
+                               "ChatDrafts.setSending(shownDraftKey, true)");
+            set.evaluate();
+            QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+        }
         QTRY_COMPARE_WITH_TIMEOUT(In("chatSend")->property("tip").toString(),
                                   QString("Sending…"), TIMEOUT_MS);
         NextFrame();
         QCOMPARE(In("chatInputField")->width(), field);
         QCOMPARE(In("chatSend")->width(), button);
         QVERIFY(testing::SaveSnapshot(Window(), "width_sending"));
-        QVERIFY(Panel()->setProperty("sending", false));
+        {
+            QQmlExpression set(qmlContext(Panel()), Panel(),
+                               "ChatDrafts.setSending(shownDraftKey, false)");
+            set.evaluate();
+            QVERIFY2(!set.hasError(), qPrintable(set.error().toString()));
+        }
         Publish(ONE + ".status", {{"rev", 2}, {"state", "working"}});
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInterrupt")), TIMEOUT_MS);
         NextFrame();
