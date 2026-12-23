@@ -1373,8 +1373,6 @@ private slots:
         QVERIFY(KeyboardIn() != "artifactsTab");
     }
 
-    // Results is the tab of a panel with nothing kept: the files the backend
-    // marks, newest first, with no groups and no filter.
     // A file out of the cwd says its folder, under its name in Results (no
     // groups there) and as the header in All files; it is read as any other,
     // and so is a picture beside it.
@@ -1477,6 +1475,8 @@ private slots:
         shot("4-results-least");
     }
 
+    // Results is the tab of a panel with nothing kept: the files the backend
+    // marks, newest first, with no groups and no filter.
     void ResultsIsTheDefault() {
         const QJsonArray three = Fixture({"c.png", "b.md", "a.log"});
         Boot(Files({three.at(0), Result(three.at(1).toObject()),

@@ -1,6 +1,12 @@
 #include "claude/backend/session_files.hpp"
 
+#include <QtSystemDetection>
+
 #include <sys/stat.h>
+#ifdef Q_OS_DARWIN
+#include <sys/mount.h>
+#include <sys/param.h>
+#endif
 
 #include <QDateTime>
 #include <QDir>
@@ -184,6 +190,24 @@ void DropOldestQuarter(TMap& map, TTime time) {
     }
 }
 
+// `path` is `folder` or lies in it.
+bool IsIn(const QString& path, const QString& folder,
+          Qt::CaseSensitivity cs = Qt::CaseSensitive) {
+    if (folder.isEmpty() || !path.startsWith(folder, cs)) {
+        return false;
+    }
+    return folder.endsWith(u'/') || path.size() == folder.size() ||
+           path.at(folder.size()) == u'/';
+}
+
+// Some part of the path starts with a dot; the `.claude/worktrees` that holds
+// a worktree does not count.
+bool Hidden(QString path) {
+    static const QRegularExpression WORKTREE(
+        QStringLiteral(R"(/\.claude/worktrees(?=/[^/]+/))"));
+    return path.remove(WORKTREE).contains(u"/.");
+}
+
 // Every string of the value, however deep.
 void CollectStrings(const QJsonValue& value, QStringList& out) {
     if (value.isString()) {
@@ -245,12 +269,66 @@ QString FindTranscriptFile(const QString& cwd, const QString& id, bool scan) {
     return {};
 }
 
+std::vector<Volume> MountedVolumes() {
+    std::vector<Volume> volumes;
+#ifdef Q_OS_DARWIN
+    const int count = ::getfsstat(nullptr, 0, MNT_NOWAIT);
+    if (count <= 0) {
+        return volumes;
+    }
+    std::vector<struct statfs> table(count);
+    const int filled = ::getfsstat(
+        table.data(), static_cast<int>(table.size() * sizeof(struct statfs)),
+        MNT_NOWAIT);
+    for (int i = 0; i < filled; ++i) {
+        volumes.push_back({QFile::decodeName(table[i].f_mntonname),
+                           (table[i].f_flags & MNT_LOCAL) != 0});
+    }
+#endif
+    return volumes;
+}
+
+bool AsksPermission(const QString& path, const QString& home,
+                    const QString& cwd, const std::vector<Volume>& volumes,
+                    bool guardedFolders) {
+    if (IsIn(path, cwd)) {
+        return false;
+    }
+    if (guardedFolders) {
+        // The same files under the other name of the data volume.
+        const QLatin1StringView data("/System/Volumes/Data/");
+        const QString plain = path.startsWith(data, Qt::CaseInsensitive)
+                                  ? path.mid(data.size() - 1)
+                                  : path;
+        QStringList folders{QStringLiteral("/Volumes"),
+                            QStringLiteral("/Network")};
+        for (const char* name :
+             {"/Desktop", "/Documents", "/Downloads", "/Library"}) {
+            folders.append(home + QLatin1StringView(name));
+        }
+        if (std::ranges::any_of(folders, [&](const QString& folder) {
+                return IsIn(plain, folder, Qt::CaseInsensitive);
+            })) {
+            return true;
+        }
+    }
+    const Volume* holds = nullptr;
+    for (const Volume& volume : volumes) {
+        if (IsIn(path, volume.Path, Qt::CaseInsensitive) &&
+            (holds == nullptr || volume.Path.size() > holds->Path.size())) {
+            holds = &volume;
+        }
+    }
+    return holds != nullptr && !holds->Local;
+}
+
 void SessionFiles::Clear() {
     Names_.clear();
     Ignored_.clear();
     Calls_.clear();
     Replies_.clear();
     Folders_.clear();
+    Listings_.clear();
     Started_ = 0;
 }
 
@@ -376,9 +454,9 @@ void SessionFiles::Feed(QByteArrayView line) {
     }
 }
 
-std::vector<SessionFile> SessionFiles::List(const QString& cwd,
-                                            const QString& configDir,
-                                            const QString& jobId) const {
+std::vector<SessionFile> SessionFiles::List(
+    const QString& cwd, const QString& configDir, const QString& jobId,
+    const std::optional<std::vector<Volume>>& volumes) {
     const QString root = QDir(cwd).canonicalPath();
     const QString config =
         configDir.isEmpty() ? QString() : QDir(configDir).canonicalPath();
@@ -420,63 +498,107 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
             ? QString()
             : QFileInfo(config).absolutePath() + u"/.claude.json";
     QSet<QString> seen;
-    const auto canonicalIn = [](const QString& folder, const QString& name) {
+    const QString home = QDir::home().canonicalPath();
+    const QString writtenHome = QDir::cleanPath(QDir::homePath());
+    const QString writtenCwd = QDir::cleanPath(cwd);
+    const std::vector<Volume> mounted = volumes ? *volumes : MountedVolumes();
+    // Out of the cwd and not to be touched; the home and the cwd in both of
+    // their spellings, as written and canonical.
+    const auto asks = [&](const QString& path) {
+        const auto from = [&](const QString& folder) {
+            return AsksPermission(path, home, folder, mounted,
+                                  GUARDED_FOLDERS) ||
+                   AsksPermission(path, writtenHome, folder, mounted,
+                                  GUARDED_FOLDERS);
+        };
+        return from(root) && from(writtenCwd);
+    };
+    // The canonical path, empty without touching the disk if `path` asks.
+    const auto canonicalOf = [&](const QString& path) {
+        const QString clean = QDir::cleanPath(path);
+        return clean.isEmpty() || asks(clean)
+                   ? QString()
+                   : QFileInfo(clean).canonicalFilePath();
+    };
+    const auto resolve = [&](const QString& folder, const QString& name) {
+        if (name.startsWith(u"$CLAUDE_JOB_DIR/")) {
+            return job.isEmpty() ? QString() : canonicalOf(job + name.mid(15));
+        }
         QString written = name;
         if (written.startsWith(u"~/")) {
             written = QDir::homePath() + written.mid(1);
         }
-        return QFileInfo(QDir(folder).absoluteFilePath(written))
-            .canonicalFilePath();
+        return canonicalOf(QDir(folder).absoluteFilePath(written));
     };
-    const auto resolve = [&](const QString& folder, const QString& name) {
-        if (name.startsWith(u"$CLAUDE_JOB_DIR/")) {
-            return job.isEmpty()
-                       ? QString()
-                       : QFileInfo(job + name.mid(15)).canonicalFilePath();
-        }
-        return canonicalIn(folder, name);
+    const auto isPlan = [&](const QString& canonical) {
+        return !plans.isEmpty() && canonical.startsWith(plans + u'/') &&
+               canonical.endsWith(QStringLiteral(".md"));
     };
-    // Keeps the file if it may be listed and is not older than `since`.
-    const auto add = [&](const QString& canonical, qint64 since, bool named) {
-        if (canonical.isEmpty() || canonical == globalState ||
-            seen.contains(canonical)) {
-            return;
+    const auto isInJob = [&](const QString& canonical) {
+        return !job.isEmpty() && canonical.startsWith(job + u'/');
+    };
+    // The canonical path of a file, or of a folder with a `/` at its end, that
+    // must not be read.
+    const auto closed = [&](const QString& canonical, bool named) {
+        if (asks(canonical)) {
+            return true;
         }
-        const bool plan = !plans.isEmpty() &&
-                          canonical.startsWith(plans + u'/') &&
-                          canonical.endsWith(QStringLiteral(".md"));
-        const bool inJob = !job.isEmpty() && canonical.startsWith(job + u'/');
+        if (isPlan(canonical) || isInJob(canonical)) {
+            return false;
+        }
         // The config dir holds credentials and settings: only a plan of it and
         // the job folder of the session.
-        const bool inConfig =
-            !config.isEmpty() && canonical.startsWith(config + u'/');
+        if (!config.isEmpty() && canonical.startsWith(config + u'/')) {
+            return true;
+        }
         // Out of the cwd only what a reply names, and nothing hidden.
         const bool inRoot =
             !root.isEmpty() && canonical.startsWith(root + u'/');
-        if (!plan && !inJob &&
-            (inConfig || (!inRoot && (!named || canonical.contains(u"/."))))) {
-            return;
+        return !inRoot && (!named || Hidden(canonical));
+    };
+    // The file, if it may be listed and is not older than `since`.
+    const auto accept = [&](const QString& canonical, qint64 since,
+                            bool named) -> std::optional<SessionFile> {
+        if (canonical.isEmpty() || canonical == globalState ||
+            seen.contains(canonical) || closed(canonical, named)) {
+            return {};
         }
+        const bool plan = isPlan(canonical);
+        const bool inJob = isInJob(canonical);
         // The files of Claude Code itself in the job folder.
         if (inJob && (canonical == job + u"/state.json" ||
                       canonical == job + u"/timeline.jsonl")) {
-            return;
+            return {};
         }
         const QFileInfo info(canonical);
         const qint64 mtime = info.lastModified().toMSecsSinceEpoch();
         if (!info.isFile() || mtime < since) {
-            return;
+            return {};
         }
-        seen.insert(canonical);
-        found.push_back({canonical, mtime, info.size(), plan,
-                         inJob ? canonical.mid(job.size() + 1) : QString(),
-                         named || plan});
+        return SessionFile{canonical,
+                           mtime,
+                           info.size(),
+                           plan,
+                           inJob ? canonical.mid(job.size() + 1) : QString(),
+                           named || plan};
+    };
+    const auto keep = [&](SessionFile file) {
+        seen.insert(file.Path);
+        found.push_back(std::move(file));
+    };
+    const auto add = [&](const QString& canonical, qint64 since, bool named) {
+        if (auto file = accept(canonical, since, named)) {
+            keep(std::move(*file));
+        }
     };
     const auto resolveReply = [&](const std::pair<QString, QString>& key) {
         const auto& [name, recordCwd] = key;
         const QString canonical =
             recordCwd.isEmpty() ? QString() : resolve(recordCwd, name);
         return canonical.isEmpty() ? resolve(cwd, name) : canonical;
+    };
+    const auto newer = [](const SessionFile& a, const SessionFile& b) {
+        return a.Mtime != b.Mtime ? a.Mtime > b.Mtime : a.Path < b.Path;
     };
     // First the replies, so that a file a tool names too is a result.
     for (auto it = Replies_.cbegin(); it != Replies_.cend(); ++it) {
@@ -485,46 +607,72 @@ std::vector<SessionFile> SessionFiles::List(const QString& cwd,
     // Then the pictures directly in the folders the replies name, the folder
     // named last first.
     std::vector<std::pair<qint64, QString>> folders;
-    const QString home = QDir::home().canonicalPath();
     for (auto it = Folders_.cbegin(); it != Folders_.cend(); ++it) {
         const QString folder = resolveReply(it.key());
         // The roots of everything are no folders of results.
         if (folder.isEmpty() || folder == u"/" || folder == home ||
             folder == root || folder == config ||
-            folder == QFileInfo(it.key().second).canonicalFilePath() ||
-            !QFileInfo(folder).isDir()) {
+            folder == canonicalOf(it.key().second) ||
+            closed(folder + u'/', true) || !QFileInfo(folder).isDir()) {
             continue;
         }
         folders.emplace_back(it.value(), folder);
     }
     std::ranges::sort(folders, std::greater{});
     QSet<QString> fromFolders;
+    QHash<QString, Listing> listings;
     // shortcut: at most MAX_CHECKED files of all the folders together are
     // looked at, so that a huge folder does not hold up the read; a picture
     // past that is found only when a reply names it.
     qsizetype budget = MAX_CHECKED;
+    qsizetype room = MAX_FOLDER_PICTURES;
     for (const auto& [at, folder] : folders) {
-        QDirIterator entries(folder, QDir::Files);
-        qsizetype taken = 0;
-        while (budget > 0 && taken < MAX_FILES && entries.hasNext()) {
-            const QString entry = entries.next();
-            --budget;
-            const std::size_t before = found.size();
-            if (IsPicture(entry)) {
-                add(QFileInfo(entry).canonicalFilePath(), Started_, true);
+        if (budget <= 0 || room <= 0) {
+            break;
+        }
+        if (listings.contains(folder)) {
+            continue;
+        }
+        // shortcut: a picture that comes within the same tick of the mtime as
+        // the read is seen at the next change of the folder.
+        const qint64 mtime =
+            QFileInfo(folder).lastModified().toMSecsSinceEpoch();
+        Listing listing = Listings_.value(folder);
+        if (listing.Mtime != mtime || listing.Looked > budget ||
+            (!listing.Whole && listing.Looked < budget)) {
+            listing = {mtime, 0, false, {}};
+            QDirIterator entries(folder, QDir::Files);
+            while (listing.Looked < budget && entries.hasNext()) {
+                const QString entry = entries.next();
+                ++listing.Looked;
+                if (IsPicture(entry)) {
+                    listing.Pictures.append(entry);
+                }
             }
-            if (found.size() > before) {
-                fromFolders.insert(found.back().Path);
-                ++taken;
+            listing.Whole = !entries.hasNext();
+        }
+        budget -= listing.Looked;
+        std::vector<SessionFile> pictures;
+        for (const QString& entry : std::as_const(listing.Pictures)) {
+            if (auto file = accept(QFileInfo(entry).canonicalFilePath(),
+                                   Started_, true)) {
+                pictures.push_back(std::move(*file));
+            }
+        }
+        listings.insert(folder, std::move(listing));
+        std::ranges::sort(pictures, newer);
+        for (SessionFile& file : pictures) {
+            if (room > 0 && !seen.contains(file.Path)) {
+                fromFolders.insert(file.Path);
+                keep(std::move(file));
+                --room;
             }
         }
     }
+    Listings_ = std::move(listings);
     for (const auto& [name, times] : names) {
         add(resolve(cwd, name), times.First, false);
     }
-    const auto newer = [](const SessionFile& a, const SessionFile& b) {
-        return a.Mtime != b.Mtime ? a.Mtime > b.Mtime : a.Path < b.Path;
-    };
     if (found.size() > static_cast<std::size_t>(MAX_FILES)) {
         // What a reply names by itself and the plans, then the pictures of the
         // folders, then the rest.
