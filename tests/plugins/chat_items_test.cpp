@@ -655,12 +655,18 @@ private slots:
                  static_cast<int>(list.NextSeq()) - 1);
     }
 
-    void TheSummaryAfterACompactionIsAUserItemAndTheBoundaryNothing() {
+    void TheSummaryAfterACompactionIsANoticeBetweenTheMessages() {
         ChatList list = Parsed("compact");
         QCOMPARE(list.Items().size(), 4U);
-        QCOMPARE(list.Items()[2].value("kind").toString(), "user");
-        QVERIFY(list.Items()[2].value("text").toString().startsWith(
-            "This session is being continued"));
+        QCOMPARE(list.Items()[0].value("kind").toString(), "user");
+        QCOMPARE(list.Items()[1].value("text").toString(),
+                 "Neutral sample text.");
+        QCOMPARE(list.Items()[2].value("kind").toString(), "notice");
+        QCOMPARE(list.Items()[2].value("level").toString(), "info");
+        QCOMPARE(list.Items()[2].value("text").toString(),
+                 "Conversation compacted");
+        QCOMPARE(list.Items()[3].value("text").toString(),
+                 "Neutral text after the compaction.");
         QVERIFY(list.TakeWarnings().isEmpty());
     }
 

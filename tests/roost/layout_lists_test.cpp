@@ -160,15 +160,6 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(slot->hasActiveFocus(), TIMEOUT_MS);
     }
 
-    // Returns when the daemon has answered a request made now: the events of
-    // the requests before it have been delivered by then, so a write that was
-    // under way is in the spies.
-    void Barrier() {
-        auto answer = Api_->Store().Get(QStringLiteral("layout"));
-        QVERIFY(QTest::qWaitFor([&answer] { return answer.isFinished(); },
-                                TIMEOUT_MS));
-    }
-
     // Runs the command with the keyboard in `instance`; roostd writes the new
     // layout once, and what it keeps is the layout the window shows. Every
     // `store.patch` is announced with the document it made, also when it
@@ -187,7 +178,7 @@ private:
         QTRY_COMPARE_WITH_TIMEOUT(WritesOf(spy, expected), 1, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Json(StoredLayout()), expected, TIMEOUT_MS);
         // No second write of it follows.
-        Barrier();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(WritesOf(spy, expected), 1);
     }
 
@@ -636,7 +627,7 @@ private slots:
         QVERIFY(!ListsHiddenOfWindow());
         // The barrier: a write the command had made would be in the spy by
         // now, or answered after the request of the barrier.
-        Barrier();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(WritesWithState(spy, true), 0);
         QCOMPARE(StoredLayout(), LayoutToJson(lists));
     }
@@ -909,7 +900,7 @@ private slots:
                                      PanelByInstance("terminal") != nullptr,
                                  TIMEOUT_MS);
         QVERIFY(Problems().isEmpty());
-        Barrier();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(StoredLayout(), (QJsonObject{{"bottomPanel", state}}));
 
         Focus("list");
@@ -939,7 +930,7 @@ private slots:
         QVERIFY(Problems().isEmpty());
         // Reading does not write: the state is cleared in the window, and
         // goes from the document with the next edit.
-        Barrier();
+        WAIT_FOR_EFFECTS();
         QCOMPARE(StoredLayout().value("listsHidden"), QJsonValue(true));
 
         Focus("list");

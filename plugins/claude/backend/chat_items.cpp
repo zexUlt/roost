@@ -566,6 +566,15 @@ void ChatList::Apply(const QJsonObject& update) {
             item.insert(Key("kind"), QStringLiteral("notice"));
             item.insert(Key("level"), QStringLiteral("info"));
             item.insert(Key("text"), QStringLiteral("Interrupted"));
+        } else if (text.startsWith(
+                       QStringLiteral("This session is being continued from a "
+                                      "previous conversation"))) {
+            // The summary Claude Code writes for itself after a compaction,
+            // as a message of the person. The update has no mark of it, only
+            // the text; the messages before it stay.
+            item.insert(Key("kind"), QStringLiteral("notice"));
+            item.insert(Key("level"), QStringLiteral("info"));
+            item.insert(Key("text"), QStringLiteral("Conversation compacted"));
         } else {
             item.insert(Key("text"), Limited(text, MAX_TEXT_BYTES, truncated));
         }
