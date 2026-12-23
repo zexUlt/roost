@@ -1707,7 +1707,7 @@ set_tests_properties(chat_panel_test PROPERTIES LABELS threads)
 # roostd and a fixture backend that plays an agent with `files.*` commands.
 roost_add_qt_test(artifacts_panel_test roost/artifacts_panel_test.cpp
     roost_app roost_shell roost_shellplugin roost_qml_api roost_qml_apiplugin
-    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick)
+    roost_test_sessions_window roost_test_helpers Qt6::Qml Qt6::Quick Qt6::Network)
 target_compile_definitions(artifacts_panel_test PRIVATE
     ROOSTD_PATH="$<TARGET_FILE:roostd>"
     FAKE_TUI_PATH="$<TARGET_FILE:fake_tui>"

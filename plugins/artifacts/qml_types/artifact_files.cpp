@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QUrl>
 
 namespace roost::artifacts {
 
@@ -20,6 +21,18 @@ QVariantMap ArtifactFiles::readText(const QString& path, int maxBytes) const {
     return {{"text", QString::fromUtf8(bytes)},
             {"truncated", truncated},
             {"error", QString()}};
+}
+
+QString ArtifactFiles::linkedFile(const QString& folder,
+                                  const QString& link) const {
+    const QUrl url(link);
+    if (folder.isEmpty() || !url.scheme().isEmpty() ||
+        !url.authority().isEmpty() || url.path().startsWith('/')) {
+        return {};
+    }
+    const QFileInfo file(
+        QUrl::fromLocalFile(folder + '/').resolved(url).toLocalFile());
+    return file.isFile() ? file.canonicalFilePath() : QString();
 }
 
 QString ArtifactFiles::canonicalPath(const QString& path) const {

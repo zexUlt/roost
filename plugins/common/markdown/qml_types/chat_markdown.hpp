@@ -14,8 +14,10 @@ namespace roost::chat {
 // The markdown of the assistant as HTML for Text.RichText, with no way to a
 // fetch: the parser takes no raw HTML (MarkdownNoHTML) and every picture, in
 // any form of markdown, is cut out of the document. The window would otherwise
-// load the address of a picture that an agent wrote. A QML module registers it
-// with QML_FOREIGN.
+// load the address of a picture that an agent wrote. The viewer of a file may
+// keep the local pictures with a relative address (`options` of
+// `html`); they may lie in any folder, also above that of the file. A QML
+// module registers it with QML_FOREIGN.
 class ChatMarkdown : public QObject {
     Q_OBJECT
     // Grows once when the queue of the colours of code has run empty and
@@ -38,9 +40,23 @@ public:
     // `padding` is the room around a block of code (the card is drawn by the
     // caller over it), `labelHeight` that of the line with its language and
     // Copy, which a block with a language has above its code.
+    // `options` is for the viewer of a file; empty is the chat. `baseDir`: the
+    // folder of the file; a picture whose relative address, resolved from it,
+    // is a regular file stays (`../` included), no wider than the document
+    // (less in a list). Every other picture (a scheme, `//host`, an absolute
+    // path, no file) is cut and its alt text, else the file name, is shown in
+    // the colour `muted`. `headingFont` is the font of a level 1 heading,
+    // `subheadingFont` of the ones below, and the key `heading` of `colors`
+    // their colour. `tableMargin` is the room above and below a table.
     Q_INVOKABLE QString html(const QString& markdown, const QFont& font,
                              const QFont& codeFont, const QVariantMap& colors,
-                             qreal padding, qreal labelHeight);
+                             qreal padding, qreal labelHeight,
+                             const QVariantMap& options = {});
+
+    // The indent of one level of a list in the document of a TextEdit; Qt's
+    // own is 40. It is not a part of the HTML.
+    Q_INVOKABLE void setIndentWidth(QQuickTextDocument* document,
+                                    qreal width) const;
 
     // The blocks of code of the document of a message, each {language, code,
     // x, y, width, height}: the language and the lines as the agent wrote them,
