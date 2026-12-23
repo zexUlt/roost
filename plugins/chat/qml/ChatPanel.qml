@@ -33,6 +33,9 @@ import "AdapterDownload.js" as Download
 //    list shows a question, the help or a refill. There are no approve or deny
 //    buttons: the keys that answer a prompt are not verified (ADR 015).
 //
+// The unsent draft of each session (the text, the pasted pictures, the answer
+// on a card) is in the singleton ChatDrafts, which outlives the panel.
+//
 // Keyboard: the panel is a focus scope that holds the input (or the first
 // button of the line), so that the focus commands of the layout land there.
 // Enter sends, Shift+Enter is a new line, PageUp and PageDown in the input
@@ -63,11 +66,15 @@ FocusScope {
         dialogError = "";
         const model = chat;
         const ref = openedRef;
+        const key = shownDraftKey;
         Roost.commands.run(ref.agent + ".chat.answer", {
             "session": ref.id,
             "dialog": dialogId,
             "answer": answer
         }, error => {
+            if (!error) {
+                ChatDrafts.setCard(key, null);
+            }
             if (chat !== model) {
                 return;
             }
@@ -128,8 +135,8 @@ FocusScope {
         }
     }
     // The pictures pasted into the input and not sent yet: {mime, data
-    // (base64), bytes}. The window keeps them in memory; the backend writes the
-    // files.
+    // (base64), bytes}; those of the draft of the shown session. The window
+    // keeps them in memory; the backend writes the files.
     property var images: []
     // What one message carries (the backend refuses more): the frame of the
     // protocol is 16 MiB, and base64 is a third larger.
@@ -231,32 +238,66 @@ FocusScope {
     }
 
     onWantedChanged: sync()
-    // The unsent text of each session, by draftKey(): the input shows the
-    // draft of the shown session only. Kept in the window, not in roostd.
-    property var drafts: ({})
+    // The session whose draft is in the input, and whether the input is being
+    // set from the draft, which is no edit.
     property string shownDraftKey: ""
+    property bool loadingDraft: false
+    // The send of this panel that is not answered yet (ChatDrafts.send).
+    property int sendToken: 0
+    // The draft changed under the panel; the card of the feed takes its part.
+    signal draftLoaded
 
     function draftKey(ref) {
         return ref ? String(ref.agent) + "\n" + String(ref.id) : "";
     }
 
-    // The input gets the draft of the session that is shown now; the text it
-    // had goes to the draft of the session before.
+    // The input gets the draft of the session that is shown now; the draft of
+    // the session before has every edit already.
     function switchDraft() {
         const key = draftKey(session);
         if (key === shownDraftKey) {
             return;
         }
-        if (shownDraftKey !== "") {
-            if (input.text !== "") {
-                drafts[shownDraftKey] = input.text;
-            } else {
-                delete drafts[shownDraftKey];
+        shownDraftKey = key;
+        loadDraft();
+        ChatDrafts.flush();
+    }
+
+    function loadDraft() {
+        const text = ChatDrafts.text(shownDraftKey);
+        images = ChatDrafts.images(shownDraftKey);
+        if (input.text !== text) {
+            loadingDraft = true;
+            input.text = text;
+            input.cursorPosition = input.length;
+            loadingDraft = false;
+        }
+    }
+
+    Connections {
+        target: ChatDrafts
+
+        // Another panel of the session, the answer of the store, a send.
+        function onChanged(key, source) {
+            if (key === root.shownDraftKey && source !== root) {
+                root.loadDraft();
+                root.draftLoaded();
             }
         }
-        shownDraftKey = key;
-        input.text = key !== "" && drafts[key] !== undefined ? drafts[key] : "";
-        input.cursorPosition = input.length;
+
+        function onSendFinished(token, error) {
+            if (token !== root.sendToken) {
+                return;
+            }
+            root.sending = false;
+            if (error) {
+                root.actionError = "Not sent: " + root.errorText(error);
+            }
+        }
+    }
+
+    onUnloadingChanged: if (unloading) {
+        ChatDrafts.flush();
     }
 
     onSessionChanged: {
@@ -352,12 +393,11 @@ FocusScope {
         noChat = false;
         actionError = "";
         sending = false;
+        sendToken = 0;
         // The commands are the session's own.
         slashCommands = [];
         slashBegun = false;
         slashAsked++;
-        // The pictures were pasted for this session, not for the next one.
-        images = [];
         if (model !== null) {
             model.destroy();
         }
@@ -398,10 +438,8 @@ FocusScope {
         }
         sending = true;
         actionError = "";
-        const model = chat;
         const ref = openedRef;
         const sentImages = images;
-        const sentKey = shownDraftKey;
         const args = {
             "session": ref.id
         };
@@ -415,32 +453,7 @@ FocusScope {
                         "data": image.data
                     }));
         }
-        Roost.commands.run(ref.agent + ".chat.send", args, error => {
-            if (chat !== model) {
-                // The session was left (and may be shown again, with its
-                // draft back in the field): the text that went leaves the
-                // field when it is there, else the draft of its session.
-                if (!error) {
-                    if (sentKey === shownDraftKey && input.text === text) {
-                        input.clear();
-                    } else if (drafts[sentKey] === text) {
-                        delete drafts[sentKey];
-                    }
-                }
-                return;
-            }
-            sending = false;
-            if (error) {
-                actionError = "Not sent: " + errorText(error);
-            } else {
-                // The thumbnails that went, whatever the text is now; a picture
-                // pasted while the send was on stays.
-                images = images.filter(image => sentImages.indexOf(image) < 0);
-                if (input.text === text) {
-                    input.clear();
-                }
-            }
-        });
+        sendToken = ChatDrafts.send(ref, shownDraftKey, args, text, sentImages);
     }
 
     function mebibytes(bytes) {
@@ -463,12 +476,12 @@ FocusScope {
             actionError = "Image not added: a message takes up to " + maxImages + " images and " + mebibytes(maxImagesBytes) + " together. Remove one or send first.";
         } else {
             actionError = "";
-            images = images.concat([image]);
+            ChatDrafts.setImages(shownDraftKey, images.concat([image]));
         }
     }
 
     function removeImage(index) {
-        images = images.filter((image, at) => at !== index);
+        ChatDrafts.setImages(shownDraftKey, images.filter((image, at) => at !== index));
         input.forceActiveFocus();
     }
 
@@ -1458,6 +1471,16 @@ FocusScope {
                         busy: root.answeringDialog
                         error: root.dialogError
                         onAnswered: (dialog, answer) => root.answerDialog(dialog, answer)
+                        kept: () => ChatDrafts.card(root.shownDraftKey)
+                        onDrafted: state => ChatDrafts.setCard(root.shownDraftKey, state)
+
+                        Connections {
+                            target: root
+
+                            function onDraftLoaded() {
+                                dialogCard.restore();
+                            }
+                        }
                         onDialogIdChanged: {
                             // The card takes the keyboard only from a chat that
                             // had it: no focus stealing.
@@ -2815,7 +2838,12 @@ FocusScope {
                             // The frame is the field's.
                             background: null
 
-                            onTextChanged: root.slashEdited()
+                            onTextChanged: {
+                                if (!root.loadingDraft && root.shownDraftKey !== "") {
+                                    ChatDrafts.setText(root.shownDraftKey, text, root);
+                                }
+                                root.slashEdited();
+                            }
 
                             // Tab leaves the field (a TextArea would type a tab);
                             // with a command chosen in the list it takes it.

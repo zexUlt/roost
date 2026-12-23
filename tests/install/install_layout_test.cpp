@@ -286,6 +286,8 @@ private:
             plugins + "/chat/qml/AdapterDownload.js",
             plugins + "/chat/qml/ChatCodeBlocks.qml",
             plugins + "/chat/qml/ChatDialogCard.qml",
+            plugins + "/chat/qml/ChatDrafts.qml",
+            plugins + "/chat/qml/qmldir",
             plugins + "/chat/qml/ChatMarkdownText.qml",
             plugins + "/chat/qml/ChatPanel.qml",
             plugins + "/chat/qml/ChatSettings.qml",

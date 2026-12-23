@@ -90,6 +90,42 @@ FocusScope {
     // `dialog` is the id the card showed when the person chose.
     signal answered(string dialog, var answer)
 
+    // The unsent answer: `drafted` tells each edit of the person, `kept` gives
+    // back what was told last, which restore() puts on a card with no edit.
+    property var kept: () => null
+    property bool touched: false
+    signal drafted(var state)
+
+    // The dialog the answer is for: an id alone may come again after a new
+    // start of the adapter.
+    function signature() {
+        return JSON.stringify([dialogId, kind, dialog.summary ?? "", dialog.questions ?? []]);
+    }
+
+    function draft() {
+        touched = true;
+        drafted({
+            "dialog": signature(),
+            "picked": picked,
+            "otherText": otherText,
+            "otherOn": otherOn,
+            "message": message.text,
+            "shown": shown
+        });
+    }
+
+    function restore() {
+        const state = dialogId !== "" && !touched ? kept() : null;
+        if (!state || state.dialog !== signature()) {
+            return;
+        }
+        picked = state.picked ?? {};
+        otherText = state.otherText ?? {};
+        otherOn = state.otherOn ?? {};
+        message.text = state.message ?? "";
+        shown = state.shown ?? 0;
+    }
+
     visible: kind !== ""
     activeFocusOnTab: true
     implicitHeight: visible ? card.height : 0
@@ -110,6 +146,8 @@ FocusScope {
         otherOn = {};
         shown = 0;
         message.text = "";
+        touched = false;
+        restore();
         guarded = shownId !== "" && dialogId !== "";
         shownId = dialogId;
         if (guarded) {
@@ -158,6 +196,7 @@ FocusScope {
         if (tabbed && on && !questions[index].multiSelect) {
             advanceFrom(index);
         }
+        draft();
     }
 
     function setOther(index, on) {
@@ -169,6 +208,7 @@ FocusScope {
             cleared[index] = [];
             picked = cleared;
         }
+        draft();
     }
 
     function choose(choice) {
@@ -484,6 +524,7 @@ FocusScope {
                             const next = Object.assign({}, root.otherText);
                             next[questionBlock.index] = text;
                             root.otherText = next;
+                            root.draft();
                         }
                     }
                 }
@@ -495,6 +536,7 @@ FocusScope {
                 objectName: "chatDialogMessage"
                 Layout.fillWidth: true
                 visible: root.kind !== "question"
+                onTextEdited: root.draft()
                 placeholderText: root.kind === "plan" ? "Message to Claude when you keep planning (optional)" : "Message to Claude when you deny (optional)"
                 Accessible.name: placeholderText
             }

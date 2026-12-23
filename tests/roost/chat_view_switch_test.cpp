@@ -6,13 +6,17 @@
 // `claude` behind a fake `claude` has none, so its sessions stay in the
 // terminal. Every warning fails a case.
 
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
+#include <QImage>
 #include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QQmlExpression>
 #include <QQmlExtensionPlugin>
 #include <QSaveFile>
 #include <QSignalSpy>
@@ -154,7 +158,10 @@ private:
              QJsonObject{{"fixchat", QJsonObject{{"result", sessions}}}}}};
         const QJsonObject chat{
             {"open", QJsonObject{{"result", Blocked()}}},
-            {"close", QJsonObject{{"result", QJsonValue::Null}}}};
+            {"close", QJsonObject{{"result", QJsonValue::Null}}},
+            {"send",
+             QJsonObject{{"result", QJsonValue::Null},
+                         {"holdUntilFile", Dir_->filePath("release-send")}}}};
         QFile keymap(Dir_->filePath("config/keymap.json"));
         return QDir().mkpath(Dir_->filePath("config")) &&
                Save(directory.filePath("plugin.json"), manifest) &&
@@ -305,7 +312,248 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(Chat() != nullptr, TIMEOUT_MS);
     }
 
+    // The key of ChatPanel.draftKey.
+    static QString DraftKey(const QString& id) { return "fixchat\n" + id; }
+
+    static QQuickItem* InputOf(QQuickItem* chat) {
+        return chat == nullptr ? nullptr
+                               : chat->findChild<QQuickItem*>("chatInput");
+    }
+    static QString TextOf(QQuickItem* chat) {
+        QQuickItem* input = InputOf(chat);
+        return input == nullptr ? QString()
+                                : input->property("text").toString();
+    }
+    // Puts the text into the field of the chat, as typing does.
+    static void Enter(QQuickItem* chat, const QString& text) {
+        QVERIFY(InputOf(chat) != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(InputOf(chat), "insert",
+                                          Q_ARG(int, 0), Q_ARG(QString, text)));
+    }
+    static int ImagesOf(QQuickItem* chat) {
+        QVariant images = chat->property("images");
+        if (images.metaType() == QMetaType::fromType<QJSValue>()) {
+            images = images.value<QJSValue>().toVariant();
+        }
+        return static_cast<int>(images.toList().size());
+    }
+    static void PasteImage(QQuickItem* chat) {
+        QImage picture(8, 8, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(picture);
+        QVERIFY(QMetaObject::invokeMethod(chat, "pasteImage"));
+        QTRY_COMPARE_WITH_TIMEOUT(ImagesOf(chat), 1, TIMEOUT_MS);
+    }
+
+    // The drafts of the document of the plugin chat, as roostd keeps them.
+    QJsonObject StoredDrafts() {
+        const QFuture<rpc::Result> run = Api_->Store().Get("chat");
+        if (!QTest::qWaitFor([&] { return run.isFinished(); }, TIMEOUT_MS) ||
+            !run.result()) {
+            return {};
+        }
+        return run.result()
+            ->toObject()
+            .value("document")
+            .toObject()
+            .value("drafts")
+            .toObject();
+    }
+    QString StoredText(const QString& id) {
+        return StoredDrafts()
+            .value(DraftKey(id))
+            .toObject()
+            .value("text")
+            .toString();
+    }
+
+    // The setting off, session ONE, the chat of it by the command.
+    void OpenTheChatOfOne() {
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+    }
+
 private slots:
+    void TheDraftOutlivesThePanelThatGoesWithTheView() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        Enter(Chat(), "kept");
+        PasteImage(Chat());
+        QPointer<QQuickItem> before = Chat();
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(Chat()), QString("kept"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ImagesOf(Chat()), 1, TIMEOUT_MS);
+    }
+
+    void TheDraftOutlivesThePanelThatGoesWithTheSession() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        Enter(Chat(), "of one");
+        PasteImage(Chat());
+        QPointer<QQuickItem> before = Chat();
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(TWO), TIMEOUT_MS);
+        QCOMPARE(TextOf(Chat()), QString());
+        QCOMPARE(ImagesOf(Chat()), 0);
+        OpenTheChatOfOne();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(Chat()), QString("of one"),
+                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(ImagesOf(Chat()), 1, TIMEOUT_MS);
+    }
+
+    // The window closes right after the last edit, before the delay of the
+    // write is over.
+    void TheTextOutlivesTheWindow() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        Enter(Chat(), "after a restart");
+        CloseWindow();
+        OpenWindow();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(Chat()), QString("after a restart"),
+                                  TIMEOUT_MS);
+    }
+
+    // roostd goes and comes back under a chat that stays: the pictures stay,
+    // and what it did not get is written to it.
+    void TheDraftOutlivesTheConnection() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        PasteImage(Chat());
+        Enter(Chat(), "offline");
+        StopDaemon();
+        QTRY_VERIFY_WITH_TIMEOUT(!Api_->IsConnected(), TIMEOUT_MS);
+        QVERIFY(StartDaemon());
+        QTRY_VERIFY_WITH_TIMEOUT(Api_->IsConnected(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(StoredText(ONE), QString("offline"),
+                                  TIMEOUT_MS);
+        QCOMPARE(TextOf(Chat()), QString("offline"));
+        QCOMPARE(ImagesOf(Chat()), 1);
+    }
+
+    // The answer of the store is delivered after the person has typed: it does
+    // not take the text back. The other draft of the same answer says that it
+    // has arrived.
+    void ALateAnswerOfTheStoreDoesNotOverwriteWhatWasTyped() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        const QFuture<rpc::Result> patch = Api_->Store().Patch(
+            "chat",
+            QJsonObject{
+                {"drafts",
+                 QJsonObject{
+                     {DraftKey(ONE), QJsonObject{{"text", "stored"}}},
+                     {DraftKey(TWO), QJsonObject{{"text", "stored two"}}}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(patch.isFinished(), TIMEOUT_MS);
+        QVERIFY(patch.result().has_value());
+        QCOMPARE(StoredText(ONE), QString("stored"));
+        QQmlExpression read(qmlContext(Chat()), Chat(), "ChatDrafts.read()");
+        read.evaluate();
+        QVERIFY2(!read.hasError(), qPrintable(read.error().toString()));
+        Enter(Chat(), "typed");
+        QQmlExpression other(qmlContext(Chat()), Chat(),
+                             "ChatDrafts.text(\"fixchat\\nfc-2\")");
+        QTRY_COMPARE_WITH_TIMEOUT(other.evaluate().toString(),
+                                  QString("stored two"), TIMEOUT_MS);
+        QCOMPARE(TextOf(Chat()), QString("typed"));
+        QTRY_COMPARE_WITH_TIMEOUT(StoredText(ONE), QString("typed"),
+                                  TIMEOUT_MS);
+    }
+
+    // The panel is gone when the send is answered: the sent draft goes, from
+    // the field and from the document.
+    void ASendAnsweredAfterThePanelIsGoneClearsTheDraft() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        Enter(Chat(), "to send");
+        QTRY_COMPARE_WITH_TIMEOUT(StoredText(ONE), QString("to send"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->property("canSend").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(QMetaObject::invokeMethod(Chat(), "send"));
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send"), 1, TIMEOUT_MS);
+        QPointer<QQuickItem> before = Chat();
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(before.isNull(), TIMEOUT_MS);
+        QFile release(Dir_->filePath("release-send"));
+        QVERIFY(release.open(QIODevice::WriteOnly));
+        release.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!StoredDrafts().contains(DraftKey(ONE)),
+                                 TIMEOUT_MS);
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QCOMPARE(TextOf(Chat()), QString());
+    }
+
+    void TheDraftOfASessionThatIsGoneIsRemoved() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenTheChatOfOne();
+        Enter(Chat(), "of a deleted session");
+        QTRY_COMPARE_WITH_TIMEOUT(StoredText(ONE),
+                                  QString("of a deleted session"), TIMEOUT_MS);
+        Api_->Bus().Publish("session.removed",
+                            QJsonObject{{"agent", "fixchat"}, {"id", ONE}});
+        QTRY_VERIFY_WITH_TIMEOUT(!StoredDrafts().contains(DraftKey(ONE)),
+                                 TIMEOUT_MS);
+    }
+
+    // Two panels of one session show one draft: an edit in one is not undone
+    // by the other.
+    void TwoPanelsOfASessionShareTheDraft() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        FocusSlot("list");
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow("chat.view-2", ONE), TIMEOUT_MS);
+        Toggle();
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QQuickItem* side = PanelByInstance("chat.view-2");
+        Enter(Chat(), "slot");
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(side), QString("slot"), TIMEOUT_MS);
+        Enter(side, "side ");
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf(Chat()), QString("side slot"),
+                                  TIMEOUT_MS);
+    }
+
     // The window reads its own config and socket from the environment: the
     // case's directory, never the user's.
     void init() {
