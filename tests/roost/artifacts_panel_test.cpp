@@ -10,6 +10,7 @@
 // in ms, size, kind: "plan" only for a plan}]}. The files are in a temporary
 // directory, which is the cwd of the sessions. Every warning fails a case.
 
+#include <QAbstractTextDocumentLayout>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -40,6 +41,7 @@
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextLayout>
 
 #include <memory>
 #include <optional>
@@ -200,6 +202,78 @@ public:
 public slots:
     void Opened(const QUrl& url) { Urls.append(url.toLocalFile()); }
 };
+
+// What a click on a link would hand to the system, by the handlers of these
+// schemes: nothing is opened for real.
+class LinkSink : public QObject {
+    Q_OBJECT
+
+public:
+    QStringList Urls;
+    static constexpr const char* SCHEMES[] = {
+        "file", "http", "https", "mailto", "smb", "vscode", "javascript"};
+
+    LinkSink() {
+        for (const char* scheme : SCHEMES) {
+            QDesktopServices::setUrlHandler(scheme, this, "Opened");
+        }
+    }
+    ~LinkSink() override {
+        for (const char* scheme : SCHEMES) {
+            QDesktopServices::unsetUrlHandler(scheme);
+        }
+    }
+
+public slots:
+    void Opened(const QUrl& url) {
+        Urls.append(url.isLocalFile() ? url.toLocalFile() : url.toString());
+    }
+};
+
+// Words enough for the document to scroll.
+QByteArray LongReport() {
+    QByteArray text = "# Report\n\n";
+    for (int i = 0; i < 60; ++i) {
+        text += "Paragraph number " + QByteArray::number(i) + ".\n\n";
+    }
+    return text;
+}
+
+// A table that no column holds: six columns of pictures at 30% each.
+QByteArray WideTable() {
+    QByteArray head = "|";
+    QByteArray rule = "|";
+    QByteArray row = "|";
+    for (int i = 0; i < 6; ++i) {
+        head += " Run " + QByteArray::number(i) + " |";
+        rule += "---|";
+        row += " ![run](chart.png) |";
+    }
+    return head + " Where |\n" + rule + "---|\n" + row +
+           " [far](https://example.com/far) |\n";
+}
+
+// Two pictures beside a text: they share the column.
+const QByteArray PICTURE_TABLE =
+    "| Before | After | Where |\n|---|---|---|\n"
+    "| ![before](chart.png) | ![after](chart.png) | the nightly job |\n";
+
+// The neighbours that a viewer keeps apart, the report of the mockup with the
+// rest of the cases.
+const QByteArray NEIGHBOURS =
+    "## What takes the time\n\n"
+    "- Attachments are packed again on every run.\n"
+    "    - nested: every file, changed or not\n"
+    "        1. and every archive\n"
+    "- `archive.cpp` compresses in one thread.\n\n"
+    "| Run | Time | Size |\n|---|---|---|\n| 2 Dec | 4 min | 1.1 GB |\n"
+    "| 9 Dec | 6 min | 1.3 GB |\n\n"
+    "After the table.\n\n"
+    "- the item before a picture\n\n"
+    "![Time of a run](chart.png)\n\n"
+    "![A chart that is not there](http://example.com/chart.png)\n\n"
+    "```sh\nnotes backup --dry-run\n```\n\n"
+    "- the item after the code\n";
 
 // The key of artifacts.filter: Cmd+F on macOS (Qt: Control), Ctrl+Shift+F
 // elsewhere.
@@ -508,6 +582,45 @@ private:
             }
         }
         return names;
+    }
+
+    // The block of the document whose text has `text`.
+    QTextBlock BlockOf(const QString& text) {
+        QTextDocument* document = Document();
+        for (QTextBlock block = document == nullptr ? QTextBlock()
+                                                    : document->begin();
+             block.isValid(); block = block.next()) {
+            if (block.text().contains(text)) {
+                return block;
+            }
+        }
+        return {};
+    }
+
+    // The room between the lines of two blocks of the document.
+    double Gap(const QString& above, const QString& below) {
+        const QTextBlock first = BlockOf(above);
+        const QTextBlock second = BlockOf(below);
+        if (!first.isValid() || !second.isValid()) {
+            return -1;
+        }
+        auto* layout = Document()->documentLayout();
+        return layout->blockBoundingRect(second).top() -
+               layout->blockBoundingRect(first).bottom();
+    }
+
+    // Where the text of the block starts, from the left of the document.
+    double LeftOf(const QString& text) {
+        const QTextBlock block = BlockOf(text);
+        return block.isValid() && block.layout()->lineCount() > 0
+                   ? block.layout()->lineAt(0).x() +
+                         block.layout()->position().x()
+                   : -1;
+    }
+
+    void SelectText(int from, int to) {
+        QMetaObject::invokeMethod(In("artifactsMarkdown"), "select",
+                                  Q_ARG(int, from), Q_ARG(int, to));
     }
 
     // A value as the QML of the panel sees it.
@@ -904,6 +1017,7 @@ private slots:
                                       Q_ARG(QVariant, link));
             return url.toString();
         };
+        QVERIFY(WriteFile(Work("notes/a.md"), "a\n"));
         QCOMPARE(
             resolve("notes/a.md"),
             QUrl::fromLocalFile(Canonical(Work()) + "/notes/a.md").toString());
@@ -1757,6 +1871,294 @@ private slots:
         shot("7-least-tab-focus");
     }
 
+    // An agent writes the document: a link opens a web page, a mail or a file
+    // that the panel shows itself, never a program.
+    void ALinkOpensOnlyWhatTheViewerMayOpen() {
+        QVERIFY(WriteFile(Work("notes.md"), "n\n"));
+        QVERIFY(WriteFile(Work("sub/keep.txt"), "k\n"));
+        QVERIFY(SavePicture(Work("pic.png"), 8, 8));
+        QVERIFY(WriteFile(Work("run.command"), "#!/bin/sh\n"));
+        QVERIFY(WriteFile(Work("page.html"), "<p>x</p>\n"));
+        QVERIFY(WriteFile(Work("X.app/Contents/Info.plist"), "x\n"));
+        QVERIFY(QDir().mkpath(Work("folder.md")));
+        QVERIFY(QFile::link(Work("run.command"), Work("trick.md")));
+        QVERIFY(QFile::link(Work("notes.md"), Work("alias.md")));
+        ShowMarkdown("x\n");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        LinkSink sink;
+        QQuickItem* const text = In("artifactsMarkdown");
+        const auto click = [&](const QString& link) {
+            sink.Urls.clear();
+            QMetaObject::invokeMethod(text, "linkActivated",
+                                      Q_ARG(QString, link));
+            // The handler is called before openUrlExternally returns.
+            return sink.Urls.join(' ');
+        };
+        const QStringList refused{
+            QUrl::fromLocalFile(Work("X.app")).toString(),
+            QUrl::fromLocalFile(Work("notes.md")).toString(),
+            "smb://host/share",
+            "vscode://file/etc/hosts",
+            "javascript:alert(1)",
+            "//host/notes.md",
+            Work("notes.md"),
+            "run.command",
+            "setup%2Ecommand",
+            "run%2Ecommand",
+            "run.command?.md",
+            "run.command#.md",
+            "run.command.",
+            "run.command%20",
+            "RUN.COMMAND",
+            "trick.md",
+            "X.app",
+            "page.html",
+            "folder.md",
+            "missing.md",
+            "#anchor"};
+        for (const QString& link : refused) {
+            QCOMPARE(link + " -> " + click(link), link + " -> ");
+        }
+        const QString notes = Canonical(Work("notes.md"));
+        const std::pair<QString, QString> opened[] = {
+            {"notes.md", notes},
+            {"notes%2Emd#part", notes},
+            {"notes.md?x=1", notes},
+            {"sub/../notes.md", notes},
+            {"alias.md", notes},
+            {"sub/keep.txt", Canonical(Work("sub/keep.txt"))},
+            {"pic.png", Canonical(Work("pic.png"))},
+            {"https://example.com/x", "https://example.com/x"},
+            {"http://example.com/x", "http://example.com/x"},
+            {"mailto:a@example.com", "mailto:a@example.com"}};
+        for (const auto& [link, url] : opened) {
+            QCOMPARE(link + " -> " + click(link), link + " -> " + url);
+        }
+    }
+
+    // A table keeps its distance, the indent of a list is that of the mockup.
+    void TheNeighboursOfADocumentDoNotTouch() {
+        ShowMarkdown(NEIGHBOURS);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Gap("compresses", "Run") >= 0, TIMEOUT_MS);
+        // Between lines of text: the margin of the table and the padding of a
+        // cell; 5 without the margin.
+        QTRY_VERIFY_WITH_TIMEOUT(Gap("compresses", "Run") >= 10, TIMEOUT_MS);
+        QVERIFY2(Gap("1.3 GB", "After the table") >= 10,
+                 qPrintable(QString::number(Gap("1.3 GB", "After the table"))));
+        QVERIFY(Gap("After the table", "the item before") >= 4);
+    }
+
+    void AListIsIndentedByTheScaleOfTheWindow() {
+        ShowMarkdown(NEIGHBOURS);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const int indent = Panel()->property("listIndent").isValid()
+                               ? Panel()->property("listIndent").toInt()
+                               : 20;
+        QVERIFY(indent % 4 == 0 && indent >= 16 && indent <= 24);
+        QTRY_VERIFY_WITH_TIMEOUT(LeftOf("Attachments") >= 0, TIMEOUT_MS);
+        const double margin = LeftOf("After the table");
+        QTRY_COMPARE_WITH_TIMEOUT(LeftOf("Attachments") - margin,
+                                  double(indent), TIMEOUT_MS);
+        QCOMPARE(LeftOf("nested:") - margin, double(2 * indent));
+        QCOMPARE(LeftOf("and every archive") - margin, double(3 * indent));
+    }
+
+    // What is wider than the column is reached sideways, and its links are
+    // clicked there; an ordinary document does not move sideways.
+    void WhatIsWiderThanTheColumnIsReachedSideways() {
+        ShowMarkdown(DOCUMENT + "\n- in a list ![p](chart.png)\n");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QQuickItem* const view = In("artifactsMarkdownView");
+        QQuickItem* const text = In("artifactsMarkdown");
+        QTRY_VERIFY_WITH_TIMEOUT(text->property("contentHeight").toReal() > 300,
+                                 TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(view->property("contentWidth").toReal(), view->width());
+        QVERIFY(!Shown("artifactsMarkdownSidewaysBar"));
+
+        QVERIFY(WriteFile(Work("doc.md"), PICTURE_TABLE));
+        Publish(Files({Entry(Work("doc.md"),
+                             QDateTime::currentMSecsSinceEpoch() + 500)}));
+        QTRY_VERIFY_WITH_TIMEOUT(BlockOf("the nightly job").isValid(),
+                                 TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(view->property("contentWidth").toReal(), view->width());
+        // The text beside the pictures is not broken into letters.
+        QCOMPARE(
+            BlockOf("the nightly job").layout()->lineAt(0).textLength() > 4,
+            true);
+
+        QVERIFY(WriteFile(Work("doc.md"), WideTable()));
+        Publish(Files({Entry(Work("doc.md"),
+                             QDateTime::currentMSecsSinceEpoch() + 1000)}));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("contentWidth").toReal() > view->width() + 100,
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsMarkdownSidewaysBar"),
+                                 TIMEOUT_MS);
+        // The end of the table is inside the content.
+        QVERIFY(view->property("contentWidth").toReal() >=
+                text->x() + Document()->size().width());
+        // The link of the last cell, scrolled into view, takes a click.
+        const QTextBlock cell = BlockOf("far");
+        QVERIFY(cell.isValid());
+        QRectF place;
+        QVERIFY(QMetaObject::invokeMethod(text, "positionToRectangle",
+                                          Q_RETURN_ARG(QRectF, place),
+                                          Q_ARG(int, cell.position() + 1)));
+        QVERIFY(place.x() > view->width());
+        view->setProperty("contentX", view->property("contentWidth").toReal() -
+                                          view->width());
+        NextFrame();
+        LinkSink sink;
+        QTest::mouseClick(
+            Window(), Qt::LeftButton, Qt::NoModifier,
+            text->mapToScene(place.center() + QPointF(3, 0)).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            sink.Urls, QStringList{"https://example.com/far"}, TIMEOUT_MS);
+    }
+
+    // An agent goes on writing its report while it is read.
+    void AFileWrittenAgainKeepsThePlaceAndTheSelection() {
+        QVERIFY(WriteFile(Work("other.md"), LongReport()));
+        ShowMarkdown(LongReport());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Publish(
+            Files({Entry(Work("doc.md"), QDateTime::currentMSecsSinceEpoch()),
+                   Entry(Work("other.md"), 1000)}));
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        QQuickItem* const view = In("artifactsMarkdownView");
+        QQuickItem* const text = In("artifactsMarkdown");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("contentHeight").toReal() > view->height() + 400,
+            TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(BlockOf("number 12.").isValid(), TIMEOUT_MS);
+        const int from = BlockOf("number 12.").position();
+        SelectText(from, from + 19);
+        const QString selected = text->property("selectedText").toString();
+        QCOMPARE(selected, QString("Paragraph number 12"));
+        view->setProperty("contentY", 300.0);
+
+        QVERIFY(WriteFile(Work("doc.md"), LongReport() + "The new end.\n"));
+        Publish(Files(
+            {Entry(Work("doc.md"), QDateTime::currentMSecsSinceEpoch() + 1000),
+             Entry(Work("other.md"), 1000)}));
+        QTRY_VERIFY_WITH_TIMEOUT(BlockOf("The new end.").isValid(), TIMEOUT_MS);
+        QCOMPARE(view->property("contentY").toReal(), 300.0);
+        QCOMPARE(text->property("selectedText").toString(), selected);
+        // Another file starts at its top.
+        Choose("other.md");
+        QTRY_COMPARE_WITH_TIMEOUT(view->property("contentY").toReal(), 0.0,
+                                  TIMEOUT_MS);
+    }
+
+    void ACutPictureLeavesItsAltText() {
+        ShowMarkdown(
+            "Before ![Chart of a < b & c](http://example.invalid/x.png) and "
+            "![](shots/missing%20one.png) after.\n");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(Document() != nullptr, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Document()->toPlainText(),
+            QString("Before Chart of a < b & c and missing one.png after."),
+            TIMEOUT_MS);
+        QVERIFY(Pictures().isEmpty());
+        const QColor muted = InQml("Roost.theme.textMuted").value<QColor>();
+        QCOMPARE(FormatOf("Chart of").foreground().color(), muted);
+        QCOMPARE(FormatOf("missing one").foreground().color(), muted);
+    }
+
+    // The theme and the size of the font change under an open document.
+    void TheDocumentFollowsTheThemeAndTheFont() {
+        QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), DARK_THEME));
+        const ScopedEnv themeFile("ROOST_TEST_THEME_FILE",
+                                  Dir_->filePath("dark-theme.json").toUtf8());
+        ShowMarkdown(DOCUMENT);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(FormatOf("setup guide").isAnchor(),
+                                 TIMEOUT_MS);
+        // The code is coloured: no other change of the HTML is on its way.
+        QTRY_COMPARE_WITH_TIMEOUT(FormatOf("then").foreground().color(),
+                                  InQml("Roost.theme.accent").value<QColor>(),
+                                  TIMEOUT_MS);
+        const QColor light = FormatOf("setup guide").foreground().color();
+        QQuickItem* const text = In("artifactsMarkdown");
+        const double height = text->property("contentHeight").toReal();
+        const int from = BlockOf("The last five").position();
+        SelectText(from, from + 13);
+
+        auto* theme = qvariant_cast<QObject*>(InQml("Roost.theme"));
+        QVERIFY(theme != nullptr);
+        static_cast<Theme*>(theme)->follow(
+            QJsonObject{{"theme", "test"}, {"uiFontSize", 24}});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            FormatOf("setup guide").foreground().color() != light, TIMEOUT_MS);
+        QCOMPARE(FormatOf("setup guide").foreground().color(),
+                 InQml("Roost.theme.accent").value<QColor>());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            text->property("contentHeight").toReal() > height, TIMEOUT_MS);
+        QCOMPARE(text->property("selectedText").toString(),
+                 QString("The last five"));
+        QCOMPARE(Document()->indentWidth(),
+                 double(Panel()->property("listIndent").toInt()));
+    }
+
+    // The keyboard is in a selected document whose file goes.
+    void TheKeyboardOfADocumentThatIsGoneStaysInThePanel() {
+        QVERIFY(WriteFile(Work("other.md"), "other\n"));
+        ShowMarkdown("Some words.\n");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        Publish(
+            Files({Entry(Work("doc.md"), now), Entry(Work("other.md"), 1000)}));
+        QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(BlockOf("Some words").isValid(), TIMEOUT_MS);
+        QQuickItem* const text = In("artifactsMarkdown");
+        SelectText(0, 4);
+        QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
+
+        QVERIFY(WriteFile(Work("page.html"), "x"));
+        Publish(Files({Entry(Work("page.html"), 2000)}));
+        QTRY_COMPARE_WITH_TIMEOUT(Kind(), QString("external"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsList"),
+                                  TIMEOUT_MS);
+
+        Publish(Files({Entry(Work("doc.md"), now)}));
+        QTRY_VERIFY_WITH_TIMEOUT(BlockOf("Some words").isValid(), TIMEOUT_MS);
+        SelectText(0, 4);
+        QTRY_VERIFY_WITH_TIMEOUT(text->hasActiveFocus(), TIMEOUT_MS);
+        Publish(Files({}));
+        QTRY_COMPARE_WITH_TIMEOUT(Kind(), QString(), TIMEOUT_MS);
+        const auto inPanel = [this] {
+            for (QQuickItem* item = Window()->activeFocusItem();
+                 item != nullptr; item = item->parentItem()) {
+                if (item == Panel()) {
+                    return item->isVisible();
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(inPanel(), TIMEOUT_MS);
+        QVERIFY(Window()->activeFocusItem()->isVisible());
+    }
+
     // The colours and fonts of a Markdown file are those of the theme.
     void AMarkdownFileIsDrawnInTheTheme_data() {
         QTest::addColumn<bool>("dark");
@@ -1972,6 +2374,105 @@ QtObject {
                           Panel()->property("minimumWidth").toReal())) +
             1;
         shot("least", least, 900);
+        const auto show = [&](const QByteArray& content, const QString& step) {
+            static qint64 later = 1000;
+            later += 1000;
+            QVERIFY(WriteFile(Work("doc.md"), content));
+            Publish(Files({Entry(
+                Work("doc.md"), QDateTime::currentMSecsSinceEpoch() + later)}));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                BlockOf(step == "wide-table" ? "far" : "the item after")
+                    .isValid(),
+                TIMEOUT_MS);
+            Window()->resize(1280, 900);
+            QTRY_COMPARE_WITH_TIMEOUT(Window()->contentItem()->width(), 1280.0,
+                                      TIMEOUT_MS);
+            NextFrame();
+            NextFrame();
+            QVERIFY(SaveSnapshot(
+                Window(),
+                QString::fromLatin1(QTest::currentDataTag()) + "-" + step));
+        };
+        show(NEIGHBOURS, "neighbours");
+        show(WideTable() +
+                 "\n```sh\nnotes backup --dry-run --from /a/very/long/"
+                 "path/that/goes/on/and/on --to "
+                 "/another/very/long/path/that/goes/"
+                 "on\n```\n",
+             "wide-table");
+        show(PICTURE_TABLE + "\nthe item after\n", "picture-table");
+    }
+
+    // The sessions, the chat and Files side by side in a window of 1280.
+    void PicturesOfThreePanels_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+    void PicturesOfThreePanels() {
+        if (qEnvironmentVariable("ROOST_TEST_SNAPSHOTS").isEmpty()) {
+            QSKIP("pictures only");
+        }
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QVERIFY(WriteFile(Dir_->filePath("dark-theme.json"), DARK_THEME));
+            QVERIFY(WriteFile(Dir_->filePath("config/settings.json"),
+                              R"({"theme":"test"})"));
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        ShowMarkdown(DOCUMENT);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QJsonObject snapshot{
+            {"rev", 1},
+            {"items",
+             QJsonArray{
+                 QJsonObject{{"id", "m1"},
+                             {"seq", 1},
+                             {"kind", "user"},
+                             {"text", "Backups keep failing. Find out why."}},
+                 QJsonObject{{"id", "m2"},
+                             {"seq", 2},
+                             {"kind", "assistant"},
+                             {"text",
+                              "Nobody starts them. The numbers are in "
+                              "`doc.md`.\n\n- one\n- two\n"}}}},
+            {"more", false},
+            {"status", QJsonObject{{"state", "idle"}}},
+            {"runtime", QJsonObject{{"state", "ready"}}}};
+        QVERIFY(WriteChatAnswers(
+            PluginDir(), {{"open", QJsonObject{{"result", snapshot}}},
+                          {"columns", QJsonObject{{"result", QJsonValue()}}}}));
+        Layout layout = MakeLayout(false, 260);
+        LayoutNode chat;
+        chat.Instance = "chat";
+        chat.Panel = "chat.view";
+        chat.Links.insert(
+            "session", {.From = "list", .Output = "selected", .Problem = {}});
+        layout.Root.Children.insert(layout.Root.Children.begin() + 1,
+                                    std::move(chat));
+        layout.Root.Sizes = {LayoutSize::Px(260), LayoutSize::Px(440),
+                             LayoutSize::Rest()};
+        Window()->resize(1280, 800);
+        Shell_->SetLayout(layout);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat") != nullptr &&
+                                     Panel() != nullptr &&
+                                     Panel()->property("loaded").toBool(),
+                                 TIMEOUT_MS);
+        if (Panel()->property("selected").isNull()) {
+            Choose("doc.md");
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(ItemsNamed("artifactsCodeBackground").size(),
+                                  2, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!ItemsNamed("chatRowText").isEmpty(),
+                                 TIMEOUT_MS);
+        NextFrame();
+        NextFrame();
+        QVERIFY(SaveSnapshot(Window(),
+                             QString("three-") + QTest::currentDataTag()));
     }
 
     // Pictures of the panel in ROOST_TEST_SNAPSHOTS, for a person to look at;

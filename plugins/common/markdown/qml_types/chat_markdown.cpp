@@ -6,16 +6,20 @@
 #include <QFontMetricsF>
 #include <QQuickTextDocument>
 #include <QRectF>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextFragment>
 #include <QTextLayout>
 #include <QTextLength>
+#include <QTextList>
+#include <QTextTable>
 #include <QUrl>
 
 #include "common/markdown/qml_types/chat_quote.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -24,8 +28,11 @@ namespace roost::chat {
 
 namespace {
 
-// The address of a picture that lies beside the file, or an empty one: only a
-// relative address of a regular file, so that nothing is fetched.
+// The address of a local picture, or an empty one: only a relative address of
+// a regular file, so that nothing is fetched. It is resolved from the folder of
+// the document and may lie in any folder (`../images/x.png` of a report is
+// legitimate, and no data leaves the machine); an absolute path and any scheme
+// are cut.
 QUrl localPicture(const QString& name, const QString& baseDir) {
     const QUrl url(name);
     if (baseDir.isEmpty() || !url.scheme().isEmpty() ||
@@ -86,6 +93,23 @@ void styleHeadings(QTextDocument& document, const QVariantMap& options,
     }
 }
 
+// The reader of Qt drops a picture with no alt text at all: the viewer puts
+// this one in, and takes it out again (also from code that reads `![](`).
+const QChar NO_ALT(0xE000);
+
+// What stands for a picture that is cut: its alt text, else the name of the
+// file.
+QString pictureText(const QTextImageFormat& image) {
+    const QString alt =
+        image.stringProperty(QTextFormat::ImageAltText).remove(NO_ALT);
+    if (!alt.isEmpty()) {
+        return alt;
+    }
+    const QUrl url(image.name());
+    const QString name = url.scheme() == "data" ? QString() : url.fileName();
+    return name.isEmpty() ? QStringLiteral("picture") : name;
+}
+
 }  // namespace
 
 ChatMarkdown::ChatMarkdown(QObject* parent) : QObject(parent) {
@@ -99,15 +123,33 @@ QString ChatMarkdown::quote(QQuickTextDocument* document, int start,
                    start, end);
 }
 
+void ChatMarkdown::setIndentWidth(QQuickTextDocument* document,
+                                  qreal width) const {
+    if (document != nullptr) {
+        document->textDocument()->setIndentWidth(width);
+    }
+}
+
 QString ChatMarkdown::html(const QString& markdown, const QFont& font,
                            const QFont& codeFont, const QVariantMap& colors,
                            qreal padding, qreal labelHeight,
                            const QVariantMap& options) {
     QTextDocument document;
     document.setDefaultFont(font);
-    document.setMarkdown(markdown, QTextDocument::MarkdownFeatures(
-                                       QTextDocument::MarkdownDialectGitHub) |
-                                       QTextDocument::MarkdownNoHTML);
+    QString source = markdown;
+    if (!options.isEmpty()) {
+        static const QRegularExpression EMPTY_ALT(R"(!\[\](?=[(\[]))");
+        source.replace(EMPTY_ALT, QString("![") + NO_ALT + ']');
+    }
+    document.setMarkdown(source, QTextDocument::MarkdownFeatures(
+                                     QTextDocument::MarkdownDialectGitHub) |
+                                     QTextDocument::MarkdownNoHTML);
+    if (!options.isEmpty()) {
+        for (QTextCursor mark = document.find(QString(NO_ALT)); !mark.isNull();
+             mark = document.find(QString(NO_ALT), mark)) {
+            mark.removeSelectedText();
+        }
+    }
     // Back to front, so that a cut does not move the ones before it.
     std::vector<std::pair<int, int>> images;
     std::vector<std::pair<int, int>> codes;
@@ -173,12 +215,49 @@ QString ChatMarkdown::html(const QString& markdown, const QFont& font,
         cursor.setPosition(it->first);
         cursor.setPosition(it->first + it->second, QTextCursor::KeepAnchor);
         if (file.isEmpty()) {
-            cursor.removeSelectedText();
+            if (options.isEmpty()) {
+                cursor.removeSelectedText();
+                continue;
+            }
+            // A new format: nothing of the picture is left in it.
+            QTextCharFormat note;
+            if (image.isAnchor()) {
+                note.setAnchor(true);
+                note.setAnchorHref(image.anchorHref());
+            }
+            note.setForeground(colors.value("muted").value<QColor>());
+            cursor.insertText(pictureText(image), note);
             continue;
         }
         image.setName(file.toString(QUrl::FullyEncoded));
-        image.setMaximumWidth(QTextLength(QTextLength::PercentageLength, 100));
+        int percent = 100;
+        if (!options.isEmpty()) {
+            // The percents are of the width of the document, not of the line:
+            // a picture in a list takes 10% off per level, which holds while
+            // the indent of a level is at most a tenth of the column. Pictures
+            // in a table share the width, or they squeeze the text beside them
+            // to a letter; past three columns the table is wider.
+            if (const QTextTable* table = cursor.currentTable()) {
+                percent = std::max(30, 100 / table->columns());
+            } else if (const QTextList* list = cursor.block().textList()) {
+                percent = std::max(50, 100 - 10 * list->format().indent());
+            }
+        }
+        image.setMaximumWidth(
+            QTextLength(QTextLength::PercentageLength, percent));
         cursor.setCharFormat(image);
+    }
+    // A table has no margin of its own and would lie on its neighbours.
+    const qreal tableMargin = options.value("tableMargin").toReal();
+    if (tableMargin > 0) {
+        for (QTextFrame* frame : document.rootFrame()->childFrames()) {
+            if (auto* table = qobject_cast<QTextTable*>(frame)) {
+                QTextTableFormat format = table->format();
+                format.setTopMargin(tableMargin);
+                format.setBottomMargin(tableMargin);
+                table->setFormat(format);
+            }
+        }
     }
     markCodeBlocks(document);
     reserveCodeChrome(document, padding, labelHeight);

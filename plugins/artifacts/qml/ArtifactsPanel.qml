@@ -111,6 +111,7 @@ FocusScope {
     // the file that is chosen now, else the first. A filter that hides the
     // pick does not forget it.
     function reselect() {
+        const reading = markdown.activeFocus || plain.activeFocus;
         const pick = picks[tab];
         let path = shownFiles.some(file => file.path === pick) ? pick : "";
         if (path === "" && shownFiles.some(file => file.path === selectedPath)) {
@@ -128,6 +129,18 @@ FocusScope {
         applying = false;
         if (matcher === null && path !== "") {
             remember(path);
+        }
+        // The document that had the keyboard is gone with its file.
+        // A hidden item keeps the focus it has: the kind tells what is seen.
+        if (reading && !(markdown.activeFocus && viewerKind === "markdown") && !(plain.activeFocus && viewerKind === "text")) {
+            if (files.length > 0) {
+                fileList.forceActiveFocus();
+            } else {
+                // The list goes with the last file: the panel itself.
+                markdown.focus = false;
+                plain.focus = false;
+                root.forceActiveFocus();
+            }
         }
     }
 
@@ -167,6 +180,8 @@ FocusScope {
     // renders the text of the one before.
     property string viewMarkdown: ""
     property string viewFolder: ""
+    // The file the viewer has been showing.
+    property string viewPath: ""
 
     // The scale of the image on screen: Fit only scales a large picture down.
     property bool fitMode: true
@@ -224,12 +239,14 @@ FocusScope {
             "deleted": Roost.theme.error,
             "inserted": Roost.theme.stateWorking,
             "link": Roost.theme.accent,
-            "heading": Roost.theme.textStrong
+            "heading": Roost.theme.textStrong,
+            "muted": Roost.theme.textMuted
         };
         return ChatMarkdown.html(viewMarkdown, Roost.theme.rowFont, Roost.theme.terminalFont, colors, codePadding, codeLabelHeight, {
             "baseDir": viewFolder,
             "headingFont": Roost.theme.groupFont,
-            "subheadingFont": Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold)
+            "subheadingFont": Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold),
+            "tableMargin": Roost.theme.space
         });
     }
 
@@ -241,13 +258,25 @@ FocusScope {
         return path.slice(0, Math.max(0, path.lastIndexOf("/")));
     }
 
-    // A link of a markdown file: one with a scheme (or an anchor) as it is, a
-    // relative one lies beside the file, as the pictures do (`baseUrl`).
+    // What a click on a link of a markdown file opens, "" for nothing. The
+    // document is written by an agent from data of others, so the scheme is
+    // not its to choose (as in the chat), and a relative link opens only a file
+    // of a kind that the panel shows itself: never a program or a script.
     function linkUrl(link) {
-        if (/^([a-zA-Z][a-zA-Z0-9+.-]*:|#)/.test(link) || selected === null) {
+        if (/^(https?|mailto):/i.test(link)) {
             return link;
         }
-        return fileUrl(directoryOf(selected.path)) + "/" + link;
+        const file = selected === null ? "" : ArtifactFiles.linkedFile(directoryOf(selected.path), link);
+        return file !== "" && kindOf(file) !== "external" ? fileUrl(file) : "";
+    }
+
+    function openLink(link) {
+        const url = linkUrl(link);
+        if (url === "") {
+            console.info("artifacts: a link is not opened: " + link);
+        } else {
+            Qt.openUrlExternally(url);
+        }
     }
 
     // The tab, the header and the key of the folder of a file. The job folder and the
@@ -505,15 +534,24 @@ FocusScope {
     onViewKeyChanged: {
         fitMode = true;
         zoom = 1;
-        viewText = "";
-        viewMarkdown = "";
+        // A file that is written again stays where it is read: the text is
+        // replaced, not emptied first.
+        const path = selected === null ? "" : selected.path;
+        if (path !== viewPath) {
+            viewPath = path;
+            viewText = "";
+            viewMarkdown = "";
+            markdownView.contentX = 0;
+            markdownView.contentY = 0;
+        }
         viewNote = "";
-        markdownView.contentY = 0;
         if (selected === null || (viewerKind !== "text" && viewerKind !== "markdown")) {
             return;
         }
         const read = ArtifactFiles.readText(selected.path, maxTextBytes);
         if (read.error !== "") {
+            viewText = "";
+            viewMarkdown = "";
             viewNote = "The file could not be read: " + read.error;
             return;
         }
@@ -606,6 +644,9 @@ FocusScope {
 
         font: Roost.theme.metaFont
     }
+
+    // The indent of a level of a list in a document: 20 at the usual font.
+    readonly property int listIndent: 4 * Math.round(metrics.height * 1.25 / 4)
 
     // The room of the card of a block of code, as in the chat.
     readonly property int codePadding: 12 * Math.max(1, Math.round(metrics.height / 16))
@@ -1277,10 +1318,27 @@ FocusScope {
                         visible: root.viewerKind === "markdown"
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
-                        contentWidth: width
+                        // Sideways only for what is wider than the column (a
+                        // table, a picture in one).
+                        readonly property bool sideways: markdown.over > 0
+                        contentWidth: sideways ? markdown.x + markdown.width + Roost.theme.panelPadding : width
                         contentHeight: markdown.implicitHeight + 2 * Roost.theme.panelPadding
+                        onSidewaysChanged: if (!sideways) {
+                            contentX = 0;
+                        }
 
                         ScrollBar.vertical: ScrollBar {}
+                        ScrollBar.horizontal: ScrollBar {
+                            objectName: "artifactsMarkdownSidewaysBar"
+                            parent: markdownView.parent
+                            anchors.left: markdownView.left
+                            anchors.right: markdownView.right
+                            anchors.bottom: markdownView.bottom
+                            // Clear of the ring of the panel along its edge.
+                            anchors.bottomMargin: Roost.theme.cursorRingWidth + Roost.theme.spaceSmall
+                            visible: markdownView.visible && markdownView.sideways
+                            policy: ScrollBar.AlwaysOn
+                        }
 
                         TextEdit {
                             id: markdown
@@ -1289,9 +1347,25 @@ FocusScope {
                             // The line is not longer than `readableColumns`
                             // letters, in the middle of a wider viewer.
                             readonly property real most: Math.ceil(Roost.theme.readableColumns * metrics.averageCharacterWidth)
-                            x: Math.max(Roost.theme.panelPadding, Math.round((markdownView.width - width) / 2))
+                            readonly property real column: Math.min(most, markdownView.width - 2 * Roost.theme.panelPadding)
+                            // What is wider than the column lies in the item
+                            // too, or it takes no click: the padding keeps the
+                            // text wrapped at the column.
+                            // Not a binding: `over` changes what it is read
+                            // from.
+                            property real over: 0
+                            function fit() {
+                                const next = contentWidth > column + 1 ? contentWidth - column : 0;
+                                if (Math.abs(next - over) > 0.5) {
+                                    over = next;
+                                }
+                            }
+                            onContentWidthChanged: Qt.callLater(fit)
+                            onColumnChanged: Qt.callLater(fit)
+                            x: Math.max(Roost.theme.panelPadding, Math.round((markdownView.width - column) / 2))
                             y: Roost.theme.panelPadding
-                            width: Math.min(most, markdownView.width - 2 * Roost.theme.panelPadding)
+                            width: column + over
+                            rightPadding: over
                             textFormat: TextEdit.RichText
                             wrapMode: TextEdit.Wrap
                             font: Roost.theme.rowFont
@@ -1309,11 +1383,36 @@ FocusScope {
                             selectedTextColor: Roost.theme.textStrong
                             // `revision` grows when code has been coloured: it
                             // is read so that the binding runs again.
-                            text: root.viewMarkdown === "" ? "" : root.markdownHtml(ChatMarkdown.revision)
-                            onSelectedTextChanged: if (selectedText !== "") {
+                            readonly property string html: root.viewMarkdown === "" ? "" : root.markdownHtml(ChatMarkdown.revision)
+                            // As in the chat: a selection that the new HTML
+                            // still has at the same place is put back, without
+                            // taking the keyboard. So is the place of reading.
+                            property bool restoring: false
+                            function setHtml() {
+                                const from = selectionStart;
+                                const to = selectionEnd;
+                                const selected = selectedText;
+                                const x = markdownView.contentX;
+                                const y = markdownView.contentY;
+                                ChatMarkdown.setIndentWidth(textDocument, root.listIndent);
+                                text = html;
+                                if (selected !== "" && getText(from, to) === selected) {
+                                    restoring = true;
+                                    select(from, to);
+                                    restoring = false;
+                                }
+                                markdownView.contentX = Math.max(0, Math.min(x, markdownView.contentWidth - markdownView.width));
+                                markdownView.contentY = Math.max(0, Math.min(y, markdownView.contentHeight - markdownView.height));
+                            }
+                            onHtmlChanged: setHtml()
+                            // The metrics of a new font come after the HTML.
+                            readonly property int listIndent: root.listIndent
+                            onListIndentChanged: ChatMarkdown.setIndentWidth(textDocument, listIndent)
+                            Component.onCompleted: setHtml()
+                            onSelectedTextChanged: if (selectedText !== "" && !restoring) {
                                 forceActiveFocus();
                             }
-                            onLinkActivated: link => Qt.openUrlExternally(root.linkUrl(link))
+                            onLinkActivated: link => root.openLink(link)
 
                             // The cards of the blocks of code: the plate behind
                             // the text and the language, no Copy.
