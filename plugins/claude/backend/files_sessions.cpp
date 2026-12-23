@@ -90,6 +90,9 @@ QJsonObject FilesSessions::ToJson(const std::vector<SessionFile>& files) {
             entry.insert(Key("kind"), QStringLiteral("job"));
             entry.insert(Key("jobPath"), file.JobPath);
         }
+        if (file.Result) {
+            entry.insert(Key("result"), true);
+        }
         array.append(entry);
     }
     return {{Key("files"), array}};

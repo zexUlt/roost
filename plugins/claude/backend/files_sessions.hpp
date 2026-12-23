@@ -44,8 +44,8 @@ public:
     // session is checked again.
     void OnListing(const std::vector<Session>& sessions);
 
-    // {files: [{path, mtime, size}]}; InvalidParams for a session that the
-    // listing does not have. Counts one open.
+    // {files: [{path, mtime, size, kind?, jobPath?, result?}]}; InvalidParams
+    // for a session that the listing does not have. Counts one open.
     plugin::jsonrpc::Result Open(const QString& id);
     // False for a session that is not open.
     bool Close(const QString& id);

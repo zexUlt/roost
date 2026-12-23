@@ -42,6 +42,9 @@ struct SessionFile {
     // For a file of the job folder of the session: its path inside it, else
     // empty.
     QString JobPath;
+    // What the session has for the person: a plan, or a file that a reply
+    // names (design.md §7, "Результаты").
+    bool Result = false;
     bool operator==(const SessionFile&) const = default;
 };
 
@@ -62,13 +65,19 @@ public:
 
     // One line of a transcript or of a subagent transcript, without its
     // newline. No file is touched. Besides the calls and results, the
-    // `plan_mode` attachment names the plan file (`planFilePath`).
+    // `plan_mode` attachment names the plan file (`planFilePath`), and so does
+    // a reply: a `text` block of an `assistant` record that is not a
+    // subagent's and has a `stop_reason` other than "tool_use". Of its text,
+    // without the fenced code blocks, a whole inline code span, the target of
+    // a link and a bare word outside such a span are names.
     void Feed(QByteArrayView line);
 
     // The named files that are there now: regular, under `cwd` after
     // canonicalization (a `..` or a symlink out of it drops the path), with
     // an mtime not earlier than the first record that names them. Newest
-    // first, at most MAX_FILES. A Markdown file of `configDir`/plans (the
+    // first, at most MAX_FILES, the results kept first. A name of a reply is
+    // taken against the cwd of its record and then `cwd`, and its file may be
+    // as old as the first record fed. A Markdown file of `configDir`/plans (the
     // folder of plans of Claude Code, the same rules) is kept too, whatever
     // its place to the cwd, and is a Plan. Nothing else under `configDir` is
     // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude), but
@@ -88,20 +97,27 @@ public:
 
 private:
     // The time of the first record that names a path (the file is not older
-    // than it) and of the last (what List and Evict order by), ms.
+    // than it) and of the last (what List and the cap of the names order by),
+    // ms.
     struct NameTimes {
         qint64 First = 0;
         qint64 Last = 0;
     };
     // The path as written.
     QHash<QString, NameTimes> Names_;
+    // The names of the replies, apart from the others so that neither their
+    // cap nor MAX_CHECKED drops them: {the path as written, the cwd of the
+    // record} to the time of the last reply that has it. At most MAX_CHECKED.
+    QHash<std::pair<QString, QString>, qint64> Replies_;
+    // The time of the first record fed that has one.
+    qint64 Started_ = 0;
     // Calls of tools whose results only list paths (Read, Grep, Glob).
     QSet<QString> Ignored_;
     // The time of a call whose result has not come: a file that the result
     // names was written between the two. A result drops its call; past
     // MAX_NAMES calls (results that were not parsed) the set starts over.
     QHash<QString, qint64> Calls_;
-    void Evict();
+    void NoteReply(QString text, const QString& cwd, qint64 at);
 };
 
 // Where the next ReadNewLines of a file starts.

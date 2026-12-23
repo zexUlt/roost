@@ -1,0 +1,140 @@
+name: Beta
+
+# A beta by hand, without the tests: builds, signs and publishes the head of
+# trunk as the rolling prerelease `beta`. It does not wait for ci.yml:
+#
+#   gh workflow run beta.yml -R zexUlt/roost
+#
+# ci.yml still publishes a beta after its checks on every trunk push, but never
+# one with an older version than the beta that is out (beta-publish.yml).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep in step with ci.yml.
+env:
+  QT_VERSION: 6.12.1
+  ZIG_VERSION: 0.17.1
+
+# Without an explicit shell, run steps get `bash -e` and no pipefail.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The same build as the macOS release job of ci.yml, less its tests.
+  package:
+    name: package
+    if: github.ref == 'refs/heads/trunk'
+    runs-on: macos-15
+    steps:
+      # The version is planned from the tags: all the history.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build tools
+        run: brew install ninja ccache
+
+      # By commit, not by tag: this job has the signing key, and a step before it
+      # could put its own tools in PATH (11-build.md).
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06  # v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          cache: true
+
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29  # v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
+
+      # setup-zig unpacks zig into a new temporary directory on every run, and
+      # the zig build command line holds the path to zig: ninja would see a
+      # changed command and rebuild libghostty-vt in spite of the cache. A
+      # wrapper at a fixed path, first in PATH, keeps the command the same.
+      - name: Zig at a fixed path
+        run: |
+          real=$(command -v zig)
+          mkdir -p "$HOME/zig-bin"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$real" > "$HOME/zig-bin/zig"
+          chmod +x "$HOME/zig-bin/zig"
+          echo "$HOME/zig-bin" >> "$GITHUB_PATH"
+
+      # The entry the release job of ci.yml saves on trunk: the same key, read
+      # only, so that a packaging run pushes nothing out of the full cache.
+      - name: Restore libghostty-vt
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/release/_deps
+            build/release/.ninja_log
+            build/release/.ninja_deps
+          key: libghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-release-${{ hashFiles('cmake/ghostty.cmake', 'CMakePresets.json') }}
+
+      # Restore only: ci.yml saves the compiler cache, from trunk.
+      - name: Restore the compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: release
+
+      - name: Plan the beta version
+        id: beta
+        run: |
+          {
+            EVENT=workflow_dispatch REF="$GITHUB_REF" BETA=true tools/package_plan.sh | grep '^patch='
+            echo "stamp=$(date -u +%Y%m%d.%H%M)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Configure
+        run: cmake --preset release -DROOST_VERSION_PATCH="$PATCH" -DROOST_BETA=ON -DROOST_BUILD_STAMP="$STAMP"
+        env:
+          PATCH: ${{ steps.beta.outputs.patch }}
+          STAMP: ${{ steps.beta.outputs.stamp }}
+
+      - name: Build
+        run: cmake --build --preset release
+
+      # Only this step sees the secrets (11-build.md).
+      - name: Signing keychain
+        id: signing
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          ROOST_SIGN_REQUIRED: true
+        run: |
+          identity=$(tools/macos_signing.sh setup)
+          echo "identity=$identity" >>"$GITHUB_OUTPUT"
+
+      - name: Package
+        run: tools/package_macos.sh build/release "$RUNNER_TEMP/package"
+        env:
+          ROOST_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+
+      - name: Remove the signing keychain
+        if: always()
+        run: tools/macos_signing.sh cleanup
+
+      - name: Check the bundle and the .dmg
+        run: |
+          dmgs=("$RUNNER_TEMP"/package/*.dmg)
+          [ "${#dmgs[@]}" -eq 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one .dmg"; exit 1; }
+          tools/check_bundle.sh "$RUNNER_TEMP/package/stage/roost.app" "${dmgs[0]}" --certificate
+
+      - name: Upload the .dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: roost-beta-dmg
+          path: ${{ runner.temp }}/package/*.dmg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish
+    needs: package
+    permissions:
+      contents: write
+    uses: ./.github/workflows/beta-publish.yml
+    secrets:
+      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
