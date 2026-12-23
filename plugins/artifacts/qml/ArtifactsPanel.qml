@@ -104,12 +104,29 @@ FocusScope {
 
     onShownFilesChanged: reselect()
 
-    // The list and the button that replaces it pass the panel's focus on to
-    // each other, so the keyboard is never on a hidden one.
-    onNoResultsChanged: {
-        const from = noResults ? fileList : showAllButton;
-        if (from.focus) {
-            (noResults ? showAllButton : fileList).focus = true;
+    // Where the keyboard goes when the item of the panel that has it is
+    // hidden: the list, or the button that replaces it.
+    readonly property Item keyboardTarget: noResults ? showAllButton : fileList
+    // The keyboard is in this panel on a hidden item. Never true of another
+    // panel's keyboard.
+    readonly property bool strayKeyboard: {
+        const held = root.Window.activeFocusItem;
+        if (!keyboardTarget.visible || held === null || held.visible) {
+            return false;
+        }
+        for (let item = held; item !== null; item = item.parent) {
+            if (item === root) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Later: the views of a change of the tab are not all shown or hidden yet.
+    onStrayKeyboardChanged: Qt.callLater(rescueKeyboard)
+
+    function rescueKeyboard() {
+        if (strayKeyboard) {
+            keyboardTarget.forceActiveFocus(Qt.OtherFocusReason);
         }
     }
 
@@ -777,21 +794,25 @@ FocusScope {
                         Repeater {
                             id: tabRepeater
 
-                            model: root.tabsModel
+                            // Not the array itself: a new count would make
+                            // the tabs anew, under the keyboard and the mouse.
+                            model: 2
 
                             RoostTab {
                                 id: tabButton
 
-                                required property var modelData
                                 required property int index
+                                readonly property var info: root.tabsModel[index]
+                                // Results shows no trace of the query.
+                                readonly property int shownCount: info.name === "all" && root.tab !== "all" ? root.files.length : info.count
 
                                 objectName: "artifactsTab"
-                                current: root.tab === modelData.name
+                                current: root.tab === info.name
                                 focusPolicy: current ? Qt.TabFocus : Qt.NoFocus
                                 width: implicitWidth
-                                label: modelData.label
-                                count: modelData.count
-                                onClicked: root.showTab(modelData.name, false)
+                                label: info.label
+                                count: shownCount
+                                onClicked: root.showTab(info.name, false)
                                 Keys.onLeftPressed: root.showTab("results", true)
                                 Keys.onRightPressed: root.showTab("all", true)
                                 Keys.onPressed: event => {
@@ -801,7 +822,7 @@ FocusScope {
                                     }
                                 }
                                 Accessible.role: Accessible.PageTab
-                                Accessible.name: modelData.label + ", " + modelData.count + (modelData.count === 1 ? " file" : " files")
+                                Accessible.name: info.label + ", " + shownCount + (shownCount === 1 ? " file" : " files")
                                 Accessible.selected: current
                             }
                         }
@@ -954,7 +975,9 @@ FocusScope {
                     focus: true
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Show all " + root.files.length + (root.files.length === 1 ? " file" : " files")
+                    // The button says how many there are: no filter.
                     onClicked: {
+                        root.query = "";
                         root.showTab("all", false);
                         root.focusList();
                     }
@@ -1036,8 +1059,10 @@ FocusScope {
                         Accessible.role: Accessible.List
                         Accessible.name: root.tab === "all" ? "All files" : "Results"
                         Keys.onEscapePressed: event => {
-                            event.accepted = root.query !== "";
-                            root.query = "";
+                            event.accepted = root.tab === "all" && root.query !== "";
+                            if (event.accepted) {
+                                root.query = "";
+                            }
                         }
 
                         onCurrentIndexChanged: {

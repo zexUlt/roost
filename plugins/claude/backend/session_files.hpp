@@ -69,7 +69,7 @@ public:
     // a reply: a `text` block of an `assistant` record that is not a
     // subagent's and has a `stop_reason` other than "tool_use". Of its text,
     // without the fenced code blocks, a whole inline code span, the target of
-    // a link and a bare word are names.
+    // a link and a bare word outside such a span are names.
     void Feed(QByteArrayView line);
 
     // The named files that are there now: regular, under `cwd` after
@@ -97,7 +97,8 @@ public:
 
 private:
     // The time of the first record that names a path (the file is not older
-    // than it) and of the last (what List and Evict order by), ms.
+    // than it) and of the last (what List and the cap of the names order by),
+    // ms.
     struct NameTimes {
         qint64 First = 0;
         qint64 Last = 0;

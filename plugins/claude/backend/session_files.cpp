@@ -95,8 +95,9 @@ QString WithoutFences(const QString& text) {
 }
 
 // The names of a reply: whole inline code spans (the only form with spaces),
-// the targets of links, bare words. A span or a target counts if it ends in a
-// listed extension, without a `:12` or `#L10` after it.
+// the targets of links, bare words outside the spans that count, typographic
+// quotes apart. A span or a target counts if it ends in a listed extension,
+// without a `:12` or `#L10` after it.
 QStringList ReplyNames(const QString& reply) {
     static const QRegularExpression SPAN(
         QStringLiteral(R"((?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`))"));
@@ -111,12 +112,19 @@ QStringList ReplyNames(const QString& reply) {
     QStringList names;
     const auto whole = [&names](QString name) {
         name.remove(PLACE);
-        if (NAMED.match(name).hasMatch()) {
-            names.append(name);
+        if (!NAMED.match(name).hasMatch()) {
+            return false;
         }
+        names.append(name);
+        return true;
     };
+    QString bare = text;
     for (auto spans = SPAN.globalMatch(text); spans.hasNext();) {
-        whole(spans.next().captured(2).trimmed());
+        const QRegularExpressionMatch span = spans.next();
+        if (whole(span.captured(2).trimmed())) {
+            bare.replace(span.capturedStart(), span.capturedLength(),
+                         QString(span.capturedLength(), u' '));
+        }
     }
     for (auto links = LINK.globalMatch(text); links.hasNext();) {
         const QRegularExpressionMatch link = links.next();
@@ -127,7 +135,10 @@ QStringList ReplyNames(const QString& reply) {
         target.remove(PLACE);
         whole(QUrl::fromPercentEncoding(target.toUtf8()));
     }
-    for (auto words = PathPattern().globalMatch(text); words.hasNext();) {
+    // Not in PathPattern: what the tools name is matched as it was.
+    static const QRegularExpression QUOTES(QStringLiteral("[«»“”„]"));
+    bare.replace(QUOTES, QStringLiteral(" "));
+    for (auto words = PathPattern().globalMatch(bare); words.hasNext();) {
         names.append(words.next().captured());
     }
     names.removeDuplicates();

@@ -357,6 +357,9 @@ private:
         if (tab == nullptr) {  // the analyzer does not see QTRY's return
             return;
         }
+        // Until the layouts are polished, at the next frame, what was just
+        // shown lies at 0, 0, over the tabs, and takes the click.
+        NextFrame();
         const QPointF center =
             tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2));
         QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
@@ -1197,6 +1200,143 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(SavedTab(), QString("all"), TIMEOUT_MS);
     }
 
+    // The click on the tab takes no keyboard, and the filter it hides does not
+    // keep it: the list gets it, or the button of the empty Results.
+    void TheKeyboardLeavesTheHiddenFilter_data() {
+        QTest::addColumn<bool>("results");
+        QTest::addColumn<QString>("target");
+        QTest::newRow("list") << true << QString("artifactsList");
+        QTest::newRow("button") << false << QString("artifactsShowAll");
+    }
+    void TheKeyboardLeavesTheHiddenFilter() {
+        QFETCH(bool, results);
+        QFETCH(QString, target);
+        Boot(Files(results ? TabsFixture() : FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenAll();
+        Type("md");
+        ClickTab("results");
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), target, TIMEOUT_MS);
+        // A letter is not typed into the query that is not seen.
+        QTest::keyClick(Window(), 'x');
+        QCOMPARE(Panel()->property("query").toString(), QString("md"));
+    }
+
+    // A button of the viewer head has the keyboard and the results go.
+    void TheKeyboardLeavesTheButtonOfAResultThatIsGone() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsOpen"), TIMEOUT_MS);
+        In("artifactsOpen")->forceActiveFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsOpen"),
+                                  TIMEOUT_MS);
+        Publish(Files(Fixture({"a.png", "c.log"})));
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsShowAll"),
+                                  TIMEOUT_MS);
+    }
+
+    // The keyboard is in the list of sessions: the panel hides what it had and
+    // takes nothing; when the keyboard comes back it is on what is seen.
+    void TheKeyboardOfAnotherPanelIsNotTaken() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenAll();
+        Type("md");
+        QQuickItem* const list = PanelByInstance("list");
+        if (list == nullptr) {  // for the analyzer
+            return;
+        }
+        list->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(list->hasActiveFocus(), TIMEOUT_MS);
+        QQuickItem* const there = Window()->activeFocusItem();
+        QVERIFY(Panel()->setProperty("tab", "results"));
+        Publish(Files(Fixture({"a.png", "c.log"})));
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsShowAll"), TIMEOUT_MS);
+        // The frame after: a call put off by the change has run.
+        NextFrame();
+        QCOMPARE(Window()->activeFocusItem(), there);
+        // Nor when the other panel hides what has its keyboard.
+        there->setVisible(false);
+        NextFrame();
+        QCOMPARE(Window()->activeFocusItem(), there);
+        there->setVisible(true);
+        Panel()->forceActiveFocus();
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsShowAll"),
+                                  TIMEOUT_MS);
+    }
+
+    // New counts change the tabs, not make them anew: the keyboard stays on
+    // the one it is on.
+    void TheKeyboardStaysOnATabWhenTheCountsChange() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* tab = nullptr;
+        for (QQuickItem* item : ItemsNamed("artifactsTab")) {
+            if (Panel()->isAncestorOf(item) &&
+                item->property("text").toString().startsWith("Results")) {
+                tab = item;
+            }
+        }
+        QVERIFY(tab != nullptr);
+        tab->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsTab"),
+                                  TIMEOUT_MS);
+        Publish(Files(Fixture({"a.png", "c.log"})));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Results 0", "All files 2"}), TIMEOUT_MS);
+        QCOMPARE(KeyboardIn(), QString("artifactsTab"));
+    }
+
+    // A query hides nothing of what the button promises, and Results shows no
+    // trace of it: the count of All files is whole, Esc keeps the query.
+    void ResultsHaveNoTraceOfTheQuery() {
+        Boot(Files(TabsFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenAll();
+        Type("zzz");
+        ClickTab("results");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Results 2", "All files 4"}), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsList"),
+                                  TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QCOMPARE(Panel()->property("query").toString(), QString("zzz"));
+        ClickTab("all");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Results 2", "All files 0"}), TIMEOUT_MS);
+        QCOMPARE(In("artifactsFilter")->property("text").toString(),
+                 QString("zzz"));
+    }
+
+    void ShowAllClearsTheQuery() {
+        Boot(Files(FilterFixture()));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenAll();
+        Type("zzz");
+        ClickTab("results");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsShowAll"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(KeyboardIn(), QString("artifactsShowAll"),
+                                  TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Tabs(), (QStringList{"Results 0", "All files 5"}), TIMEOUT_MS);
+        QCOMPARE(Panel()->property("query").toString(), QString());
+    }
+
     // The filter is of All files: its key in Results goes there.
     void TheFilterKeyOfResultsShowsAllFiles() {
         Boot(Files(TabsFixture()));
@@ -1748,10 +1888,28 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        Window()->resize(1040, 720);
+        // At a large font the window is wider than 1040: its own size then.
+        const auto usual = [&] {
+            Window()->resize(qMax(1040, Window()->minimumWidth()),
+                             qMax(720, Window()->minimumHeight()));
+        };
+        usual();
         Open();
         QTRY_COMPARE_WITH_TIMEOUT(Names().size(), 4, TIMEOUT_MS);
         const auto shot = [&](const QString& step) {
+            // An Icon reads its picture off the GUI thread (status 1 is
+            // Image.Ready).
+            QTRY_VERIFY_WITH_TIMEOUT(
+                [&] {
+                    for (QQuickItem* icon : ItemsNamed("artifactsIcon")) {
+                        if (icon->isVisible() &&
+                            icon->property("status").toInt() != 1) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }(),
+                TIMEOUT_MS);
             NextFrame();
             NextFrame();
             QVERIFY(SaveSnapshot(Window(), look + "-" + step));
@@ -1770,7 +1928,7 @@ private slots:
         Publish(Files(plain));
         QTRY_VERIFY_WITH_TIMEOUT(Shown("artifactsShowAll"), TIMEOUT_MS);
         shot("5-empty-least");
-        Window()->resize(1040, 720);
+        usual();
         shot("6-empty");
     }
 

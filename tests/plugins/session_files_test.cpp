@@ -332,6 +332,82 @@ private slots:
                          "line.md", "url.md", "with space.md"}));
     }
 
+    // The words of a span that is a name are no names of their own.
+    void TheWordsOfATakenCodeSpanAreNotNames() {
+        Make(Cwd() + "/with space.md", AfterStart(5000));
+        Make(Cwd() + "/space.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("Wrote `with space.md`"));
+        QCOMPARE(Results(files.List(Cwd())), (QStringList{"with space.md"}));
+    }
+
+    void ANameInTypographicQuotesIsFound() {
+        const QStringList names{QStringLiteral("Отчёт.md"),
+                                QStringLiteral("итог.md"),
+                                QStringLiteral("план.md")};
+        for (const QString& name : names) {
+            Make(Cwd() + "/" + name, AfterStart(5000));
+        }
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply(QStringLiteral("«Отчёт.md», “итог.md” и „план.md“")));
+        QStringList expected = names;
+        expected.sort();
+        QCOMPARE(Results(files.List(Cwd())), expected);
+    }
+
+    // After /clear the new transcript has no results of the old one.
+    void ClearDropsTheNamesOfTheReplies() {
+        Make(Cwd() + "/made.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("Wrote made.md"));
+        files.Clear();
+        FeedReply(files, 0, 0);
+        QCOMPARE(Names(files.List(Cwd())), QStringList{});
+    }
+
+    void TheJobDirVariableInAReplyIsExpanded() {
+        const QString job = Config() + "/jobs/job-id";
+        Make(job + "/braced.md", AfterStart(5000));
+        Make(job + "/plain.md", AfterStart(5000));
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(
+            Reply("`${CLAUDE_JOB_DIR}/braced.md`, $CLAUDE_JOB_DIR/plain.md"));
+        const std::vector<SessionFile> list =
+            files.List(Cwd(), Config(), "job-id");
+        QStringList results;
+        for (const SessionFile& file : list) {
+            if (file.Result) {
+                results.append(file.JobPath);
+            }
+        }
+        results.sort();
+        QCOMPARE(results, (QStringList{"braced.md", "plain.md"}));
+    }
+
+    // Past MAX_CHECKED names of replies the oldest ones go.
+    void TheNamesOfTheRepliesAreCapped() {
+        Make(Cwd() + "/old.md", AfterStart(5000));
+        Make(Cwd() + "/new.md", AfterStart(5000));
+        const auto at = [this](qint64 ms) {
+            return QJsonObject{{"timestamp", AfterStart(ms).toUTC().toString(
+                                                 Qt::ISODateWithMs)}};
+        };
+        SessionFiles files;
+        FeedReply(files, 0, 0);
+        files.Feed(Reply("old.md", at(1)));
+        QString many;
+        for (int i = 0; i < SessionFiles::MAX_CHECKED; ++i) {
+            many += QStringLiteral("n%1.md ").arg(i);
+        }
+        files.Feed(Reply(many, at(2)));
+        files.Feed(Reply("new.md", at(3)));
+        QCOMPARE(Results(files.List(Cwd())), (QStringList{"new.md"}));
+    }
+
     // Neither the eviction of names nor MAX_CHECKED drops a name of a reply.
     void ResultsSurviveTheEviction() {
         Make(Cwd() + "/made.md", AfterStart(5000));
