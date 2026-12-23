@@ -295,6 +295,12 @@ private:
     std::unique_ptr<State> State_;
 };
 
+// The pointer to the middle of the right edge of the main display (no hot
+// corner there), and there when it returns true. GUI thread only; before a
+// window opens: one that opens with its green button under the pointer gets
+// the tiling menu of macOS 15, whose loop holds the GUI thread (#730).
+bool MovePointerAway();
+
 // The low level, any thread: one event posted to the HID event tap.
 void PostMouseMove(QPointF at);
 void PostMouseDown(QPointF at, int clickCount, bool option);
