@@ -373,9 +373,10 @@ std::expected<InstallDone, QString> installPackage(
     }
 
     // What the system will run: the signature of every part of the copy, and
-    // that nothing in it changed since it was signed (the release is signed
-    // ad hoc by tools/package_macos.sh, which verifies the same way). A copy
-    // that does not pass would not start after the swap.
+    // that nothing in it changed since it was signed (tools/package_macos.sh
+    // verifies the same way; the self-signed certificate of a release need not
+    // be trusted here). A copy that does not pass would not start after the
+    // swap.
     if (const auto signature =
             run(CODESIGN,
                 {QStringLiteral("--verify"), QStringLiteral("--deep"),
