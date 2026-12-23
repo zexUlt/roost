@@ -29,6 +29,16 @@ enum class EErrorCode : int {
 // in the lock only if it is this name.
 inline constexpr const char* DAEMON_APPLICATION_NAME = "roostd";
 
+// The exit code of a roostd that refuses to start for a reason it will keep
+// until a person changes something (the socket directory, HOME): sysexits
+// EX_CONFIG. The window does not start such a roostd again by itself. Every
+// other failure exits with another code and is retried.
+inline constexpr int DAEMON_EXIT_REFUSED = 78;
+
+// How a refusal ends when its cause is the environment roostd got: the window
+// would pass the same one again, so it offers no Retry in words after it.
+inline constexpr const char* DAEMON_RESTART_ROOST = "then restart roost";
+
 // The key of the `data` of a ConnectionLost error that says nobody listens at
 // the socket path (no file, or a file nobody answers on): `{"noListener":
 // true}`. A server that answers and then refuses or drops the client is not

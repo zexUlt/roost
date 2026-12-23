@@ -68,6 +68,11 @@ public:
     // later call logs a warning and changes nothing, unless roostd refused
     // hello: then it tries again, from the first delay.
     void Connect(const QString& socketPath);
+
+    // Makes the attempt that waits for its backoff now, and starts the backoff
+    // over: for a person's Retry. Does nothing while connected, refused or
+    // with an attempt in flight.
+    void RetryNow();
     bool IsConnected() const;
 
     // The pid of the roostd that refused hello in the last Refused (as the

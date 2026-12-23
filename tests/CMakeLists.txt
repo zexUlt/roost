@@ -1971,8 +1971,12 @@ roost_add_qt_test(window_icon_test roost/window_icon_test.cpp roost_app)
 roost_add_qt_test(daemon_launcher_test roost/daemon_launcher_test.cpp
     roost_app roost_api roost_test_helpers)
 target_compile_definitions(daemon_launcher_test PRIVATE
-    ROOSTD_PATH="$<TARGET_FILE:roostd>")
-add_dependencies(daemon_launcher_test roostd)
+    ROOSTD_PATH="$<TARGET_FILE:roostd>"
+    DETACHING_WINDOW_PATH="$<TARGET_FILE:detaching_window>")
+# The window as far as roostd goes: it starts it and exits.
+add_executable(detaching_window helpers/detaching_window.cpp)
+target_link_libraries(detaching_window PRIVATE roost_app roost_test_helpers)
+add_dependencies(daemon_launcher_test roostd detaching_window)
 
 # The environment of the roostd that the window starts from the desktop: the
 # login shell (a fake $SHELL script, never the user's) read asynchronously, the
