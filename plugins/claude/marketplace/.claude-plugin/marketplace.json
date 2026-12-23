@@ -5,7 +5,7 @@
     {
       "name": "roost",
       "source": "./roost",
-      "description": "Lets the chat of roost answer the permission, question and plan dialogs of Claude Code sessions"
+      "description": "Lets the chat of roost answer the permission, question and plan dialogs of Claude Code sessions, and lets the agent show files in its Files panel"
     }
   ]
 }

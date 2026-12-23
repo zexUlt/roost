@@ -18,6 +18,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -259,6 +260,74 @@ private:
     qsizetype CountIn(const std::vector<SessionFile>& list,
                       const QString& folder) const {
         return InRoot(list).filter(folder + "/").size();
+    }
+
+    // The records of show_real.jsonl or show_subagent_real.jsonl, with the
+    // cwd of the test: see the README of the folder.
+    static QList<QByteArray> ShowLines(const QString& name,
+                                       const QString& cwd) {
+        QFile file(QStringLiteral(FIXTURES_DIR "/claude_acp/") + name);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QByteArray text = file.readAll();
+        text.replace("/home/user/project", cwd.toUtf8());
+        QList<QByteArray> lines = text.split('\n');
+        lines.removeAll({});
+        return lines;
+    }
+
+    // The captured Bash call and its result (records 4 and 5 of show_real)
+    // with `command` and `output`.
+    void FeedShow(SessionFiles& files, const QString& output,
+                  const QString& command = "roost-show x") const {
+        const QList<QByteArray> lines = ShowLines("show_real.jsonl", Cwd());
+        QVERIFY(lines.size() == 6);
+        const auto changed = [&](int index, const QString& key,
+                                 const QJsonValue& value) {
+            QJsonObject record =
+                QJsonDocument::fromJson(lines.at(index)).object();
+            QJsonObject message = record.value("message").toObject();
+            QJsonArray content = message.value("content").toArray();
+            QJsonObject block = content.at(0).toObject();
+            block.insert(key, value);
+            content.replace(0, block);
+            message.insert("content", content);
+            record.insert("message", message);
+            // It holds the captured output, with its ".md": the line of a
+            // shown file may have no listed extension at all.
+            record.remove("toolUseResult");
+            return QJsonDocument(record).toJson(QJsonDocument::Compact);
+        };
+        files.Feed(changed(4, "input", QJsonObject{{"command", command}}));
+        files.Feed(changed(5, "content", output));
+    }
+
+    std::vector<SessionFile> Shown(const QStringList& paths,
+                                   const QString& config = {},
+                                   const QString& command = "roost-show x") {
+        SessionFiles files;
+        QString output;
+        for (const QString& path : paths) {
+            output += "roost-show: " + path + "\n";
+        }
+        FeedShow(files, output, command);
+        return files.List(Cwd(), config);
+    }
+
+    // What the script of the plugin prints and returns, run in `folder`.
+    static std::pair<QString, int> RunShow(const QString& folder,
+                                           const QStringList& arguments) {
+        QProcess shell;
+        shell.setWorkingDirectory(folder);
+        shell.start(
+            "/bin/sh",
+            QStringList{MARKETPLACE_DIR "/roost/bin/roost-show"} + arguments);
+        if (!shell.waitForFinished(30'000)) {
+            return {{}, -1};
+        }
+        return {QString::fromUtf8(shell.readAllStandardOutput()),
+                shell.exitCode()};
     }
 
     std::unique_ptr<QTemporaryDir> Root_;
@@ -1214,6 +1283,101 @@ private slots:
         QCOMPARE(list.size(), 2);
         QVERIFY(!list.at(0).toObject().contains("result"));
         QCOMPARE(list.at(1).toObject().value("result"), QJsonValue(true));
+    }
+
+    // The captured records: two files of one call, one file of a call after
+    // the skill, and the call of a subagent. A shown file needs no time and
+    // no reply.
+    void TheShownFilesOfTheRealRecordsAreResults() {
+        Make(Cwd() + "/probe-out-B/chart.svg", Time(2020));
+        Make(Cwd() + "/probe-out-B/summary.md", Time(2020));
+        Make(Cwd() + "/docs/design.md", Time(2020));
+        SessionFiles files;
+        for (const QByteArray& line : ShowLines("show_real.jsonl", Cwd())) {
+            files.Feed(line);
+        }
+        QCOMPARE(Results(files.List(Cwd())),
+                 (QStringList{"docs/design.md", "probe-out-B/chart.svg",
+                              "probe-out-B/summary.md"}));
+        SessionFiles subagent;
+        for (const QByteArray& line :
+             ShowLines("show_subagent_real.jsonl", Cwd())) {
+            subagent.Feed(line);
+        }
+        QCOMPARE(Results(subagent.List(Cwd())), QStringList{"docs/design.md"});
+    }
+
+    // Old, out of the cwd, of an extension that is not listed, binary, with
+    // spaces: all shown.
+    void AShownFileIsAResultWhateverItsAgePlaceAndName() {
+        Make(Elsewhere() + "/my data.parquet", Time(2020));
+        Make(Cwd() + "/old report.docx", Time(2020));
+        Make(Cwd() + "/noextension", Time(2020));
+        QCOMPARE(
+            InRoot(Shown({Elsewhere() + "/my data.parquet",
+                          Cwd() + "/old report.docx", Cwd() + "/noextension"})),
+            (QStringList{"elsewhere/my data.parquet", "project/noextension",
+                         "project/old report.docx"}));
+    }
+
+    void OnlyTheOutputOfACallOfRoostShowShows() {
+        Make(Cwd() + "/a.docx");
+        const QString path = Cwd() + "/a.docx";
+        for (const char* command :
+             {"cat log", "cat roost-show.log", "my-roost-show a"}) {
+            QVERIFY2(Shown({path}, {}, command).empty(), command);
+        }
+        for (const char* command :
+             {"cd out && roost-show a", "/x/bin/roost-show a"}) {
+            QCOMPARE(Shown({path}, {}, command).size(), 1U);
+        }
+    }
+
+    void AShownFileOfAClosedPlaceStaysClosed() {
+        Make(Config() + "/settings.json");
+        Make(Elsewhere() + "/.ssh/id_rsa");
+        Make(Root_->path() + "/home/Downloads/a.bin");
+        const std::vector<SessionFile> list =
+            Shown({Config() + "/settings.json", Elsewhere() + "/.ssh/id_rsa",
+                   Root_->path() + "/home/Downloads/a.bin"},
+                  Config());
+        QCOMPARE(InRoot(list), GUARDED_FOLDERS
+                                   ? QStringList{}
+                                   : QStringList{"home/Downloads/a.bin"});
+    }
+
+    // The panel offers to open a listed file, and the default app runs these.
+    void AProgramIsNotListed() {
+        Make(Cwd() + "/a.command");
+        Make(Cwd() + "/run");
+        QVERIFY(QFile::setPermissions(
+            Cwd() + "/run", QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        QVERIFY(Shown({Cwd() + "/a.command", Cwd() + "/run"}).empty());
+    }
+
+    void AShownFolderGivesItsPicturesWhateverTheirAge() {
+        QVERIFY(QDir().mkpath(Cwd()));
+        Make(Elsewhere() + "/my charts/a.png", Time(2020));
+        Make(Elsewhere() + "/my charts/notes.md", Time(2020));
+        Make(Elsewhere() + "/my charts/deep/b.png", Time(2020));
+        QCOMPARE(InRoot(Shown({Elsewhere() + "/my charts"})),
+                 QStringList{"elsewhere/my charts/a.png"});
+    }
+
+    void TheScriptPrintsAbsolutePaths() {
+        Make(Cwd() + "/sub/my report.md");
+        Make(Cwd() + "/sub/-x.csv");
+        const QString root = QDir(Cwd()).canonicalPath();
+        const auto [output, code] = RunShow(
+            Cwd() + "/sub", {"my report.md", "-x.csv", "missing.md", "../sub"});
+        QCOMPARE(code, 1);
+        QCOMPARE(output, QString("roost-show: %1/sub/my report.md\n"
+                                 "roost-show: %1/sub/-x.csv\n"
+                                 "roost-show: %1/sub\n")
+                             .arg(root));
+        QCOMPARE(RunShow(Cwd(), {}), (std::pair<QString, int>{QString(), 2}));
+        QVERIFY(
+            QFileInfo(MARKETPLACE_DIR "/roost/bin/roost-show").isExecutable());
     }
 
     // Not above projects/ of the config dir, which holds more than the

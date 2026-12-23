@@ -13,7 +13,7 @@ import RoostArtifacts
 // panel goes (the loader sets `unloading`).
 //
 // The list has two tabs: Results (the files the backend marks `result`: plans
-// and files named in a reply), newest first, and All files, every file grouped
+// files named in a reply or shown by roost-show), newest first, and All files, every file grouped
 // by folder with a filter by file name. The chosen tab is kept in the
 // document `artifacts` of the store (`view.<instanceId>.tab`), the query is
 // not.

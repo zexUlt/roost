@@ -1,0 +1,22 @@
+#!/bin/sh
+# Shows files to the person in the Files panel of roost: prints the absolute
+# path of each argument, which roost reads from the transcript.
+if [ $# -eq 0 ]; then
+    echo "usage: roost-show FILE_OR_FOLDER..." >&2
+    exit 2
+fi
+status=0
+for name in "$@"; do
+    if [ -d "$name" ]; then
+        path=$(CDPATH= cd -- "$name" && pwd -P) || { status=1; continue; }
+    elif [ -e "$name" ]; then
+        folder=$(CDPATH= cd -- "$(dirname -- "$name")" && pwd -P) || { status=1; continue; }
+        path="${folder%/}/$(basename -- "$name")"
+    else
+        echo "roost-show: no such file: $name" >&2
+        status=1
+        continue
+    fi
+    printf 'roost-show: %s\n' "$path"
+done
+exit $status

@@ -71,7 +71,8 @@ struct SessionFile {
     // empty.
     QString JobPath;
     // What the session has for the person: a plan, a file that a reply names
-    // or a picture of a folder it names (design.md §7, "Результаты").
+    // or roost-show showed, or a picture of such a folder (design.md §7,
+    // "Результаты").
     bool Result = false;
     bool operator==(const SessionFile&) const = default;
 };
@@ -102,6 +103,9 @@ public:
     // without the fenced code blocks, a whole inline code span, the target of
     // a link and a bare word outside such a span are names. The strings of the
     // input of `AskUserQuestion` (not a subagent's) are read the same way.
+    // A line `roost-show: <absolute path>` in the result of a `Bash` call
+    // whose command has the word `roost-show` shows that path, a subagent's
+    // too.
     void Feed(QByteArrayView line);
 
     // The named files that are there now: regular, under `cwd` after
@@ -122,6 +126,11 @@ public:
     // listed, though the cwd holds it (a cwd of $HOME holds ~/.claude), but
     // the job folder of the session, `configDir`/jobs/`jobId` (subfolders too,
     // the same rules), whatever its place to the cwd; its files have JobPath.
+    // A shown file is a result whatever its age and extension, and a shown
+    // folder gives its pictures whatever their age; both lie where a file of
+    // a reply may. No program is listed (a script that the default app would
+    // run, or an executable with no listed extension): the panel offers to
+    // open what is listed.
     // A name `$CLAUDE_JOB_DIR/x` or `${CLAUDE_JOB_DIR}/x` is the job folder of
     // the session, a leading `~/` is the home. `state.json` and
     // `timeline.jsonl` at the top of the job folder are files of Claude Code
@@ -149,6 +158,11 @@ private:
     // cap nor MAX_CHECKED drops them: {the path as written, the cwd of the
     // record} to the time of the last reply that has it. At most MAX_CHECKED.
     QHash<std::pair<QString, QString>, qint64> Replies_;
+    // The paths roost-show printed, to the time of the last such result. At
+    // most MAX_CHECKED.
+    QHash<QString, qint64> Shown_;
+    // Calls of `Bash` that run roost-show and have no result yet.
+    QSet<QString> Shows_;
     // The same for the names with no listed extension, the possible folders:
     // apart, so that the other code spans of the replies drop no file.
     QHash<std::pair<QString, QString>, qint64> Folders_;
@@ -171,6 +185,7 @@ private:
     // MAX_NAMES calls (results that were not parsed) the set starts over.
     QHash<QString, qint64> Calls_;
     void NoteReply(QString text, const QString& cwd, qint64 at);
+    void NoteShown(const QStringList& output, qint64 at);
 };
 
 // Where the next ReadNewLines of a file starts.

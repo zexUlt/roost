@@ -293,6 +293,14 @@ for name in LICENSE NOTICE THIRD_PARTY_LICENSES LGPL-3.0.txt GPL-3.0.txt; do
     fi
 done
 
+# The plugin of Claude Code: roost-show is run as a program.
+marketplace=$app/Contents/Resources/roost-plugins/claude/claude-marketplace/roost
+if [ -x "$marketplace/bin/roost-show" ] && [ -s "$marketplace/skills/show/SKILL.md" ]; then
+    echo "ok:   claude plugin: roost-show and its skill"
+else
+    fail "claude plugin: bin/roost-show (executable) or skills/show/SKILL.md is missing in $marketplace"
+fi
+
 # The scripts of the shell integration: a directory without the file a shell
 # starts from would start zsh without the user's files, so roostd injects
 # nothing then (src/roostd/shell_integration.cpp).

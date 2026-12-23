@@ -418,7 +418,7 @@ Item {
                 id: dialogRow
 
                 title: "Answer dialogs in the chat"
-                help: (root.dialogState === "installed" ? "Installed in Claude Code. " : root.dialogState === "stale" ? "Installed, but out of date or its helper is gone: reinstall. " : "Not installed. ") + "Permission requests, questions and plans show as cards in the chat; otherwise they are answered in the terminal. Changes the Claude Code config for all sessions, not only roost's. Sessions that are already running need a restart to show their prompts in the chat."
+                help: (root.dialogState === "installed" ? "Installed in Claude Code. " : root.dialogState === "stale" ? "Installed, but out of date or its helper is gone: reinstall. " : "Not installed. ") + "Permission requests, questions and plans show as cards in the chat; otherwise they are answered in the terminal. The plugin also adds a skill that lets Claude show files in the Files panel. Changes the Claude Code config for all sessions, not only roost's. Sessions that are already running need a restart to show their prompts in the chat."
                 helpName: "chatDialogsText"
                 footer: Label {
                     objectName: "chatDialogsError"

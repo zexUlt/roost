@@ -253,6 +253,8 @@ private:
             plugins +
                 "/claude/claude-marketplace/roost/.claude-plugin/plugin.json",
             plugins + "/claude/claude-marketplace/roost/hooks/hooks.json",
+            plugins + "/claude/claude-marketplace/roost/bin/roost-show",
+            plugins + "/claude/claude-marketplace/roost/skills/show/SKILL.md",
             plugins + "/logs/plugin.json",
             plugins + "/logs/qml/LogPanel.qml",
             plugins + "/logs/qml/LogStatus.qml",
@@ -443,7 +445,8 @@ private slots:
             PluginsDir() + "/codex/backend/" + CODEX_ADAPTER_FILE,
             PluginsDir() + "/notifications/backend/" +
                 NOTIFICATIONS_BACKEND_FILE,
-            PluginsDir() + "/pulls/backend/" + PULLS_BACKEND_FILE};
+            PluginsDir() + "/pulls/backend/" + PULLS_BACKEND_FILE,
+            PluginsDir() + "/claude/claude-marketplace/roost/bin/roost-show"};
         for (const QString& program : programs) {
             QVERIFY2(QFileInfo(program).isExecutable(), qPrintable(program));
         }

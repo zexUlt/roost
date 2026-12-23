@@ -60,17 +60,18 @@ QStringList HookCommand(const QString& hook, const QString& appImage);
 // Copies the marketplace of the package at `source` to `target` (emptied
 // first), with the token `@HOOK_COMMAND@` of its hooks.json replaced by
 // `command` (HookCommand), every word in single quotes: the copy that Claude
-// Code installs from has no way to find the package otherwise.
+// Code installs from has no way to find the package otherwise. An executable
+// file stays one.
 std::expected<void, QString> PrepareMarketplace(const QString& source,
                                                 const QStringList& command,
                                                 const QString& target);
 
-// Whether the hooks.json in the installed copy `copy` is what
-// PrepareMarketplace would write now from `source` with `command`. True when
-// either file is not readable (the state is then what `claude plugin list`
-// says).
-bool HooksJsonIsCurrent(const QString& source, const QStringList& command,
-                        const QString& copy);
+// Whether the installed copy `copy` is what PrepareMarketplace would write
+// now from `source` with `command`: the same files (hidden extra ones apart),
+// contents and executable bits. True when `source` or `copy` is not there
+// (the state is then what `claude plugin list` says).
+bool CopyIsCurrent(const QString& source, const QStringList& command,
+                   const QString& copy);
 
 // Whether the helper that the hook command of the hooks.json at `path` runs
 // is there. True when the file is not there or not readable: that is not a

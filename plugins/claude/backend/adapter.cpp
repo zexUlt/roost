@@ -977,7 +977,7 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
                     }
                     // Installed, but the command of its hook points at a helper
                     // that is gone (an AppImage of another mount), or the copy
-                    // differs from what an install would write now (a hook
+                    // differs from what an install would write now (a file
                     // added by a newer roost): "stale", a reinstall fixes it.
                     const QString copy = Options_.Chat.DataDir +
                                          QStringLiteral("/claude-plugin");
@@ -986,10 +986,10 @@ QFuture<jsonrpc::Result> Adapter::RunDialogPlugin(const QJsonValue& args) {
                         (!HookCommandExists(
                              copy +
                              QStringLiteral("/roost/hooks/hooks.json")) ||
-                         !HooksJsonIsCurrent(Options_.Marketplace,
-                                             HookCommand(Options_.DialogHook,
-                                                         Options_.AppImage),
-                                             copy));
+                         !CopyIsCurrent(Options_.Marketplace,
+                                        HookCommand(Options_.DialogHook,
+                                                    Options_.AppImage),
+                                        copy));
                     QJsonObject state{{QStringLiteral("state"),
                                        gone ? QStringLiteral("stale")
                                        : *installed

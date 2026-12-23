@@ -1115,6 +1115,32 @@ private slots:
         QCOMPARE(PluginState("status"), QString("installed"));
     }
 
+    // The whole copy is compared, not only hooks.json: an install of an older
+    // roost has no skill, and roost-show must stay a program.
+    void ACopyThatDiffersIsStaleUntilReinstalled() {
+        QVERIFY(StartBackend());
+        QCOMPARE(PluginState("install"), QString("installed"));
+        const QString plugin = Path("data/claude-plugin/roost/");
+        const QString script = plugin + "bin/roost-show";
+        QVERIFY(QFileInfo(script).isExecutable());
+        // Not ours.
+        WriteFile(plugin + ".DS_Store", "x");
+        QCOMPARE(PluginState("status"), QString("installed"));
+        const auto reinstalled = [this] {
+            QCOMPARE(PluginState("status"), QString("stale"));
+            QCOMPARE(PluginState("install"), QString("installed"));
+            QCOMPARE(PluginState("status"), QString("installed"));
+        };
+        QVERIFY(QFile::remove(plugin + "skills/show/SKILL.md"));
+        reinstalled();
+        QVERIFY(QFile::setPermissions(
+            script, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        reinstalled();
+        QVERIFY(QFileInfo(script).isExecutable());
+        WriteFile(plugin + "skills/gone/SKILL.md", "x");
+        reinstalled();
+    }
+
     // A reinstall whose uninstall fails reports it and leaves the copy that
     // Claude Code still reads as it was.
     void AFailedUninstallStopsTheReinstall() {
