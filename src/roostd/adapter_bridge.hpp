@@ -38,6 +38,9 @@ struct AgentSession {
     // When the session was last active, milliseconds since the epoch; 0 if the
     // adapter does not tell.
     qint64 ActiveAt = 0;
+    // The adapter knows the process of the session is gone; false if it is
+    // alive or the adapter does not tell.
+    bool Ended = false;
     // What a blocked, done or failed session waits for or did; empty if the
     // adapter does not tell.
     QString Detail;
@@ -48,8 +51,8 @@ struct AgentSession {
     bool operator==(const AgentSession&) const = default;
 };
 
-// {agent, id, title, cwd, state, startedAt?, activeAt?, detail?, prs?}, state
-// in lowercase.
+// {agent, id, title, cwd, state, startedAt?, activeAt?, ended?, detail?, prs?},
+// state in lowercase.
 QJsonObject ToJson(const AgentSession& session);
 
 // The session as roostd serves it (sessions.list, session.stateChanged): the
@@ -61,7 +64,7 @@ QJsonObject ToServedJson(const AgentSession& session, const QString& name,
                          qint64 waitingSince = 0);
 
 // A session as an adapter sends it: {id, state, title?, cwd?, startedAt?,
-// activeAt?, detail?, prs?}.
+// activeAt?, ended?, detail?, prs?}.
 // Unknown keys are ignored.
 std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
                                                      const QJsonValue& value);

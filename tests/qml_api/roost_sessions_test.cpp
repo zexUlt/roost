@@ -50,7 +50,8 @@ QJsonObject WorkingRow() {
             {"cwd", "/tmp"},
             {"state", "working"},
             {"startedAt", qint64{1700000000000}},
-            {"activeAt", qint64{1700000100000}}};
+            {"activeAt", qint64{1700000100000}},
+            {"ended", true}};
 }
 
 // agent.json of the fixture plugin: what its backend answers to

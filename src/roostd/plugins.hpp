@@ -232,7 +232,8 @@ private:
     // Whether the plugin is the one that serves the agent.
     bool ServesAgent(const QString& pluginId, const QString& agent) const;
     // The session as served: the given name, if any, as the title, and when it
-    // started to wait, if it is blocked. Counts as an observation of its state.
+    // started to wait, if it is blocked, `ended` then holding for the whole
+    // wait (WaitingSince). Counts as an observation of its state.
     QJsonObject Served(const AgentSession& session);
     // Lists the agents once and observes every row, so a session that waits
     // already is stamped now.

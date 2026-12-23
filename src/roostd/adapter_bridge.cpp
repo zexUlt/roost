@@ -80,6 +80,9 @@ QJsonObject ToJson(const AgentSession& session) {
     if (session.ActiveAt != 0) {
         json.insert(QStringLiteral("activeAt"), session.ActiveAt);
     }
+    if (session.Ended) {
+        json.insert(QStringLiteral("ended"), true);
+    }
     if (!session.Detail.isEmpty()) {
         json.insert(QStringLiteral("detail"), session.Detail);
     }
@@ -152,6 +155,15 @@ std::expected<AgentSession, QString> SessionFromJson(const QString& agent,
                     .arg(session.Id));
         }
         session.ActiveAt = *milliseconds;
+    }
+    const QJsonValue ended = object.value(QStringLiteral("ended"));
+    if (!ended.isUndefined()) {
+        if (!ended.isBool()) {
+            return std::unexpected(
+                QStringLiteral("ended of session %1 must be a boolean")
+                    .arg(session.Id));
+        }
+        session.Ended = ended.toBool();
     }
     if (!ReadString(object, QStringLiteral("detail"), session.Detail)) {
         return std::unexpected(

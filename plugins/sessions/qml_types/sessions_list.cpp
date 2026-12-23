@@ -128,7 +128,7 @@ QStringList SessionsList::sourceRoleNames() {
             QStringLiteral("title"),      QStringLiteral("cwd"),
             QStringLiteral("state"),      QStringLiteral("startedAt"),
             QStringLiteral("agentTitle"), QStringLiteral("waitingSince"),
-            QStringLiteral("activeAt")};
+            QStringLiteral("activeAt"),   QStringLiteral("ended")};
 }
 
 int SessionsList::rowCount(const QModelIndex& parent) const {
@@ -1111,6 +1111,7 @@ std::vector<SessionEntry> SessionsList::readSource() const {
         entry.StartedAt = read(at, "startedAt").toLongLong();
         entry.WaitingSince = read(at, "waitingSince").toLongLong();
         entry.ActiveAt = read(at, "activeAt").toLongLong();
+        entry.Ended = read(at, "ended").toBool();
         out.push_back(std::move(entry));
     }
     return out;

@@ -1119,7 +1119,7 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
         for (const Session& session : listing->Sessions) {
             known.insert(session.Id, session);
             ids.append(session.Id);
-            // A new session, or one whose state, title or cwd changed.
+            // A new session, or one whose row changed (activeAt aside).
             const auto before = Known_
                                     ? Known_->constFind(session.Id)
                                     : QHash<QString, Session>::const_iterator();
@@ -1127,7 +1127,8 @@ void Adapter::OnPolled(std::expected<Listing, QString> listing) {
                 (before == Known_->cend() || before->State != session.State ||
                  before->Title != session.Title ||
                  before->WorkingDirectory != session.WorkingDirectory ||
-                 before->Prs != session.Prs)) {
+                 before->Prs != session.Prs ||
+                 before->Ended != session.Ended)) {
                 Notify(QStringLiteral("session.stateChanged"),
                        QJsonObject{
                            {QStringLiteral("agent"), AGENT},

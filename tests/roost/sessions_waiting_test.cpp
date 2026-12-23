@@ -100,7 +100,9 @@ private:
     // (the row of BETA: state blocked, status idle) and the rest as the
     // fixture has them, but BETA, which works when it is not among them. The
     // file is replaced whole.
-    bool ListBlocked(const QStringList& blocked) const {
+    // Those of `ended` have no process: no `pid` and no `status`.
+    bool ListBlocked(const QStringList& blocked,
+                     const QStringList& ended = {}) const {
         QJsonArray rows;
         for (const QJsonValue& value :
              QJsonDocument::fromJson(
@@ -113,6 +115,10 @@ private:
             } else if (row.value("state") == "blocked") {
                 row["state"] = "working";
                 row["status"] = "busy";
+            }
+            if (ended.contains(row.value("id").toString())) {
+                row.remove("pid");
+                row.remove("status");
             }
             rows.append(row);
         }
@@ -275,6 +281,33 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(ScreenNow().contains(Greeting(expected)),
                                      TIMEOUT_MS);
             QVERIFY(NoticeNow().isEmpty());
+        }
+    }
+
+    // The process of DELTA, which waits longest, ends between two polls and
+    // comes back, as when roost opens it: the live BETA and ALPHA go first,
+    // DELTA after them, round after round, and its wait is not started anew.
+    void NextWaitingKeepsARevivedSessionAfterTheLiveOnes() {
+        FailOnWarnings();
+        BootWithDeltaWaitingFirst();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const qint64 since = StampOf(DELTA);
+        QVERIFY(ListBlocked({DELTA, BETA, ALPHA}, {DELTA}));
+        QTRY_VERIFY_WITH_TIMEOUT(StampOf(ALPHA) > 0, TIMEOUT_MS);
+        // The process is back. GAMMA marks the poll that saw it, and its drop
+        // the one after: by then every row of the former has come.
+        QVERIFY(ListBlocked({DELTA, BETA, ALPHA, GAMMA}));
+        QTRY_VERIFY_WITH_TIMEOUT(StampOf(GAMMA) > 0, TIMEOUT_MS);
+        QVERIFY(ListBlocked({DELTA, BETA, ALPHA}));
+        QTRY_COMPARE_WITH_TIMEOUT(StampOf(GAMMA), qint64{0}, TIMEOUT_MS);
+        QCOMPARE(StampOf(DELTA), since);
+        for (const QString& expected :
+             {BETA, ALPHA, DELTA, BETA, ALPHA, DELTA}) {
+            PressNextWaiting();
+            QTRY_COMPARE_WITH_TIMEOUT(SelectedId(), expected, TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(Terminal()->hasActiveFocus(), TIMEOUT_MS);
         }
     }
 
