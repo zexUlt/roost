@@ -271,28 +271,67 @@ private slots:
         QVERIFY(testing::DetachedDaemons::IsAlive(pid));
     }
 
-    // A roostd that dies before it holds the socket lock (here: the directory
-    // of the socket is open to others) says why in roostd.start.log, and the
-    // launcher names that file when the start times out.
-    void ARoostdThatDiesEarlySaysWhyInTheStartLog() {
+    // A roostd that refuses (here: the directory of the socket is open to
+    // others) gives the reason it added to the start log and is not started
+    // again, however often the Api finds nobody.
+    void ARefusingRoostdIsStartedOnce() {
         QVERIFY(QFile::setPermissions(Dir_->filePath("run"),
                                       QFile::ReadOwner | QFile::WriteOwner |
                                           QFile::ExeOwner | QFile::ReadGroup |
                                           QFile::ExeGroup | QFile::ReadOther |
                                           QFile::ExeOther));
+        // A line of an earlier start is not the reason of this one.
+        QFile earlier(Dir_->filePath("run/roostd.start.log"));
+        // The directory is still writable by its owner.
+        QVERIFY(earlier.open(QIODevice::WriteOnly));
+        earlier.write("2026-01-01T00:00:00.000 pid=2 C roostd: stale\n");
+        earlier.close();
         api::Api api(FastRetry());
-        DaemonLauncher launcher(api, Command(), 500ms, Counting());
-        QSignalSpy failed(&launcher, &DaemonLauncher::FailureChanged);
+        DaemonLauncher launcher(
+            api, Command(), DaemonLauncher::DEFAULT_START_TIMEOUT, Counting());
+        QSignalSpy noListener(&api, &api::Api::NoListener);
         api.Connect(Socket());
-        QTRY_VERIFY_WITH_TIMEOUT(!launcher.Failure().isEmpty(), TIMEOUT_MS);
-        QVERIFY2(launcher.Failure().contains("roostd.start.log"),
+        QTRY_VERIFY_WITH_TIMEOUT(launcher.GaveUp(), TIMEOUT_MS);
+        QVERIFY2(launcher.Failure().startsWith("roostd did not start: ") &&
+                     launcher.Failure().endsWith("chmod 700 it. Then press "
+                                                 "Retry."),
                  qPrintable(launcher.Failure()));
-        QFile log(Dir_->filePath("run/roostd.start.log"));
-        QVERIFY(log.open(QIODevice::ReadOnly));
-        const QByteArray text = log.readAll();
-        QVERIFY2(text.contains("chmod 700"), text.constData());
-        QVERIFY(!QFile::exists(Dir_->filePath("run/roostd.log")));
+        QVERIFY(!launcher.Starting());
+        const qsizetype seen = noListener.size();
+        QTRY_VERIFY_WITH_TIMEOUT(noListener.size() >= seen + 3, TIMEOUT_MS);
+        QCOMPARE(Starts_.load(), 1);
         QVERIFY(!QFile::exists(Lock()));
+    }
+
+    // Any other exit may pass: roostd is started again after the timeout, and
+    // the failure names the last critical line.
+    void AnotherExitIsRetried() {
+        api::Api api(FastRetry());
+        DaemonLauncher::Command command{
+            QStringLiteral("/bin/sh"),
+            {"-c",
+             "echo '2026-01-01T00:00:00.000 pid=1 C roostd: no luck' >&2; "
+             "echo trailing >&2; exit 1"},
+            Dir_->filePath("run/roostd.start.log")};
+        DaemonLauncher launcher(api, command, 500ms, Counting());
+        api.Connect(Socket());
+        QTRY_VERIFY_WITH_TIMEOUT(Starts_.load() >= 2, TIMEOUT_MS);
+        QVERIFY(!launcher.GaveUp());
+        QCOMPARE(launcher.Failure(),
+                 "roostd did not start: no luck; see " + command.StartLog);
+    }
+
+    // RetryNow does not wait for the backoff.
+    void RetryNowAttemptsAtOnce() {
+        api::Api api({.FirstReconnectDelay = 1h, .MaxReconnectDelay = 1h});
+        QSignalSpy noListener(&api, &api::Api::NoListener);
+        // Said after the retry is scheduled.
+        QSignalSpy disconnected(&api, &api::Api::Disconnected);
+        api.Connect(Socket());
+        QTRY_COMPARE_WITH_TIMEOUT(disconnected.size(), 1, TIMEOUT_MS);
+        QCOMPARE(noListener.size(), 1);
+        api.RetryNow();
+        QTRY_COMPARE_WITH_TIMEOUT(noListener.size(), 2, TIMEOUT_MS);
     }
 
     // The program that does not exist: a failed start with the reason, no

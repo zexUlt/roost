@@ -7,16 +7,21 @@
 #include <QQmlApplicationEngine>
 #include <QQmlExtensionPlugin>
 #include <QQuickItem>
+#include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <chrono>
 #include <memory>
+#include <optional>
 
 #include "api/api.hpp"
+#include "helpers/detached_daemons.hpp"
 #include "helpers/refusing_server.hpp"
 #include "helpers/scoped_env.hpp"
+#include "helpers/snapshot.hpp"
 #include "qml_api/roost_singleton.hpp"
 #include "roost/controls_style.hpp"
 #include "roost/daemon_launcher.hpp"
@@ -31,6 +36,28 @@ Q_IMPORT_QML_PLUGIN(Roost_ShellPlugin)
 
 namespace {
 constexpr int TIMEOUT_MS = 10000;
+
+// The dark theme for the pictures: the test theme lays these tokens over the
+// default ones.
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "promptBackground": "#1c2f4d", "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4", "bannerBackground": "#2a2416",
+    "bannerText": "#e0b36a"
+})";
 }  // namespace
 
 class ShellStartingTest : public QObject {
@@ -133,44 +160,77 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Starts_ >= 2, TIMEOUT_MS);
     }
 
-    // A roostd that dies before it holds the socket lock (the directory of the
-    // socket is open to others): when the start times out the banner names
-    // roostd.start.log, which has the message of roostd.
-    void TheBannerNamesTheStartLogWhenTheStartTimesOut() {
-        QVERIFY(QDir().mkpath(Dir_.filePath("run")));
-        QVERIFY(QFile::setPermissions(Dir_.filePath("run"),
-                                      QFile::ReadOwner | QFile::WriteOwner |
-                                          QFile::ExeOwner | QFile::ReadGroup |
-                                          QFile::ExeGroup | QFile::ReadOther |
-                                          QFile::ExeOther));
-        const QString socket = Dir_.filePath("run/roostd.sock");
-        const QString startLog = Dir_.filePath("run/roostd.start.log");
+    // A roostd that refuses (the directory of the socket is open to others):
+    // the banner says why and what to do, roostd is not started in a loop, and
+    // after the fix Retry connects.
+    void ARefusingRoostdWaitsForRetry_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<bool>("elsewhere");
+        QTest::newRow("light, Retry") << false << false;
+        QTest::newRow("dark, started by other means") << true << true;
+    }
+
+    void ARefusingRoostdWaitsForRetry() {
+        QFETCH(bool, dark);
+        QFETCH(bool, elsewhere);
+        QTemporaryDir dir;
+        const QString run = dir.filePath("run");
+        QVERIFY(QDir().mkpath(run));
+        const auto mine =
+            QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+        QVERIFY(QFile::setPermissions(
+            run, mine | QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther |
+                     QFile::ExeOther));
+        const QString socket = run + "/roostd.sock";
+        testing::DetachedDaemons daemons({socket + ".lock"});
+        // The window goes before the daemons are stopped, or its launcher
+        // would start another one.
+        const auto closeFirst = qScopeGuard([this] { cleanup(); });
         testing::ScopedEnv socketEnv("ROOST_SOCKET", socket.toUtf8());
         testing::ScopedEnv configEnv("ROOST_CONFIG",
-                                     Dir_.filePath("config").toUtf8());
-        Boot(socket, 500ms, {QStringLiteral(ROOSTD_PATH), {}, startLog}, true);
-        QStringList atEnd;
-        connect(Launcher_.get(), &DaemonLauncher::StartingChanged, this,
-                [this, &atEnd](bool starting) {
-                    if (!starting) {
-                        atEnd.append(BannerText());
-                    }
-                });
-        QTRY_VERIFY_WITH_TIMEOUT(!atEnd.isEmpty(), TIMEOUT_MS);
-        QCOMPARE(atEnd.first(), "roostd did not start; see " + startLog);
-        QFile log(startLog);
-        QVERIFY(log.open(QIODevice::ReadOnly));
-        const QByteArray text = log.readAll();
-        QVERIFY2(text.contains("chmod 700"), text.constData());
-        // The retries start roostd again; the banner keeps the reason.
-        const int startsAtEnd = Starts_;
-        QTRY_VERIFY_WITH_TIMEOUT(Starts_ > startsAtEnd && Launcher_->Starting(),
-                                 TIMEOUT_MS);
-        QCOMPARE(BannerText(), "roostd did not start; see " + startLog);
-        // Text only: nothing else of the window changes.
-        QVERIFY(
-            Root()->findChild<QQuickItem*>("connectionBanner")->isVisible());
-        QVERIFY(!Root()->findChild<QQuickItem*>("retryButton")->isVisible());
+                                     dir.filePath("config").toUtf8());
+        testing::ScopedEnv pluginsEnv("ROOST_PLUGINS_PATH",
+                                      dir.filePath("plugins").toUtf8());
+        std::optional<testing::ScopedEnv> themeFile;
+        if (dark) {
+            QFile file(dir.filePath("dark.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(DARK_THEME);
+            file.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              file.fileName().toUtf8());
+        }
+        const DaemonLauncher::Command command{QStringLiteral(ROOSTD_PATH),
+                                              {"--log", run + "/roostd.log"},
+                                              run + "/roostd.start.log"};
+        Boot(socket, DaemonLauncher::DEFAULT_START_TIMEOUT, command, true);
+        if (dark) {
+            QCOMPARE(Singleton_->theme()->follow({{"theme", "test"}}),
+                     QString("test"));
+        }
+        QSignalSpy noListener(Api_.get(), &api::Api::NoListener);
+        QTRY_VERIFY_WITH_TIMEOUT(Launcher_->GaveUp(), TIMEOUT_MS);
+        QCOMPARE(Connection(), QString("startFailed"));
+        QVERIFY2(BannerText().contains("chmod 700 it. Then press Retry."),
+                 qPrintable(BannerText()));
+        QQuickItem* const retry = Root()->findChild<QQuickItem*>("retryButton");
+        QVERIFY(retry->isVisible());
+        const qsizetype seen = noListener.size();
+        QTRY_VERIFY_WITH_TIMEOUT(noListener.size() >= seen + 3, TIMEOUT_MS);
+        QCOMPARE(Starts_, 1);
+        QVERIFY(testing::SaveSnapshot(qobject_cast<QQuickWindow*>(Root()),
+                                      dark ? "dark" : "light"));
+
+        QVERIFY(QFile::setPermissions(run, mine));
+        if (elsewhere) {
+            QVERIFY(DaemonLauncher::StartDetached(command).has_value());
+        } else {
+            QVERIFY(QMetaObject::invokeMethod(retry, "clicked"));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Connection(), QString("connected"),
+                                  TIMEOUT_MS);
+        QCOMPARE(Starts_, elsewhere ? 1 : 2);
+        QVERIFY(!retry->isVisible());
     }
 
     // A program that does not exist: the banner says it could not be started,

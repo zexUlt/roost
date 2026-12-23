@@ -47,7 +47,13 @@ namespace roost {
 // A start that fails (the process does not start, or the timeout passes
 // without a connection) leaves a Failure() text until roostd answers
 // (Connected or Refused); later starts keep it, the window shows it in the
-// banner.
+// banner. The text has the reason of the roostd that exited, the last critical
+// line it added to the start log, if there is one.
+//
+// A roostd that exits with protocol::DAEMON_EXIT_REFUSED would refuse again:
+// the start ends at once, GaveUp() is true and NoListener starts nothing until
+// AllowStart() (the Retry of the banner) or an answer from a roostd that came
+// up by other means.
 class DaemonLauncher : public QObject {
     Q_OBJECT
 
@@ -61,10 +67,13 @@ public:
         QString StartLog;
         // The environment of the process; none: the one of this process.
         std::optional<QProcessEnvironment> Environment = std::nullopt;
+        // Told the exit code of the process if it ends while this one runs; -1
+        // for a crash.
+        std::function<void(int)> Exited = nullptr;
     };
 
-    // Starts the process; the reason if it did not start. The default detaches
-    // it (StartDetached). A test replaces it to count the starts.
+    // Starts the process; the reason if it did not start. The default is
+    // StartDetached. A test replaces it to count the starts.
     using StartFunction =
         std::function<std::expected<void, QString>(const Command&)>;
 
@@ -89,7 +98,9 @@ public:
     // Starts the process alone in its own session, with no terminal and no
     // inherited descriptors, in $HOME, so that it outlives the window. Its
     // standard output and error go to `command.StartLog`, else /dev/null. On
-    // failure the reason from QProcess.
+    // failure the reason from QProcess. It stays a child of this process (its
+    // QProcess is never destroyed while it runs), so that `command.Exited` can
+    // be told how it ended.
     static std::expected<void, QString> StartDetached(const Command& command);
 
     // `api` is listened to, not owned. `environment`: how to get the
@@ -109,6 +120,13 @@ public:
     // Why the last start failed, empty after a start, a connection or a
     // refusal; the window shows it in the banner.
     const QString& Failure() const { return Failure_; }
+
+    // Whether roostd refused to start and no start follows by itself.
+    bool GaveUp() const { return GaveUp_; }
+
+    // The person's Retry after GaveUp(): the failure is forgotten, the next
+    // NoListener starts roostd. Does nothing otherwise.
+    void AllowStart();
 
     // Whether Restart() is waiting for the old roostd to go.
     bool Restarting() const { return Restarting_; }
@@ -156,6 +174,10 @@ signals:
 private:
     void OnNoListener();
     void OnTimeout();
+    void OnExited(int start, int exitCode);
+    // The last critical line that the start in flight added to the start log,
+    // else its last line; empty without one.
+    QString StartLogReason() const;
     // Starts roostd, or the read of the environment it waits for; false if
     // the process did not start.
     bool BeginStart();
@@ -183,6 +205,12 @@ private:
     // The start in flight is the one that a Restart() makes.
     bool FromRestart_ = false;
     QString Failure_;
+    bool GaveUp_ = false;
+    // The number of the start in flight, so that the exit of an earlier one is
+    // not taken for it, the size of the start log before it, and why it exited.
+    int StartNumber_ = 0;
+    qint64 LogOffset_ = 0;
+    QString ExitReason_;
 };
 
 }  // namespace roost

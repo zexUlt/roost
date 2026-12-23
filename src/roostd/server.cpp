@@ -317,10 +317,7 @@ Server::~Server() {
     qDeleteAll(findChildren<Connection*>(Qt::FindDirectChildrenOnly));
 }
 
-std::expected<void, QString> Server::Listen(const QString& socketPath) {
-    if (Listener_ != nullptr) {
-        return std::unexpected(QStringLiteral("already listening"));
-    }
+std::expected<void, QString> Server::PrepareSocket(const QString& socketPath) {
     if (!QDir::isAbsolutePath(socketPath)) {
         return std::unexpected(
             QStringLiteral("socket path \"%1\" is not absolute")
@@ -333,8 +330,14 @@ std::expected<void, QString> Server::Listen(const QString& socketPath) {
                 .arg(socketPath)
                 .arg(maxPath));
     }
-    if (auto ready = PrepareDirectory(QFileInfo(socketPath).absolutePath());
-        !ready) {
+    return PrepareDirectory(QFileInfo(socketPath).absolutePath());
+}
+
+std::expected<void, QString> Server::Listen(const QString& socketPath) {
+    if (Listener_ != nullptr) {
+        return std::unexpected(QStringLiteral("already listening"));
+    }
+    if (auto ready = PrepareSocket(socketPath); !ready) {
         return ready;
     }
 
