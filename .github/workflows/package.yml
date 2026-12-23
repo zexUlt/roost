@@ -128,20 +128,23 @@ jobs:
     if: needs.changes.outputs.needed == 'true'
     runs-on: macos-15
     env:
-      # A tag and a release are never signed ad hoc for want of a secret.
-      ROOST_SIGN_REQUIRED: ${{ startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true' }}
+      # A tag, a release and its rehearsal (draft_release) are never signed ad
+      # hoc for want of a secret.
+      ROOST_SIGN_REQUIRED: ${{ startsWith(github.ref, 'refs/tags/v') || needs.changes.outputs.release == 'true' || inputs.draft_release }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install build tools
         run: brew install ninja ccache
 
-      - uses: jurplel/install-qt-action@v4
+      # By commit, not by tag: this job has the signing key, and a step before it
+      # could put its own tools in PATH (11-build.md).
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06  # v4
         with:
           version: ${{ env.QT_VERSION }}
           cache: true
 
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29  # v2
         with:
           version: ${{ env.ZIG_VERSION }}
           use-cache: false

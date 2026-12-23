@@ -24,6 +24,7 @@ if [ "${GITHUB_ACTIONS:-}" != true ]; then
 fi
 keychain=${RUNNER_TEMP:?}/roost-signing.keychain-db
 searched=$RUNNER_TEMP/roost-signing.search-list
+p12=$RUNNER_TEMP/roost-signing.p12
 
 case $command in
     setup)
@@ -39,9 +40,8 @@ case $command in
         identity=$(openssl x509 -in "$root/packaging/macos/roost-signing.crt" -noout -fingerprint -sha1 |
             sed 's/^.*=//; s/://g')
         umask 077
-        p12=$(mktemp "$RUNNER_TEMP/roost-signing.XXXXXX")
         trap 'rm -f "$p12"' EXIT
-        printf '%s' "$MACOS_SIGN_P12" | base64 -D >"$p12"
+        printf '%s' "$MACOS_SIGN_P12" | base64 --decode >"$p12"
         # Of the keychain made here: nobody else needs it.
         password=$(openssl rand -hex 24)
         security create-keychain -p "$password" "$keychain"
@@ -67,6 +67,8 @@ case $command in
         echo "$identity"
         ;;
     cleanup)
+        # Left only by a setup that was killed.
+        rm -f "$p12"
         if [ -s "$searched" ]; then
             list=()
             while IFS= read -r line; do
