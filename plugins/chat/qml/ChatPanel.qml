@@ -389,6 +389,7 @@ FocusScope {
         openError = "";
         noChat = false;
         actionError = "";
+        categoriesRefusal = "";
         following = true;
         readSettings();
         model.historyRequested.connect(before => requestHistory(model, ref, before));
@@ -500,14 +501,19 @@ FocusScope {
         });
     }
 
+    // Said in the context card, which stays open over the input.
+    property string categoriesRefusal: ""
+    onCategoriesRefusalChanged: if (categoriesRefusal !== "")
+        Accessible.announce(categoriesRefusal, Accessible.Assertive)
+
     function requestContext(model, ref) {
-        actionError = "";
+        categoriesRefusal = "";
         Roost.commands.run(ref.agent + ".chat.readContext", {
             "session": ref.id
         }, error => {
             if (chat === model && error) {
                 const prefix = error.data && error.data.unconfirmed === true ? "" : "Categories not read: ";
-                actionError = prefix + errorText(error);
+                categoriesRefusal = prefix + errorText(error);
             }
         });
     }
@@ -3172,6 +3178,7 @@ FocusScope {
             id: bar
 
             chat: root.chat
+            categoriesRefusal: root.categoriesRefusal
             visible: root.chat !== null && root.feedShown && shownAny
             Layout.fillWidth: true
             Layout.minimumWidth: 0

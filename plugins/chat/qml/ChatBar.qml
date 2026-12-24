@@ -56,10 +56,14 @@ RowLayout {
     // Why the categories cannot be read now; empty when they can.
     readonly property string categoriesLock: working ? "Claude is working. Read the categories when it is done." : dialogOpen ? "Answer the dialog first." : switchGoes ? "Wait for the change of the model to finish." : ""
     readonly property string categoriesError: "Could not read the categories. Open the terminal to see /context."
+    // Why the command that reads them was refused; set by the panel.
+    property string categoriesRefusal: ""
     // The chat whose read was seen to go: only its end is said.
     property var readingOf: null
+    // The number of the last answer when that read was seen.
+    property var readingCount
     readonly property bool switchGoes: switching.state === "pending" || switching.state === "waiting"
-    readonly property bool effortLocked: switchGoes || dialogOpen
+    readonly property bool effortLocked: switchGoes || dialogOpen || readingCategories
     // The backend refuses a model to a session that works.
     readonly property bool working: chat !== null && chat.state === "working"
     readonly property bool modelLocked: effortLocked || working
@@ -101,11 +105,13 @@ RowLayout {
     onCategoriesChanged: {
         if (readingOf === chat && categories.state === "failed") {
             Accessible.announce(categoriesError, Accessible.Assertive);
-        } else if (readingOf === chat && categories.state === "idle") {
+        } else if (readingOf === chat && categories.state === "idle" && categories.count !== undefined && categories.count !== readingCount) {
+            // Idle with no new answer is a read that was dropped.
             Accessible.announce("Categories updated");
         }
         // Not readingCategories: its binding may not have run yet.
         readingOf = categories.state === "pending" ? chat : null;
+        readingCount = categories.count;
     }
     onLimitChanged: if (limit === null)
         usagePopup.close()
@@ -296,6 +302,12 @@ RowLayout {
         return sum;
     }
 
+    // The time of `seconds` of the epoch, with the date when it is not today's.
+    function timeOf(seconds) {
+        const when = new Date(seconds * 1000);
+        return Qt.formatDateTime(when, when.toDateString() === new Date(nowMs).toDateString() ? "HH:mm" : "d MMM HH:mm");
+    }
+
     readonly property real iconSize: Math.round(14 * Roost.theme.fontScale)
 
     FontMetrics {
@@ -307,7 +319,7 @@ RowLayout {
     Timer {
         interval: 10000
         repeat: true
-        running: usagePopup.visible
+        running: usagePopup.visible || contextPopup.visible
         onTriggered: root.nowMs = root.clock()
     }
 
@@ -929,6 +941,13 @@ RowLayout {
             }
 
             Note {
+                objectName: "chatModelReading"
+                visible: root.readingCategories && !root.dialogOpen
+                text: "Wait for the categories to be read."
+                Layout.bottomMargin: Roost.theme.spaceSmall
+            }
+
+            Note {
                 visible: root.dialogOpen && !root.switchGoes
                 text: "Answer the dialog first."
                 Layout.bottomMargin: Roost.theme.spaceSmall
@@ -1111,7 +1130,7 @@ RowLayout {
 
             Note {
                 objectName: "chatContextEstimated"
-                text: "By category" + (root.categories.at > 0 ? ", estimated at " + Qt.formatTime(new Date(root.categories.at * 1000), "HH:mm") : "")
+                text: "By category" + (root.categories.at > 0 ? ", estimated at " + root.timeOf(root.categories.at) : "")
             }
 
             Repeater {
@@ -1132,6 +1151,13 @@ RowLayout {
             color: Roost.theme.error
             // No line break after the slash of the command.
             text: root.categoriesError.replace("/", "/\u2060")
+        }
+
+        Note {
+            objectName: "chatContextCategoriesRefusal"
+            visible: root.categoriesRefusal !== ""
+            color: Roost.theme.error
+            text: root.categoriesRefusal
         }
 
         Note {

@@ -2805,6 +2805,7 @@ private slots:
         QCOMPARE(rows.first().toObject(),
                  (QJsonObject{{"name", "System prompt"}, {"tokens", "2.7k"}}));
         QVERIFY(Categories().value("at").toInteger() > 0);
+        QCOMPARE(Categories().value("count").toInt(), 1);
         QVERIFY(!LastStatusValue("queued").isArray());
         QCOMPARE(Backend_.Sends.size(), 1);
         AppendTo(Transcript(Dir_->path(), SID1),
@@ -2821,6 +2822,13 @@ private slots:
                                   6, TIMEOUT_MS);
         QCOMPARE(Categories().value("state").toString(), "idle");
         QVERIFY(Backend_.Sends.isEmpty());
+        // The same records once more: only the number tells the answers apart.
+        const QJsonObject first = Categories();
+        AppendTo(Transcript(Dir_->path(), SID1), ContextRecords());
+        QTRY_COMPARE_WITH_TIMEOUT(Categories().value("count").toInt(), 2,
+                                  TIMEOUT_MS);
+        QCOMPARE(Categories().value("rows"), first.value("rows"));
+        QCOMPARE(Categories().value("at"), first.value("at"));
     }
 
     void TheCategoriesAreNotReadWhileTheSessionWorksOrAsks_data() {

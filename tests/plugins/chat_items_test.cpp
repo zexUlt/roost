@@ -1325,11 +1325,15 @@ private slots:
         QTest::newRow("another column")
             << QByteArray("| Percentage |") << QByteArray("| Share | Of |")
             << QString();
-        QTest::newRow("no table") << QByteArray("### Estimated")
-                                  << QByteArray(
-                                         "### Estimated\\n\\nnone\\n\\n"
-                                         "| Server | Tokens |\\n###")
-                                  << all;
+        QTest::newRow("another table first")
+            << QByteArray("### Estimated")
+            << QByteArray(
+                   "### Estimated\\n\\nnone\\n\\n"
+                   "| Server | Tokens |\\n###")
+            << all;
+        QTest::newRow("no table")
+            << QByteArray("| Category | Tokens | Percentage |")
+            << QByteArray("none") << QString();
     }
     void TheTableOfContextIsRead() {
         QFETCH(QByteArray, from);

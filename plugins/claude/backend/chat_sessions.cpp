@@ -663,6 +663,8 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
         }
         categories.insert(Key("rows"), rows);
         categories.insert(Key("at"), last.At);
+        // Tells a new answer from the last one, also with the same numbers.
+        categories.insert(Key("count"), last.Count);
     }
     status.insert(Key("categories"), categories);
     if (chat.Change && !reading) {

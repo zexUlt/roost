@@ -103,10 +103,10 @@ qint64 NumberAfter(QByteArrayView text, QByteArrayView marker,
     return ok ? value : fallback;
 }
 
-// Of the output of a command that changed nothing, as much as the chat shows.
 // The table of `/context` has about ten short rows.
 constexpr std::size_t MAX_CATEGORIES = 32;
 constexpr qsizetype MAX_CATEGORY_TEXT = 64;
+// Of the output of a command that changed nothing, as much as the chat shows.
 constexpr qsizetype MAX_REPLY_TEXT = 200;
 
 }  // namespace

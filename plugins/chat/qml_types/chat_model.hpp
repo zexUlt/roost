@@ -86,7 +86,8 @@ class ChatModel : public QAbstractListModel {
     // when there is none.
     Q_PROPERTY(QVariantMap switching READ switching NOTIFY statusChanged)
     // What the context is made of, from `status`: {state: idle|pending|failed,
-    // rows?: [{name, tokens}], at?}; empty for an agent that cannot tell.
+    // rows?: [{name, tokens}], at?, count?}; empty for an agent that cannot
+    // tell.
     Q_PROPERTY(QVariantMap categories READ categories NOTIFY statusChanged)
     // The card of the dialog that waits for the person, {} when none.
     Q_PROPERTY(QVariantMap dialog READ dialog NOTIFY statusChanged)

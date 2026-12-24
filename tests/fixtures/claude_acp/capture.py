@@ -564,9 +564,10 @@ CONTEXT_MARKDOWN = """## Context Usage
 
 
 def context_real():
-    # The records of `/context` (Claude Code 2.1.325): the command and the
-    # picture of the screen as `system` records, then the Markdown of it as a
-    # meta `user` record, which is no message of the person.
+    # Written by hand, only the updates are the adapter's: repeats the real
+    # records of `/context` of Claude Code 2.1.325, the command and the picture
+    # of the screen as `system` records, then the Markdown of it as a meta
+    # `user` record, which is no message of the person.
     t = Transcript()
     t.user("Neutral sample prompt.", origin={"kind": "human"}, promptId="prompt-1")
     t.text("Neutral sample text.")
@@ -577,6 +578,8 @@ def context_real():
           content="<local-command-stdout> \u001b[1mContext Usage\u001b[22m</local-command-stdout>").pop("message")
     t.user(CONTEXT_MARKDOWN, isMeta=True, promptId="prompt-2")
     t.text("Neutral text after the command.")
+    for entry in t.entries:
+        entry["version"] = "2.1.325"
     return t, None, {}
 
 
