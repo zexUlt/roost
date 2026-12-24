@@ -21,17 +21,16 @@ std::chrono::milliseconds QuotaBackoff(std::chrono::milliseconds poll,
                                        std::chrono::milliseconds max,
                                        int failures);
 
-// The rate limits of the account for the status line (design.md §7, "Chat
-// Claude"): `quota/status` of a second ACP adapter process (the one that
-// reads chats runs no `claude`), read through one service session of it. The
-// session is made at the
-// first poll (`session/new` starts a Claude Code process, and `quota/status`
-// reads the usage through its query; no prompt is ever sent), then
-// `quota/status` is asked at once, then every Poll, and the adapter's own
-// `quota/status_update` is taken when it comes. The owner starts the AcpReader
-// (Begin) while a chat has a status line to feed, after the one that reads is
-// ready, and stops it (and Stop() here) when none has or with that one; this
-// starts it only again after it ended by itself.
+// The rate limits of the account for the chats and their status lines
+// (design.md §7, "Chat Claude"): `quota/status` of a second ACP adapter process
+// (the one that reads chats runs no `claude`), read through one service session
+// of it. The session is made at the first poll (`session/new` starts a Claude
+// Code process, and `quota/status` reads the usage through its query; no prompt
+// is ever sent), then `quota/status` is asked at once, then every Poll, and the
+// adapter's own `quota/status_update` is taken when it comes. The owner starts
+// the AcpReader (Begin) while a chat is open, after the one that reads is
+// ready, releases it with the last close and stops it (and Stop() here) with
+// that one; this starts it only again after it ended by itself.
 //
 // A failed or late answer leaves no limits, closes the session, and the next
 // poll waits twice as long as the one before, up to BackoffMax; a good answer
@@ -76,11 +75,6 @@ public:
     // `available_commands_update` (MCP prompts left out); empty while the
     // adapter has told none yet; kept when the adapter ends.
     const std::vector<SlashCommand>& Commands() const { return Commands_; }
-
-    // Whether a status line needs the limits. Without it (the process runs for
-    // the commands only) no quota is polled, and the process stops once the
-    // commands have arrived; they are kept for the life of the watcher.
-    void SetStatusWanted(bool wanted);
 
     // The owner stopped the adapter (or it is going to) for good: no restart,
     // and the backoff starts over.
@@ -140,7 +134,6 @@ private:
     bool NewPending_ = false;
     // The adapter advertised no `quota`: it is not started until Stop.
     bool Disabled_ = false;
-    bool StatusWanted_ = true;
     // Inside Release: Reset keeps the limits.
     bool Releasing_ = false;
     // The Info lines are once for a process of the adapter (Reset).

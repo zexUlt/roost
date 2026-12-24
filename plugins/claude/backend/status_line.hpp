@@ -147,6 +147,21 @@ struct StatusLineSession {
     RateLimits Limits;
 };
 
+// How full the context is after an answer with `usage`: for the input of the
+// status line and for `status.context` of the chat.
+struct ContextUsage {
+    // Input tokens of the answer, the cached ones included.
+    qint64 Tokens = 0;
+    // The window of the model, and the part of it that auto-compact fills.
+    qint64 Window = 0;
+    qint64 CompactWindow = 0;
+    // Of CompactWindow; over 100 is not cut.
+    qint64 UsedPercentage = 0;
+};
+
+ContextUsage ContextOf(const TokenUsage& usage, const QString& modelId,
+                       bool wideWindow, std::optional<qint64> hookWindow);
+
 // The JSON that the command reads: only what roost knows, so no cost.
 QByteArray StatusLineJson(const StatusLineSession& session);
 
@@ -172,9 +187,6 @@ public:
     // `{rows, padding}`, or an empty object when there is no setting or the
     // command printed nothing.
     QJsonObject Output() const;
-    // There is a `statusLine` setting for the session (Changed comes when it
-    // appears or goes).
-    bool Configured() const { return Setting_.has_value(); }
     // How many times the settings were read: the watcher batches what the
     // files and the directories of the project report.
     qint64 SettingReads() const { return SettingReads_; }

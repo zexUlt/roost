@@ -109,6 +109,7 @@ void QueuedPrompts::Reset() {
     Absorbed_.clear();
     Model_.clear();
     Mode_.clear();
+    Effort_.clear();
     Usage_.reset();
     WideWindow_ = false;
     Turns_ = 0;
@@ -365,6 +366,14 @@ void QueuedPrompts::Feed(QByteArrayView line) {
             !model.isEmpty() && model != QStringLiteral("<synthetic>")) {
             Model_ = model;
             ++Turns_;
+            // Parsed: the field comes after `message`, and the input of a tool
+            // may have a key of the same name.
+            Effort_ = line.contains("\"effort\":\"")
+                          ? QJsonDocument::fromJson(line.toByteArray())
+                                .object()
+                                .value(Key("effort"))
+                                .toString()
+                          : QString();
             // shortcut: the keys are found after `"usage":{` by name, as
             // Claude Code writes them; a line with another shape gives none.
             if (const qsizetype at = line.indexOf("\"usage\":{"); at >= 0) {

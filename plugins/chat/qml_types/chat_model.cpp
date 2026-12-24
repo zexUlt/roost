@@ -220,9 +220,14 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
     const QVariantMap dialog = ParseDialog(payload.value("dialog").toMap());
     const QVariantMap statusLine =
         payload.value(QStringLiteral("statusLine")).toMap();
+    const QString effort = stringOf(payload, "effort");
+    const QVariantMap context =
+        payload.value(QStringLiteral("context")).toMap();
+    const QVariantMap limits = payload.value(QStringLiteral("limits")).toMap();
     if (State_ != state || Detail_ != detail || Problem_ != problem ||
         Mode_ != mode || Work_ != work || Queued_ != queued ||
-        Dialog_ != dialog || StatusLine_ != statusLine) {
+        Dialog_ != dialog || StatusLine_ != statusLine || Effort_ != effort ||
+        Context_ != context || Limits_ != limits) {
         Dialog_ = dialog;
         State_ = state;
         Detail_ = detail;
@@ -231,6 +236,9 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
         Work_ = work;
         Queued_ = queued;
         StatusLine_ = statusLine;
+        Effort_ = effort;
+        Context_ = context;
+        Limits_ = limits;
         emit statusChanged();
     }
 }

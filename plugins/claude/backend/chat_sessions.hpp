@@ -187,8 +187,7 @@ private:
     Chat* FindOpen(const QString& id) const;
     // A closed chat is kept loaded; it is read and published by nobody.
     void MakeWarm(Chat& chat);
-    // Starts or stops the adapter of the limits by whether a chat has a
-    // status line to feed.
+    // Starts or releases the adapter of the limits by whether a chat is open.
     void SyncQuota();
     // The warm chat goes, and the adapter with the last chat.
     // With `epoch`, only the warm chat of that close.
@@ -258,6 +257,8 @@ private:
     QJsonObject StatusOf(const Chat& chat) const;
     void PublishStatus(Chat& chat);
     // Gives the status line what the chat knows of its session.
+    // The window of the Stop hook, while the model is the one it came with.
+    static std::optional<qint64> HookWindowOf(const Chat& chat);
     void FeedStatusLine(Chat& chat);
     // Publishes an event of the session with the next `rev`.
     void PublishEvent(Chat& chat, const QString& kind, QJsonObject payload);

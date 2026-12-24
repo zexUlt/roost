@@ -67,6 +67,9 @@ public:
     const QString& Model() const { return Model_; }
     const QString& Mode() const { return Mode_; }
 
+    // The top-level `effort` of the last assistant message; empty when that
+    // record has none.
+    const QString& Effort() const { return Effort_; }
     // The usage of the last assistant message that has one; none yet: nullopt.
     const std::optional<TokenUsage>& Usage() const { return Usage_; }
     // Some assistant message had more than 200k tokens in its context, so the
@@ -103,6 +106,7 @@ private:
     QHash<QString, QString> Absorbed_;
     QString Model_;
     QString Mode_;
+    QString Effort_;
     std::optional<TokenUsage> Usage_;
     bool WideWindow_ = false;
     qint64 Turns_ = 0;
