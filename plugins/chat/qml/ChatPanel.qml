@@ -506,14 +506,28 @@ FocusScope {
     onCategoriesRefusalChanged: if (categoriesRefusal !== "")
         Accessible.announce(categoriesRefusal, Accessible.Assertive)
 
+    // An answer or its failure is newer than the refusal before it.
+    readonly property string categoriesAnswer: chat === null ? "" : (chat.categories.state === "failed") + " " + chat.categories.count
+    onCategoriesAnswerChanged: categoriesRefusal = ""
+
     function requestContext(model, ref) {
+        actionError = "";
         categoriesRefusal = "";
+        const before = categoriesAnswer;
         Roost.commands.run(ref.agent + ".chat.readContext", {
             "session": ref.id
         }, error => {
             if (chat === model && error) {
-                const prefix = error.data && error.data.unconfirmed === true ? "" : "Categories not read: ";
-                categoriesRefusal = prefix + errorText(error);
+                const unconfirmed = error.data && error.data.unconfirmed === true;
+                if (unconfirmed && categoriesAnswer !== before) {
+                    return;
+                }
+                const text = (unconfirmed ? "" : "Categories not read: ") + errorText(error);
+                if (bar.contextShown) {
+                    categoriesRefusal = text;
+                } else {
+                    actionError = text;
+                }
             }
         });
     }

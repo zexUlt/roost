@@ -6800,9 +6800,65 @@ private slots:
         QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatContextPopup"), TIMEOUT_MS);
         Open(TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            Panel()->property("categoriesRefusal").toString().isEmpty(),
+            TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
         OpenContextCard();
         QVERIFY(!In("chatContextCategoriesRefusal")->isVisible());
+    }
+
+    // "May not have been sent", and then the answer came or failed to come:
+    // one thing is said, the last one.
+    void AnAnswerTakesTheRefusalAway() {
+        BootCategories(QJsonObject{
+            {"error",
+             QJsonObject{{"code", -32000},
+                         {"message", "May not have been sent"},
+                         {"data", QJsonObject{{"unconfirmed", true}}}}}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenContextCard();
+        const auto refused = [&] {
+            ClickInWindow(In("chatContextCategories"));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                In("chatContextCategoriesRefusal")->isVisible(), TIMEOUT_MS);
+            NextFrame();
+        };
+        refused();
+        // The read that may go on does not take it away.
+        PublishCategories(CategoriesOf("pending"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ButtonText(), QString("Reading Categories\u2026"), TIMEOUT_MS);
+        QVERIFY(In("chatContextCategoriesRefusal")->isVisible());
+        PublishCategories(CategoriesOf("idle", true, 1));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !In("chatContextCategoriesRefusal")->isVisible(), TIMEOUT_MS);
+        NextFrame();
+        refused();
+        PublishCategories(CategoriesOf("failed", true, 1));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            In("chatContextCategoriesError")->isVisible() &&
+                !In("chatContextCategoriesRefusal")->isVisible(),
+            TIMEOUT_MS);
+        NextFrame();
+        refused();
+        QVERIFY(!In("chatContextCategoriesError")->isVisible());
+    }
+
+    // With the card closed the refusal is said over the input.
+    void ARefusalAfterTheCardIsClosedIsSaidOverTheInput() {
+        BootCategories(Failure("Claude is working"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(QMetaObject::invokeMethod(
+            Panel()->property("chat").value<QObject*>(), "readContext"));
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatActionError")->isVisible(),
+                                 TIMEOUT_MS);
+        QCOMPARE(TextOf("chatActionError"),
+                 QString("Categories not read: Claude is working"));
     }
 
     // "Categories updated" is for an answer that came, not for a read that
@@ -6838,6 +6894,11 @@ private slots:
         publish("pending", 1);
         publish("idle", 2);
         QCOMPARE(said(), 2);
+        // Counted while the read still goes.
+        publish("pending", 2);
+        PublishCategories(CategoriesOf("pending", true, 3));
+        publish("idle", 3);
+        QTRY_COMPARE_WITH_TIMEOUT(said(), 3, TIMEOUT_MS);
     }
 
     // The backend takes no model and no effort while it reads.
@@ -6859,6 +6920,26 @@ private slots:
                                  TIMEOUT_MS);
         QVERIFY(CardEnabled("chatEffort_low"));
         QVERIFY(InModelCard("chatModelReading") == nullptr);
+    }
+
+    // The card of `/effort` opened during the read: the keyboard goes to the
+    // levels when they can be chosen.
+    void TheKeyboardOfEffortWaitsForTheRead() {
+        BootCategories();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        PublishCategories(CategoriesOf("pending"));
+        QTRY_VERIFY_WITH_TIMEOUT(Panel()
+                                     ->findChild<QObject*>("chatFooter")
+                                     ->property("effortLocked")
+                                     .toBool(),
+                                 TIMEOUT_MS);
+        In("chatInput")->setProperty("text", "/effort");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatModelPopup"), TIMEOUT_MS);
+        PublishCategories(CategoriesOf("idle", true));
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatEffort_high"), TIMEOUT_MS);
     }
 
     // The rows outlive a restart, so a time of another day has its date.

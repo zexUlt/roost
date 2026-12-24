@@ -58,9 +58,10 @@ RowLayout {
     readonly property string categoriesError: "Could not read the categories. Open the terminal to see /context."
     // Why the command that reads them was refused; set by the panel.
     property string categoriesRefusal: ""
+    readonly property bool contextShown: contextPopup.visible
     // The chat whose read was seen to go: only its end is said.
     property var readingOf: null
-    // The number of the last answer when that read was seen.
+    // The number of the last answer when that read began.
     property var readingCount
     readonly property bool switchGoes: switching.state === "pending" || switching.state === "waiting"
     readonly property bool effortLocked: switchGoes || dialogOpen || readingCategories
@@ -109,9 +110,12 @@ RowLayout {
             // Idle with no new answer is a read that was dropped.
             Accessible.announce("Categories updated");
         }
+        // The answer may be counted before the read ends.
+        if (readingOf !== chat) {
+            readingCount = categories.count;
+        }
         // Not readingCategories: its binding may not have run yet.
         readingOf = categories.state === "pending" ? chat : null;
-        readingCount = categories.count;
     }
     onLimitChanged: if (limit === null)
         usagePopup.close()
@@ -885,10 +889,13 @@ RowLayout {
         }
 
         // The answer to a question of the switch, else the row of the current
-        // model, else the current level.
+        // model, else the current level; the level first after `/effort`.
         function start() {
             if (root.switching.state === "waiting") {
                 return answerButton;
+            }
+            if (toEffort && !root.effortLocked) {
+                return currentEffort();
             }
             if (!root.modelLocked) {
                 return rows().find(row => row.chosen) ?? rows()[0];
@@ -926,7 +933,7 @@ RowLayout {
             close();
         }
 
-        onAboutToShow: first = toEffort && !root.effortLocked ? currentEffort() : start()
+        onAboutToShow: first = start()
         onClosed: toEffort = false
 
         ColumnLayout {
@@ -1147,7 +1154,7 @@ RowLayout {
 
         Note {
             objectName: "chatContextCategoriesError"
-            visible: root.categories.state === "failed"
+            visible: root.categories.state === "failed" && root.categoriesRefusal === ""
             color: Roost.theme.error
             // No line break after the slash of the command.
             text: root.categoriesError.replace("/", "/\u2060")
