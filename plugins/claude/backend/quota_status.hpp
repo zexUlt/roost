@@ -29,8 +29,8 @@ std::chrono::milliseconds QuotaBackoff(std::chrono::milliseconds poll,
 // is ever sent), then `quota/status` is asked at once, then every Poll, and the
 // adapter's own `quota/status_update` is taken when it comes. The owner starts
 // the AcpReader (Begin) while a chat is open, after the one that reads is
-// ready, releases it with the last close and stops it (and Stop() here) with
-// that one; this starts it only again after it ended by itself.
+// ready, releases it a while after the last close and stops it (and Stop()
+// here) with that one; this starts it only again after it ended by itself.
 //
 // A failed or late answer leaves no limits, closes the session, and the next
 // poll waits twice as long as the one before, up to BackoffMax; a good answer
@@ -84,7 +84,7 @@ public:
     // crashes in a loop does not start `claude` each time at once.
     void Lost();
     // No chat is open: the process goes and nothing is asked until Begin. The
-    // last limits and the backoff stay.
+    // last limits and the backoffs (of failures and of empty answers) stay.
     void Release();
     // Starts the adapter, after the wait of the backoff if there was a
     // failure; nothing if it runs, or has none of the capability.

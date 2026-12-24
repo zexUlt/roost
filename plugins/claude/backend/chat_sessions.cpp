@@ -406,6 +406,9 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
                             .TurnLimitsPath = options.TurnLimitsPath,
                             .TurnLimitsDebounce = options.StatusLineDebounce,
                             .Now = [this] { return Now(); }}) {
+    QuotaLinger_.setSingleShot(true);
+    connect(&QuotaLinger_, &QTimer::timeout, this,
+            [this] { Quota_.Release(); });
     // The limits changed: they are in every status, and every status line runs
     // again, as for a new turn.
     connect(&Quota_, &QuotaWatcher::Changed, this, [this] {
@@ -597,7 +600,10 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     if (!chat.Queued.Effort().isEmpty()) {
         status.insert(Key("effort"), chat.Queued.Effort());
     }
-    if (const auto& usage = chat.Queued.Usage()) {
+    // After a compaction the usage of the last answer is of a context that is
+    // gone.
+    if (const auto& usage = chat.Queued.Usage();
+        usage && !chat.Queued.Compacted()) {
         const ContextUsage context =
             ContextOf(*usage, chat.Queued.Model(), chat.Queued.WideWindow(),
                       HookWindowOf(chat));
@@ -1390,7 +1396,7 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         }
     }
     Chat& chat = *slot;
-    // The limits stopped with the last close.
+    // The limits may have stopped after the last close.
     SyncQuota();
     AdoptHeld(chat);
     if (!Ready() || (chat.Loaded && chat.CatchUp == 0) ||
@@ -1419,14 +1425,21 @@ void ChatSessions::MakeStatusLine(Chat& chat) {
             [this, self] { PublishStatus(*self); });
 }
 
-// The second adapter (the limits and the commands) runs while a chat is open:
-// else no second adapter and no `claude` of its own.
+// The second adapter (the limits and the commands) runs while a chat is open
+// and QuotaLinger after that: else no second adapter and no `claude` of its
+// own.
 void ChatSessions::SyncQuota() {
     const bool open = std::ranges::any_of(
         Chats_, [](const auto& entry) { return entry.second->Opens > 0; });
     if (!open) {
-        Quota_.Release();
-    } else if (Reader_.Initialized()) {
+        // Not started again: the delay counts from the last close.
+        if (!QuotaLinger_.isActive()) {
+            QuotaLinger_.start(Options_.QuotaLinger);
+        }
+        return;
+    }
+    QuotaLinger_.stop();
+    if (Reader_.Initialized()) {
         Quota_.Begin();
     }
 }
