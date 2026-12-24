@@ -9,7 +9,11 @@
     "commands": [
       { "id": "chat.open", "title": "Open Chat", "menu": "View", "menuGroup": "panels", "menuTitle": "Open Chat" },
       { "id": "chat.toggleView", "title": "Switch Between Chat and Terminal", "menu": "View", "menuGroup": "panels", "menuTitle": "Switch Chat and Terminal" },
-      { "id": "chat.quote", "title": "Quote in Reply", "menu": "Edit", "menuGroup": "chat", "menuTitle": "Quote in Reply" }
+      { "id": "chat.quote", "title": "Quote in Reply", "menu": "Edit", "menuGroup": "chat", "menuTitle": "Quote in Reply" },
+      { "id": "chat.model", "title": "Change Model…", "menu": "View", "menuGroup": "chatCards", "menuTitle": "Change Model…" },
+      { "id": "chat.effort", "title": "Change Effort…", "menu": "View", "menuGroup": "chatCards", "menuTitle": "Change Effort…" },
+      { "id": "chat.context", "title": "Show Context", "menu": "View", "menuGroup": "chatCards", "menuTitle": "Show Context" },
+      { "id": "chat.usage", "title": "Show Plan Usage", "menu": "View", "menuGroup": "chatCards", "menuTitle": "Show Plan Usage" }
     ],
     "keybindings": [
       { "command": "chat.open", "key": "Ctrl+Shift+K", "mac": "Cmd+Shift+K" },

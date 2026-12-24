@@ -1250,6 +1250,41 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
     }
 
+    // An agent with all the cards, a backend that names only `Review`.
+    void BootCards(const QJsonObject& snapshot = ModelSnapshot()) {
+        Boot({{"open", Result(snapshot)},
+              {"send", Result(QJsonValue())},
+              {"columns", Result(QJsonValue())},
+              {"commands", CommandsAnswer({"Review"})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        In("chatInput")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // Types `text` and sends it: Enter with no row of the suggestions chosen.
+    void TypeAndSend(const QString& text) {
+        Type(qPrintable(text));
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), text, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+    }
+
+    // Runs the command titled `title` from the palette.
+    void RunFromPalette(const char* title) {
+        QTest::keyClick(Window(), Qt::Key_P,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ThePaletteIsOpen() && ThePaletteField()->hasActiveFocus(),
+            TIMEOUT_MS);
+        Type(title);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ThePaletteField()->property("text").toString(),
+            QString(">") + title, TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+    }
+
     static QStringList SlashNames() {
         return {"Review", "compact", "doctor",
                 "config", "cost",    "reload-plugins"};
@@ -6621,6 +6656,396 @@ private slots:
             OpenModelCard();
         }
         QVERIFY(testing::SaveSnapshot(Window(), state));
+    }
+
+    void ACardCommandTypedInTheInputOpensItsCard_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("card");
+        for (const auto& [text, card] :
+             {std::pair{"/model", "chatModelPopup"},
+              std::pair{"/effort", "chatModelPopup"},
+              std::pair{"/context", "chatContextPopup"},
+              std::pair{"/usage", "chatUsagePopup"},
+              std::pair{"/cost", "chatUsagePopup"}}) {
+            QTest::addRow("%s", text + 1) << QString(text) << QString(card);
+        }
+        QTest::addRow("spaces") << " /context  " << "chatContextPopup";
+    }
+
+    void ACardCommandTypedInTheInputOpensItsCard() {
+        QFETCH(QString, text);
+        QFETCH(QString, card);
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        TypeAndSend(text);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QByteArray name = card.toUtf8();
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen(name.constData()), TIMEOUT_MS);
+        QCOMPARE(InputText(), QString());
+        if (text == "/effort") {
+            QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatEffort_high"),
+                                     TIMEOUT_MS);
+        } else if (text == "/model") {
+            QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatModelChoiceOpus"),
+                                     TIMEOUT_MS);
+        }
+        Barrier();
+        QVERIFY(Calls("send").isEmpty());
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed(name.constData()), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    void ACardCommandChosenInTheSuggestionsOpensItsCard() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/eff");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("/effort "), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatModelPopup"), TIMEOUT_MS);
+        Barrier();
+        QVERIFY(Calls("send").isEmpty());
+    }
+
+    // The commands of the cards are listed before the agent names its own: the
+    // answer that comes then does not take the choice away, an edit does.
+    void ACommandStaysChosenWhenTheAgentNamesItsOwn() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/eff");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlashAnswered(1), TIMEOUT_MS);
+        const auto current = [this] {
+            return SlashPopup()->property("currentIndex").toInt();
+        };
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(current(), 0, TIMEOUT_MS);
+        // What the answer of the backend does.
+        QVERIFY(Panel()->setProperty(
+            "slashCommands",
+            QVariantList{QVariantMap{{"name", "efficiency"},
+                                     {"description", "Of the agent"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashShown(), (QStringList{"efficiency", "effort"}), TIMEOUT_MS);
+        QCOMPARE(current(), 1);
+        Type("o");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(), QStringList{"effort"},
+                                  TIMEOUT_MS);
+        QCOMPARE(current(), -1);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("/effort "), TIMEOUT_MS);
+        QVERIFY(Calls("send").isEmpty());
+    }
+
+    void ACardCommandThatIsAMessageGoesToTheAgent_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QJsonObject>("snapshot");
+        const QJsonObject bare = Snapshot(Messages(0, 2), "idle");
+        QJsonObject noEfforts = ModelSnapshot();
+        QJsonObject status = noEfforts["status"].toObject();
+        status.remove("efforts");
+        noEfforts["status"] = status;
+        QTest::addRow("argument") << "/model opus" << ModelSnapshot();
+        for (const char* text : {"/model", "/context", "/usage"}) {
+            QTest::addRow("no data %s", text + 1) << QString(text) << bare;
+        }
+        QTest::addRow("no models") << "/model" << BarSnapshot();
+        QTest::addRow("no efforts") << "/effort" << noEfforts;
+    }
+
+    void ACardCommandThatIsAMessageGoesToTheAgent() {
+        QFETCH(QString, text);
+        QFETCH(QJsonObject, snapshot);
+        BootCards(snapshot);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        TypeAndSend(text);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("send").first().value("args").toObject().value("text"),
+                 QJsonValue(text));
+    }
+
+    void ACardCommandWithAPictureIsAMessage() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QImage red(16, 8, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        QGuiApplication::clipboard()->setImage(red);
+        Paste();
+        QTRY_COMPARE_WITH_TIMEOUT(Thumbnails().size(), 1, TIMEOUT_MS);
+        TypeAndSend("/context");
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("send").size(), 1, TIMEOUT_MS);
+        const QJsonObject args = Calls("send").first().value("args").toObject();
+        QCOMPARE(args.value("text"), QJsonValue("/context"));
+        QCOMPARE(args.value("images").toArray().size(), 1);
+        QVERIFY(CardClosed("chatContextPopup"));
+    }
+
+    void TheCommandsOfTheCardsAreSuggestedWhenTheCardIsThere() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(),
+                                  (QStringList{"Review", "model", "effort",
+                                               "context", "usage", "cost"}),
+                                  TIMEOUT_MS);
+    }
+
+    void ACardCommandOfThePaletteOpensItsCard_data() {
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QString>("card");
+        QTest::addRow("model") << "Change Model" << "chatModelPopup";
+        QTest::addRow("effort") << "Change Effort" << "chatModelPopup";
+        QTest::addRow("context") << "Show Context" << "chatContextPopup";
+        QTest::addRow("usage") << "Show Plan Usage" << "chatUsagePopup";
+    }
+
+    // From the input and from the list: the keyboard goes back where it was.
+    void ACardCommandOfThePaletteOpensItsCard() {
+        QFETCH(QString, title);
+        QFETCH(QString, card);
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QByteArray name = card.toUtf8();
+        for (const bool fromList : {false, true}) {
+            QQuickItem* from = In("chatInput");
+            if (fromList) {
+                PanelByInstance("list")->forceActiveFocus();
+                QTRY_VERIFY_WITH_TIMEOUT(
+                    PanelByInstance("list")->hasActiveFocus(), TIMEOUT_MS);
+                from = Window()->activeFocusItem();
+            }
+            RunFromPalette(qPrintable(title));
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(CardOpen(name.constData()), TIMEOUT_MS);
+            if (title == "Change Effort") {
+                QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatEffort_high"),
+                                         TIMEOUT_MS);
+            }
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(CardClosed(name.constData()), TIMEOUT_MS);
+            QTRY_COMPARE_WITH_TIMEOUT(Window()->activeFocusItem(), from,
+                                      TIMEOUT_MS);
+        }
+        QVERIFY(Root()->property("shownProblems").toStringList().isEmpty());
+    }
+
+    void ACardCommandWithNoCardSaysWhy() {
+        BootCards(Snapshot(Messages(0, 2), "idle"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        RunFromPalette("Show Context");
+        QTRY_VERIFY_WITH_TIMEOUT(Root()
+                                     ->property("shownProblems")
+                                     .toStringList()
+                                     .join(' ')
+                                     .contains("no context to show"),
+                                 TIMEOUT_MS);
+        QVERIFY(CardClosed("chatContextPopup"));
+    }
+
+    void ACardCommandOpensTheCardOfTheChatWithTheKeyboard() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        LayoutNode list;
+        list.Instance = "list";
+        list.Panel = LIST;
+        LayoutNode chat;
+        chat.Instance = "chat";
+        chat.Panel = CHAT;
+        chat.Links.insert(
+            "session", {.From = "list", .Output = "selected", .Problem = {}});
+        LayoutNode other = chat;
+        other.Instance = "other";
+        Layout layout;
+        layout.Root.Kind = ELayoutNodeKind::Split;
+        layout.Root.Horizontal = true;
+        layout.Root.Children = {std::move(list), std::move(chat),
+                                std::move(other)};
+        layout.Root.Sizes = {LayoutSize::Px(320), LayoutSize::Rest(),
+                             LayoutSize::Rest()};
+        Shell_->SetLayout(layout);
+        const auto in = [this](const char* instance, const char* name) {
+            QQuickItem* panel = PanelByInstance(instance);
+            return panel == nullptr ? nullptr
+                                    : panel->findChild<QObject*>(name);
+        };
+        const auto opened = [&in](const char* instance) {
+            const QObject* card = in(instance, "chatContextPopup");
+            return card != nullptr && card->property("opened").toBool();
+        };
+        // Both have the context of the session.
+        for (const char* instance : {"chat", "other"}) {
+            QTRY_VERIFY_WITH_TIMEOUT(
+                in(instance, "chatFooterContext") != nullptr &&
+                    in(instance, "chatFooterContext")
+                        ->property("visible")
+                        .toBool(),
+                TIMEOUT_MS);
+        }
+        for (const auto& [mine, theirs] :
+             {std::pair{"other", "chat"}, std::pair{"chat", "other"}}) {
+            auto* input = qobject_cast<QQuickItem*>(in(mine, "chatInput"));
+            QVERIFY(input != nullptr);
+            input->forceActiveFocus();
+            QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+            RunFromPalette("Show Context");
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(opened(mine), TIMEOUT_MS);
+            QVERIFY(!opened(theirs));
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(!opened(mine) && input->hasActiveFocus(),
+                                     TIMEOUT_MS);
+        }
+    }
+
+    // From the terminal and the list the card is of the chat of their session,
+    // not of the chat of another one that comes first in the layout.
+    void ACardCommandFromAnotherPanelKeepsToItsSession() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto leaf = [](const char* instance, const QString& panel,
+                             bool linked) {
+            LayoutNode node;
+            node.Instance = instance;
+            node.Panel = panel;
+            if (linked) {
+                node.Links.insert(
+                    "session",
+                    {.From = "list", .Output = "selected", .Problem = {}});
+            }
+            return node;
+        };
+        const auto show = [&](bool withChat) {
+            Window()->resize(2000, Window()->height());
+            Layout layout;
+            layout.Root.Kind = ELayoutNodeKind::Split;
+            layout.Root.Horizontal = true;
+            layout.Root.Children.push_back(leaf("list", LIST, false));
+            layout.Root.Children.push_back(leaf("other", CHAT, false));
+            layout.Root.Children.push_back(leaf("terminal", TERMINAL, true));
+            layout.Root.Sizes = {LayoutSize::Px(320), LayoutSize::Rest(),
+                                 LayoutSize::Rest()};
+            if (withChat) {
+                layout.Root.Children.push_back(leaf("chat", CHAT, true));
+                layout.Root.Sizes.push_back(LayoutSize::Rest());
+            }
+            Shell_->SetLayout(layout);
+        };
+        const auto card = [this](const char* instance, const char* name) {
+            QQuickItem* panel = PanelByInstance(instance);
+            const QObject* found =
+                panel == nullptr ? nullptr : panel->findChild<QObject*>(name);
+            return found != nullptr && found->property("opened").toBool();
+        };
+        const auto ready = [this](const char* instance) {
+            QQuickItem* panel = PanelByInstance(instance);
+            const auto* button =
+                panel == nullptr
+                    ? nullptr
+                    : panel->findChild<QQuickItem*>("chatFooterModel");
+            return button != nullptr && button->isVisible();
+        };
+        show(true);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("other") != nullptr &&
+                                     PanelByInstance("terminal") != nullptr,
+                                 TIMEOUT_MS);
+        PanelByInstance("other")->setProperty(
+            "session", QVariantMap{{"agent", "fixchat"}, {"id", TWO}});
+        QTRY_VERIFY_WITH_TIMEOUT(ready("chat") && ready("other"), TIMEOUT_MS);
+        for (const char* from : {"terminal", "list"}) {
+            PanelByInstance(from)->forceActiveFocus();
+            QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(from)->hasActiveFocus(),
+                                     TIMEOUT_MS);
+            RunFromPalette("Change Model");
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(card("chat", "chatModelPopup"),
+                                     TIMEOUT_MS);
+            QVERIFY(!card("other", "chatModelPopup"));
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(!card("chat", "chatModelPopup"),
+                                     TIMEOUT_MS);
+        }
+        // With no chat of the session only the limits of the account open.
+        show(false);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat") == nullptr,
+                                 TIMEOUT_MS);
+        PanelByInstance("terminal")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        RunFromPalette("Change Model");
+        QTRY_VERIFY_WITH_TIMEOUT(Root()
+                                     ->property("shownProblems")
+                                     .toStringList()
+                                     .join(' ')
+                                     .contains("run Open Chat first"),
+                                 TIMEOUT_MS);
+        QVERIFY(!card("other", "chatModelPopup"));
+        RunFromPalette("Show Plan Usage");
+        QTRY_VERIFY_WITH_TIMEOUT(card("other", "chatUsagePopup"), TIMEOUT_MS);
+    }
+
+    void TheCardCommandsAreSeenInThePalette_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addRow("light") << false;
+        QTest::addRow("dark") << true;
+    }
+
+    // Pictures only, for a person: ROOST_TEST_SNAPSHOTS.
+    void TheCardCommandsAreSeenInThePalette() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            UseDarkTheme(themeFile, settings);
+            QVERIFY(WriteSettings(settings));
+        }
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTest::keyClick(Window(), Qt::Key_P,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            ThePaletteIsOpen() && ThePaletteField()->hasActiveFocus(),
+            TIMEOUT_MS);
+        // Tall enough for the commands of the plugin in one picture.
+        Window()->resize(Window()->width(), 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(Window()->contentItem()->height(), 1000.0,
+                                  TIMEOUT_MS);
+        Type("chat.");
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(Window(), dark ? "dark" : "light"));
     }
 
     // The card of the model: every choice goes to the command of the agent,

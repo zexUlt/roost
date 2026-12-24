@@ -89,6 +89,33 @@ RowLayout {
     onLimitChanged: if (limit === null)
         usagePopup.close()
 
+    // Whether the card `name` ("model", "effort", "context" or "usage") has
+    // what to show now.
+    function canOpen(name) {
+        switch (name) {
+        case "context":
+            return visible && context !== null;
+        case "usage":
+            return visible && limit !== null;
+        default:
+            return visible && choosable && modelName !== "" && (name === "model" || efforts.length > 0);
+        }
+    }
+
+    // Opens the card `name` for a command, typed or run from the palette or
+    // the menu; false when there is no such card now. "effort" is the card of
+    // the model with the keyboard on the levels.
+    function openCard(name) {
+        if (!canOpen(name)) {
+            return false;
+        }
+        const card = name === "context" ? contextPopup : name === "usage" ? usagePopup : modelPopup;
+        card.commanded = true;
+        modelPopup.toEffort = name === "effort";
+        card.open();
+        return true;
+    }
+
     function effortLabel(level) {
         return ({
                 low: "Low",
@@ -375,6 +402,8 @@ RowLayout {
         property Item opener: null
         // Read before the card takes the keyboard from the opener.
         property bool byKeyboard: false
+        // Opened by a command (openCard), which is typed or chosen by keys.
+        property bool commanded: false
         property real room: 0
         // The card goes up from the left edge of the bar, not the right one.
         property bool leftSide: false
@@ -415,7 +444,7 @@ RowLayout {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onAboutToShow: {
             opener = root.Window.activeFocusItem;
-            byKeyboard = opener !== null && opener.visualFocus === true;
+            byKeyboard = commanded || opener !== null && opener.visualFocus === true;
             root.nowMs = root.clock();
             fit();
         }
@@ -425,6 +454,7 @@ RowLayout {
             reveal();
         }
         onClosed: {
+            commanded = false;
             if (opener !== null && opener.visible && opener.enabled) {
                 opener.forceActiveFocus(Qt.TabFocusReason);
             } else {
@@ -801,6 +831,9 @@ RowLayout {
         objectName: "chatModelPopup"
         leftSide: true
 
+        // The card was asked for the effort.
+        property bool toEffort: false
+
         function rows() {
             const found = [];
             for (let at = 0; at < modelRows.count; ++at) {
@@ -860,7 +893,8 @@ RowLayout {
             close();
         }
 
-        onAboutToShow: first = start()
+        onAboutToShow: first = toEffort && !root.effortLocked ? currentEffort() : start()
+        onClosed: toEffort = false
 
         ColumnLayout {
             Layout.fillWidth: true
