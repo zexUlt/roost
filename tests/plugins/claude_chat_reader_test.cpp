@@ -4148,6 +4148,8 @@ private slots:
         Touch(SID1, QString::fromUtf8(SkillListings(0, 1)));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
+        // The adapter starts with the open: its commands come before the first
+        // ask or after it.
         const QStringList all = skills + QStringList{"compact", "mcp"} + hidden;
         QTRY_COMPARE_WITH_TIMEOUT(CommandNames(), all, TIMEOUT_MS);
         QCOMPARE(QuotaRequests("session/new").size(), 1);
