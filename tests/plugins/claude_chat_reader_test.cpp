@@ -213,7 +213,17 @@ public:
     static QJsonObject Session(const QString& session) {
         return QJsonObject{{"session", session}};
     }
+    // As a window with the status line on: the open, then the width of its
+    // column, which is what runs the command.
     QJsonObject Open(const QString& session = "s1") {
+        const QJsonObject answer = OpenWithNoStatusLine(session);
+        if (answer.contains("result")) {
+            Run("claude.chat.columns",
+                QJsonObject{{"session", session}, {"columns", 80}});
+        }
+        return answer;
+    }
+    QJsonObject OpenWithNoStatusLine(const QString& session = "s1") {
         return Run("claude.chat.open", Session(session));
     }
     QJsonObject Close(const QString& session = "s1") {
@@ -445,6 +455,12 @@ private:
                                       .toObject()
                                       .value("rows")
                                       .toArray();
+    }
+    // `modelName` of the last status event of s1.
+    QString StatusModel() const {
+        const QList<QJsonObject> events = Backend_.Of("claude.chat.s1.status");
+        return events.isEmpty() ? QString()
+                                : events.last().value("modelName").toString();
     }
     // The text of the first row of the status line; empty with no row.
     QString StatusText() const {
@@ -2770,6 +2786,7 @@ private slots:
             TIMEOUT_MS);
         const QJsonObject later = Backend_.Of("claude.chat.s1.status").last();
         QCOMPARE(later.value("model").toString(), "claude-opus-5-5");
+        QCOMPARE(later.value("modelName").toString(), "Opus 5.5");
     }
 
     // An assistant record in the shape of Claude Code 2.1.x
@@ -4224,12 +4241,40 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "47", TIMEOUT_MS);
         QVERIFY(Backend_
                     .Run("claude.chat.columns",
-                         QJsonObject{{"session", "s1"}, {"columns", 0}})
+                         QJsonObject{{"session", "s1"}, {"columns", -1}})
                     .contains("error"));
         QVERIFY(Backend_
                     .Run("claude.chat.columns",
                          QJsonObject{{"session", "nope"}, {"columns", 50}})
                     .contains("error"));
+    }
+
+    // A window with the status line off (the default) gives no width: the
+    // command of the person is not run. `columns: 0` turns it off again.
+    void TheStatusLineRunsOnlyForAWindowThatGivesItsWidth() {
+        WriteStatusScript("cols.sh", "echo $COLUMNS");
+        WriteStatusSetting("config/settings.json", Path("cols.sh"));
+        AnAssistantMessage();
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.OpenWithNoStatusLine().contains("result"));
+        AnAssistantMessage();
+        // The barrier: an answer that comes after the message is read.
+        QTRY_VERIFY_WITH_TIMEOUT(!StatusModel().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(StatusRuns(), QStringList());
+        const auto columns = [this](int width) {
+            return Backend_
+                .Run("claude.chat.columns",
+                     QJsonObject{{"session", "s1"}, {"columns", width}})
+                .contains("result");
+        };
+        QVERIFY(columns(60));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "60", TIMEOUT_MS);
+        QVERIFY(columns(0));
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRows().isEmpty(), TIMEOUT_MS);
+        const QStringList runs = StatusRuns();
+        AnAssistantMessage();
+        QVERIFY(columns(0));
+        QCOMPARE(StatusRuns(), runs);
     }
 
     // While the session is blocked, a write to its transcript asks for a

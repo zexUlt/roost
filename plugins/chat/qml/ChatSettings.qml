@@ -29,14 +29,16 @@ import "AdapterDownload.js" as Download
 // (`claude.chat.limitsRelay`) each time the page is shown and again after
 // each action, never assumed: until the first answer the group is not shown.
 //
-// Below, two switches, off by default. The first picks what a session opens in,
+// Below, three switches, off by default. The first picks what a session opens in,
 // the agent's own TUI or the panel chat.view: the window reads the value and
 // swaps the view of the terminal slot of the default layout (roost/shell.cpp).
-// The second unfolds every thought of the feed; the panel reads it.
+// The second unfolds every thought of the feed; the panel reads it. The third
+// shows Claude Code's own status line under the chat; the panel reads it, and
+// with it off the command is not run.
 //
-// The page reads and writes the document of its plugin: `settings.openInChat`
-// and `settings.expandThoughts` are the user's, each written here with one
-// store.patch. The page follows store.changed.
+// The page reads and writes the document of its plugin: `settings.openInChat`,
+// `settings.expandThoughts` and `settings.claudeStatusLine` are the user's,
+// each written here with one store.patch. The page follows store.changed.
 Item {
     id: root
 
@@ -304,6 +306,7 @@ Item {
         const settings = document && typeof document.settings === "object" && document.settings !== null ? document.settings : {};
         openSwitch.checked = settings.openInChat === true;
         expandSwitch.checked = settings.expandThoughts === true;
+        statusLineSwitch.checked = settings.claudeStatusLine === true;
     }
 
     function write(key, value) {
@@ -532,6 +535,29 @@ Item {
                     objectName: "expandThoughtsSwitch"
                     Accessible.name: expandRow.title
                     onToggled: root.write("expandThoughts", checked)
+                }
+            }
+
+            SettingsRow {
+                id: statusLineRow
+
+                title: "Show Claude Code's status line"
+                help: "The output of your statusLine command under the chat. Off: the command is not run for chats."
+                // Off is the default.
+                modified: statusLineSwitch.checked
+                returnTo: statusLineSwitch
+                resetName: "claudeStatusLineReset"
+                onReset: {
+                    statusLineSwitch.checked = false;
+                    root.write("claudeStatusLine", false);
+                }
+
+                RoostSwitch {
+                    id: statusLineSwitch
+
+                    objectName: "claudeStatusLineSwitch"
+                    Accessible.name: statusLineRow.title
+                    onToggled: root.write("claudeStatusLine", checked)
                 }
             }
         }

@@ -5663,6 +5663,44 @@ private slots:
                                  TIMEOUT_MS);
     }
 
+    // The third switch of the page Chat: `settings.claudeStatusLine`, off
+    // without a key, written and reset.
+    void TheChatPageHasTheSwitchOfClaudeCodesStatusLine() {
+        QVERIFY(Daemon_->Stop());
+        QVERIFY(AddBuiltIn(*Daemon_, "chat"));
+        QVERIFY(StartDaemon());
+        auto window = OpenWindow();
+        QVERIFY(window);
+        QTRY_VERIFY_WITH_TIMEOUT(CategoryTitles(*window).contains("Chat"),
+                                 TIMEOUT_MS);
+        Choose(*window, "plugin:chat");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            window->Find("claudeStatusLineSwitch") != nullptr, TIMEOUT_MS);
+        QQuickItem* check = window->Find("claudeStatusLineSwitch");
+        QQuickItem* reset = window->Find("claudeStatusLineReset");
+        QVERIFY(reset);
+        QVERIFY(!check->property("checked").toBool());
+        QVERIFY(!reset->isVisible());
+
+        check->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(check->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(window->Window(), Qt::Key_Space);
+        QTRY_COMPARE_WITH_TIMEOUT(Document("chat").value("settings").toObject(),
+                                  (QJsonObject{{"claudeStatusLine", true}}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            check->property("checked").toBool() && reset->isVisible(),
+            TIMEOUT_MS);
+
+        Click(*window, reset);
+        QTRY_COMPARE_WITH_TIMEOUT(Document("chat").value("settings").toObject(),
+                                  (QJsonObject{{"claudeStatusLine", false}}),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!check->property("checked").toBool(),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(window->Window(), "chat_settings"));
+    }
+
     // The reset of a plugin's page: "Modified" shows with the change, the reset
     // brings the default back (the document too), and the keyboard goes to the
     // control of the row when the button had it.

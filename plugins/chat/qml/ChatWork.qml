@@ -26,6 +26,10 @@ RowLayout {
     property var chat: null
     // The room the popup may take: the panel's width less its margins.
     property real maxWidth: 480
+    // Only the number of what runs beside the icon.
+    property bool compact: false
+    // One button for all the work, with the number of its entries.
+    property bool merged: false
 
     // The panel shows the call of the entry `id` in the feed.
     signal callRequested(string id)
@@ -63,7 +67,7 @@ RowLayout {
     // failed", "1 shell stopped", "2 shells: 1 failed, 1 done".
     function words(running, noun) {
         if (running > 0) {
-            return plural(running, noun);
+            return compact ? String(running) : plural(running, noun);
         }
         const ended = shown.filter(entry => entry.kind === noun && entry.endedAt !== undefined);
         const failed = ended.filter(entry => entry.failed === true).length;
@@ -172,14 +176,14 @@ RowLayout {
         property color tint: Roost.theme.textSecondary
 
         // The icon and its gap: what is left when the words are cut.
-        readonly property real compactWidth: 14 + spacing
+        readonly property real compactWidth: Math.round(14 * Roost.theme.fontScale) + spacing
 
         spacing: Roost.theme.spaceSmall
         Layout.fillWidth: true
         Layout.maximumWidth: implicitWidth
 
         Icon {
-            size: 14
+            size: Math.round(14 * Roost.theme.fontScale)
             color: group.tint
             paths: group.paths
         }
@@ -204,7 +208,7 @@ RowLayout {
     FooterButton {
         objectName: "chatFooterAgents"
         listKinds: ["agent"]
-        visible: root.agents > 0
+        visible: !root.merged && root.agents > 0
         Accessible.name: root.plural(root.agents, "agent") + ", show the list"
         ToolTip.visible: hovered
         ToolTip.delay: 600
@@ -213,7 +217,7 @@ RowLayout {
         // Tabler Icons, icons/outline/robot.svg (THIRD_PARTY_LICENSES).
         contentItem: Group {
             wordsName: "chatFooterAgentsText"
-            words: root.plural(root.agents, "agent")
+            words: root.compact ? String(root.agents) : root.plural(root.agents, "agent")
             paths: '<path d="M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -4"/><path d="M12 2v2"/><path d="M9 12v9"/><path d="M15 12v9"/><path d="M5 16l4 -2"/><path d="M15 14l4 2"/><path d="M9 18h6"/><path d="M10 8v.01"/><path d="M14 8v.01"/>'
         }
     }
@@ -221,7 +225,7 @@ RowLayout {
     FooterButton {
         objectName: "chatFooterTasks"
         listKinds: ["shell", "monitor"]
-        visible: root.shells + root.shellsEnded + root.monitors + root.monitorsEnded > 0
+        visible: !root.merged && root.shells + root.shellsEnded + root.monitors + root.monitorsEnded > 0
         contentMinimum: (root.shells + root.shellsEnded > 0 ? groupShells.compactWidth : 0) + (root.monitors + root.monitorsEnded > 0 ? groupMonitors.compactWidth : 0) + (root.shells + root.shellsEnded > 0 && root.monitors + root.monitorsEnded > 0 ? dot.implicitWidth + 8 : 0)
         Accessible.name: [root.shells + root.shellsEnded > 0 ? groupShells.words : "", root.monitors + root.monitorsEnded > 0 ? groupMonitors.words : ""].filter(part => part !== "").join(", ") + ", show the list"
         ToolTip.visible: hovered
@@ -261,6 +265,23 @@ RowLayout {
                 tint: root.monitors === 0 && root.monitorsFailed ? Roost.theme.error : Roost.theme.textSecondary
                 paths: '<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>'
             }
+        }
+    }
+
+    FooterButton {
+        objectName: "chatFooterWork"
+        listKinds: ["agent", "shell", "monitor"]
+        visible: root.merged && root.shown.length > 0
+        Accessible.name: root.plural(root.shown.length, "background task") + (root.shellsFailed || root.monitorsFailed ? ", one failed" : "") + ", show the list"
+        ToolTip.visible: hovered
+        ToolTip.delay: 600
+        ToolTip.text: "Background work"
+
+        contentItem: Group {
+            wordsName: "chatFooterWorkText"
+            words: (root.shellsFailed || root.monitorsFailed ? "! " : "") + root.shown.length
+            tint: root.shellsFailed || root.monitorsFailed ? Roost.theme.error : Roost.theme.textSecondary
+            paths: popup.iconPaths(root.shown.length > 0 ? root.shown[0].kind : "agent")
         }
     }
 

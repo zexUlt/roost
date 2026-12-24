@@ -154,6 +154,12 @@ FocusScope {
     // `settings.expandThoughts` of the plugin's document: every thought of the
     // feed shows its whole text.
     property bool expandThoughts: false
+    // `settings.claudeStatusLine`: the status line of Claude Code under the
+    // bar. Off, the backend does not run the command.
+    property bool claudeStatusLine: false
+    onClaudeStatusLineChanged: if (!claudeStatusLine) {
+        sendColumns(0);
+    }
 
     // Asked before `open`: roostd answers store.get itself and in order, so the
     // rows are made already unfolded.
@@ -168,6 +174,7 @@ FocusScope {
     // Folds or unfolds every thought. What the person reads keeps its place,
     // and a feed at its end stays there.
     function applyDocument(document) {
+        claudeStatusLine = document?.settings?.claudeStatusLine === true;
         const expand = document?.settings?.expandThoughts === true;
         if (expand === expandThoughts) {
             return;
@@ -421,6 +428,9 @@ FocusScope {
                 Accessible.announce(noChat ? "This agent has no chat." : "Chat could not start: " + openError, Accessible.Assertive);
             } else {
                 model.applySnapshot(result);
+                if (claudeStatusLine) {
+                    statusLine.tellColumns();
+                }
                 // An ask made before the chat was open was refused: ask again.
                 if (input.text.startsWith("/")) {
                     slashBegun = true;
@@ -1079,6 +1089,7 @@ FocusScope {
         anchors.fill: parent
         anchors.margins: Roost.theme.panelPadding
         anchors.topMargin: 1 + Roost.theme.panelGap
+        anchors.bottomMargin: Roost.theme.space
         spacing: Roost.theme.panelGap
 
         // The runtime instead of the feed: one line, and the way to the page
@@ -2997,75 +3008,42 @@ FocusScope {
             }
         }
 
-        // The footer under the input: the permission mode of the session, as
-        // the TUI shows it, and the running work. The model is in the status
-        // line of Claude Code. Display only, no keyboard focus.
-        // No theme token is made for the modes: plan is the colour of a
-        // working session, auto and bypass are the warning and the error.
-        RowLayout {
-            id: footer
+        // The bar of the session under the input: the mode, the model, the
+        // running work, the context and the plan limits (ChatBar.qml).
+        ChatBar {
+            id: bar
 
-            objectName: "chatFooter"
+            chat: root.chat
+            visible: root.chat !== null && root.feedShown && shownAny
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             // In the column of the field, with the same edges.
             Layout.maximumWidth: root.columnWidth - 16
             Layout.leftMargin: Roost.theme.space
             Layout.rightMargin: Roost.theme.space
+            // 8 under the field, room for the ring of a button: the spacing of
+            // the column is 12.
+            Layout.topMargin: -Roost.theme.spaceSmall
             Layout.alignment: Qt.AlignHCenter
-            visible: root.chat !== null && root.feedShown && (root.chat.modeName !== "" || chatWork.shown.length > 0)
-            spacing: Roost.theme.panelGap
-
-            Label {
-                objectName: "chatFooterMode"
-                visible: root.chat !== null && root.chat.modeName !== ""
-                text: root.chat !== null ? root.chat.modeName : ""
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-                Layout.preferredWidth: Math.ceil(implicitWidth)
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                font: Roost.theme.metaFont
-                color: {
-                    switch (root.chat !== null ? root.chat.mode : "") {
-                    case "plan":
-                        return Roost.theme.stateWorking;
-                    case "acceptEdits":
-                        return Roost.theme.textStrong;
-                    case "auto":
-                        return Roost.theme.warning;
-                    case "bypassPermissions":
-                        return Roost.theme.error;
-                    default:
-                        return Roost.theme.textSecondary;
-                    }
+            onCallRequested: id => root.showCall(id)
+            onCompactRequested: {
+                input.forceActiveFocus();
+                // A draft stays, as the instructions of the compaction.
+                if (!input.text.startsWith("/compact")) {
+                    input.insert(0, "/compact ");
                 }
-                Accessible.role: Accessible.StaticText
-                Accessible.name: "Permission mode " + text
-                ToolTip.visible: modeHover.hovered
-                ToolTip.delay: 600
-                ToolTip.text: "Permission mode " + text
-
-                HoverHandler {
-                    id: modeHover
-                }
+                input.cursorPosition = input.length;
             }
-
-            // The running subagents, shells and monitors: counts and a list;
-            // Enter on a row scrolls the feed to the call that started it.
-            ChatWork {
-                id: chatWork
-
-                chat: root.chat
-                maxWidth: root.width - 2 * Roost.theme.panelGap
-                Layout.fillWidth: true
-                onCallRequested: id => root.showCall(id)
-            }
+            onFocusReturned: input.forceActiveFocus()
         }
 
-        // The status line of Claude Code under the footer; none without a
-        // setting.
+        // The status line of Claude Code under the bar, with its setting on.
         ChatStatusLine {
-            chat: root.feedShown ? root.chat : null
-            active: root.feedShown
+            id: statusLine
+
+            chat: root.feedShown && root.claudeStatusLine ? root.chat : null
+            active: root.feedShown && root.claudeStatusLine
+            room: Math.min(root.width - 2 * Roost.theme.panelPadding - 2 * Roost.theme.space, root.columnWidth - 16)
             Layout.fillWidth: true
             Layout.maximumWidth: root.columnWidth - 16
             Layout.leftMargin: Roost.theme.space
