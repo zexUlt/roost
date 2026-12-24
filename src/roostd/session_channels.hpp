@@ -52,7 +52,7 @@ class PluginHost;
 //     eviction order; InvalidParams for an unknown channel. Nobody is
 //     notified and the size does not change.
 //
-//   session.send {agent, session, paste?, keys?}    null
+//   session.send {agent, session, paste?, keys?, whenShown?}    null
 //     Types into the session's PTY without a channel (design.md §4), for the
 //     socket and, for the agents of its own plugin, a backend. A session that
 //     is not warm is attached to first, as session.open does, only if there is
@@ -64,7 +64,10 @@ class PluginHost;
 //     bad params, the agent "shell" or an agent of another plugin;
 //     InternalError "session is not running" for keys alone to a cold session
 //     and "session is not ready for input" when the program did not turn the
-//     mode on, with nothing written.
+//     mode on, with nothing written. whenShown {text, keys}, in place of
+//     paste and keys: the keys are written only if a row of the screen shows
+//     the text at that moment (VtTerminal::ScreenShows), else InternalError
+//     with data {notShown: true} and nothing written.
 //
 // and, as notification session.closed {channel, reason}, tells the client of
 // a channel that its session has closed: the program exited, or the pool

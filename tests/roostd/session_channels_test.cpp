@@ -1823,6 +1823,92 @@ private slots:
             TIMEOUT_MS);
     }
 
+    static QJsonObject EnterWhenShown(const QJsonValue& text) {
+        return {{"agent", "fake"},
+                {"session", "s1"},
+                {"whenShown",
+                 QJsonObject{{"text", text}, {"keys", QJsonArray{"Enter"}}}}};
+    }
+
+    static QJsonObject With(QJsonObject params, const QString& key,
+                            const QJsonValue& value) {
+        params.insert(key, value);
+        return params;
+    }
+
+    // s1 of fake_tui has printed the bytes and reads on: what it gets from now
+    // on is line 7, after "reply ".
+    bool Print(Window* window, std::uint32_t channel, const QByteArray& bytes) {
+        window->Rpc.SendInput(channel, "Q" + bytes);
+        return QTest::qWaitFor([&] { return DaemonShows("s1", "reply "); },
+                               TIMEOUT_MS);
+    }
+
+    void KeysGoWhenTheScreenShowsTheText_data() {
+        QTest::addColumn<QByteArray>("printed");
+        QTest::addColumn<QString>("whenShown");
+        QTest::newRow("as written")
+            << QByteArray("\x1b[12;3HSwitch model?") << "Switch model?";
+        QTest::newRow("cursor moves for spaces")
+            << QByteArray("\x1b[12;1HSwitch\x1b[12;11Hmodel?")
+            << " Switch  model? ";
+        QTest::newRow("wide characters")
+            << QByteArray("\x1b[12;1H\xe6\xa8\xa1\xe5\x9e\x8b ok")
+            << QString::fromUtf8("\xe6\xa8\xa1\xe5\x9e\x8b ok");
+    }
+
+    void KeysGoWhenTheScreenShowsTheText() {
+        QFETCH(QByteArray, printed);
+        QFETCH(QString, whenShown);
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        QVERIFY(Print(window, channel, printed));
+        const rpc::Result sent =
+            window->Call("session.send", EnterWhenShown(whenShown));
+        QVERIFY2(sent, qPrintable(Why(sent)));
+        QTRY_VERIFY_WITH_TIMEOUT(DaemonShows("s1", "reply \\x0d"), TIMEOUT_MS);
+    }
+
+    void KeysAreNotWrittenWhenTheScreenDoesNotShowTheText_data() {
+        QTest::addColumn<QByteArray>("printed");
+        QTest::addColumn<bool>("inHistory");
+        QTest::newRow("absent") << QByteArray("\x1b[12;1HAllow this?") << false;
+        QTest::newRow("split over two rows")
+            << QByteArray("\x1b[12;1HSwitch\x1b[13;1Hmodel?") << false;
+        QTest::newRow("was there and is erased")
+            << QByteArray("\x1b[12;1HSwitch model?\x1b[12;1H\x1b[2K") << false;
+        // Printed on the last row and scrolled off the screen.
+        QTest::newRow("history only")
+            << QByteArray("\x1b[24;1HSwitch model?") + QByteArray(30, '\n')
+            << true;
+    }
+
+    void KeysAreNotWrittenWhenTheScreenDoesNotShowTheText() {
+        QFETCH(QByteArray, printed);
+        QFETCH(bool, inHistory);
+        QVERIFY(Start());
+        Window* window = Connect();
+        QVERIFY(window);
+        const std::uint32_t channel = window->Open("s1");
+        QVERIFY(channel && window->WaitDump(channel, "answers da1=1 cpr=1"));
+        QVERIFY(Print(window, channel, printed));
+        // The dump has the history too.
+        QCOMPARE(DaemonShows("s1", "Switch model?"), inHistory);
+        const rpc::Result sent =
+            window->Call("session.send", EnterWhenShown("Switch model?"));
+        QVERIFY(!sent);
+        QCOMPARE(sent.error().Code, INTERNAL_ERROR);
+        QCOMPARE(sent.error().Data,
+                 QJsonValue(QJsonObject{{"notShown", true}}));
+        // z comes after anything the send wrote: nothing did.
+        window->Rpc.SendInput(channel, "z");
+        QVERIFY(QTest::qWaitFor([&] { return DaemonShows("s1", "reply z"); },
+                                TIMEOUT_MS));
+    }
+
     void EscapeIsEncodedByTheModesOfTheTerminal() {
         QVERIFY(Start());
         Window* window = Connect();
@@ -2035,6 +2121,20 @@ private slots:
                  QJsonObject{{"agent", "shell"},
                              {"session", "shell-1"},
                              {"paste", "x"}},
+                 With(EnterWhenShown("x"), "paste", "x"),
+                 With(EnterWhenShown("x"), "keys", QJsonArray{"Enter"}),
+                 With(EnterWhenShown("x"), "whenShown", "x"),
+                 With(EnterWhenShown("x"), "whenShown",
+                      QJsonObject{{"text", "x"}}),
+                 EnterWhenShown(""),
+                 EnterWhenShown("   "),
+                 EnterWhenShown(QString(257, 'x')),
+                 // 129 two-byte characters: the limit is in bytes.
+                 EnterWhenShown(QString(129, QChar(0x00e9))),
+                 EnterWhenShown("a\nb"),
+                 EnterWhenShown("a\tb"),
+                 EnterWhenShown(QString("a") + QChar(0x9b) + "b"),
+                 EnterWhenShown(1),
              }) {
             const rpc::Result sent = window->Call("session.send", params);
             QVERIFY2(!sent, qPrintable(QJsonDocument(params).toJson()));

@@ -1040,6 +1040,36 @@ QString ReadString(GhosttyTerminal terminal, GhosttyTerminalData what) {
 }
 }  // namespace
 
+bool VtTerminal::ScreenShows(const QString& text) const {
+    const auto size = State_->Size();
+    if (!size) {
+        return false;
+    }
+    const auto [columns, rows] = *size;
+    const QString wanted = text.simplified();
+    for (quint16 y = 0; y < rows; ++y) {
+        QString line;
+        for (quint16 x = 0; x < columns; ++x) {
+            const auto ref =
+                RefAt(State_->Terminal, GHOSTTY_POINT_TAG_ACTIVE, x, y);
+            if (!ref) {
+                break;
+            }
+            const auto wide = CellWidth(*ref);
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL ||
+                wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) {
+                continue;
+            }
+            const QString cell = CellText(*ref);
+            line += cell.isEmpty() ? QStringLiteral(" ") : cell;
+        }
+        if (line.simplified().contains(wanted)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QString VtTerminal::Title() const {
     return ReadString(State_->Terminal, GHOSTTY_TERMINAL_DATA_TITLE);
 }
