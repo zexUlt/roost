@@ -60,6 +60,10 @@ public:
     void Write(QByteArrayView bytes);
     // Whether the program has turned bracketed paste (mode 2004) on.
     bool BracketedPaste() const { return Terminal_.BracketedPaste(); }
+    // See VtTerminal::ScreenShows.
+    bool ScreenShows(const QString& text) const {
+        return Terminal_.ScreenShows(text);
+    }
     // The bytes of a key press by the modes of the session's terminal now, as
     // a key in a window (VtKeyEncoder).
     std::expected<QByteArray, QString> EncodeKey(EKey key) const;

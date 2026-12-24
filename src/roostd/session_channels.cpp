@@ -9,6 +9,7 @@
 #include <QPromise>
 #include <QTimer>
 
+#include <algorithm>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -114,6 +115,19 @@ QString SizeHint() {
 
 // The most a paste may be, in UTF-8.
 constexpr qsizetype MAX_PASTE_BYTES = 256 * 1024;
+// The most the text of a whenShown may be, in UTF-8.
+constexpr qsizetype MAX_WHEN_SHOWN_BYTES = 256;
+
+// The text of a whenShown: of MAX_WHEN_SHOWN_BYTES at most, without control
+// characters, and not of spaces alone, which every row would show.
+bool IsScreenText(const QJsonValue& value) {
+    const QString text = value.toString();
+    return !text.simplified().isEmpty() &&
+           text.toUtf8().size() <= MAX_WHEN_SHOWN_BYTES &&
+           std::ranges::none_of(text, [](QChar c) {
+               return c.category() == QChar::Other_Control;
+           });
+}
 
 }  // namespace
 
@@ -121,6 +135,7 @@ struct SessionChannels::SendRequest {
     WarmSessionKey Key;
     std::optional<QString> Paste;
     std::vector<EKey> Keys;
+    std::optional<QString> WhenShown;
 };
 
 struct SessionChannels::PendingSend {
@@ -319,11 +334,19 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
     const QJsonValue agent = object.value(QStringLiteral("agent"));
     const QJsonValue session = object.value(QStringLiteral("session"));
     const QJsonValue paste = object.value(QStringLiteral("paste"));
-    const QJsonValue keys = object.value(QStringLiteral("keys"));
+    const QJsonValue whenShown = object.value(QStringLiteral("whenShown"));
+    // Its keys are inside it: a roostd that does not know it finds nothing to
+    // send, and does not press them without the condition.
+    const QJsonValue keys = whenShown.isUndefined()
+                                ? object.value(QStringLiteral("keys"))
+                                : whenShown[QStringLiteral("keys")];
     SendRequest request;
     bool valid = agent.isString() && session.isString() &&
                  (paste.isUndefined() || paste.isString()) &&
-                 (keys.isUndefined() || keys.isArray());
+                 (keys.isUndefined() || keys.isArray()) &&
+                 (whenShown.isUndefined() ||
+                  (paste.isUndefined() && !object.contains("keys") &&
+                   IsScreenText(whenShown[QStringLiteral("text")])));
     if (valid) {
         request.Key = WarmSessionKey{.Agent = agent.toString(),
                                      .Session = session.toString()};
@@ -342,15 +365,22 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
             }
         }
         valid = valid && (request.Paste || !request.Keys.empty());
+        if (!whenShown.isUndefined()) {
+            request.WhenShown = whenShown[QStringLiteral("text")].toString();
+        }
     }
     if (!valid) {
         return rpc::Ready(InvalidParams(
             QStringLiteral("session.send takes {agent, session, paste?, "
-                           "keys?}: the agent and the session are strings, "
-                           "paste is a string without NUL of at most %1 bytes, "
-                           "keys an array of Enter and Escape, and there is a "
-                           "paste or a key")
-                .arg(MAX_PASTE_BYTES)));
+                           "keys?, whenShown?}: the agent and the session are "
+                           "strings, paste is a string without NUL of at most "
+                           "%1 bytes, keys an array of Enter and Escape, and "
+                           "there is a paste or a key; whenShown is {text, "
+                           "keys} in place of paste and keys, its text not "
+                           "blank, without control characters and of at most "
+                           "%2 bytes")
+                .arg(MAX_PASTE_BYTES)
+                .arg(MAX_WHEN_SHOWN_BYTES)));
     }
     if (request.Key.Agent == SHELL_AGENT) {
         return rpc::Ready(
@@ -510,6 +540,14 @@ rpc::Result SessionChannels::WriteSend(const SendRequest& request,
     if (session->IsClosed()) {
         return std::unexpected(
             InternalError(QStringLiteral("the session is closed")));
+    }
+    // Checked in the same synchronous step as the write below: no output can
+    // change the terminal in between.
+    if (request.WhenShown && !session->ScreenShows(*request.WhenShown)) {
+        return std::unexpected(rpc::Error::FromCode(
+            rpc::EErrorCode::InternalError,
+            QStringLiteral("the screen does not show the text of whenShown"),
+            QJsonObject{{"notShown", true}}));
     }
     // Encoded before anything is written: a failure sends nothing.
     QByteArray paste;
