@@ -3017,6 +3017,9 @@ FocusScope {
             visible: root.chat !== null && root.feedShown && shownAny
             Layout.fillWidth: true
             Layout.minimumWidth: 0
+            // Not its implicit width: that follows `level`, which follows the
+            // width.
+            Layout.preferredWidth: 0
             // In the column of the field, with the same edges.
             Layout.maximumWidth: root.columnWidth - 16
             Layout.leftMargin: Roost.theme.space

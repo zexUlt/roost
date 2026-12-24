@@ -65,9 +65,10 @@ RowLayout {
 
     // "2 shells" while some run; else how the finished ones ended, "1 shell
     // failed", "1 shell stopped", "2 shells: 1 failed, 1 done".
-    function words(running, noun) {
+    // `short` is for the bar, which asks before it sets `compact`.
+    function words(running, noun, short) {
         if (running > 0) {
-            return compact ? String(running) : plural(running, noun);
+            return (short ?? compact) ? String(running) : plural(running, noun);
         }
         const ended = shown.filter(entry => entry.kind === noun && entry.endedAt !== undefined);
         const failed = ended.filter(entry => entry.failed === true).length;
@@ -279,9 +280,11 @@ RowLayout {
 
         contentItem: Group {
             wordsName: "chatFooterWorkText"
-            words: (root.shellsFailed || root.monitorsFailed ? "! " : "") + root.shown.length
+            words: String(root.shown.length)
             tint: root.shellsFailed || root.monitorsFailed ? Roost.theme.error : Roost.theme.textSecondary
-            paths: popup.iconPaths(root.shown.length > 0 ? root.shown[0].kind : "agent")
+            // Tabler Icons, icons/outline/alert-triangle.svg: a failure is not
+            // told by the colour alone.
+            paths: root.shellsFailed || root.monitorsFailed ? '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/>' : popup.iconPaths(root.shown.length > 0 ? root.shown[0].kind : "agent")
         }
     }
 

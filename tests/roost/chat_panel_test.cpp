@@ -6050,6 +6050,13 @@ private slots:
         QVERIFY(!paths("chatFooterContext").isEmpty());
         QCOMPARE(paths("chatFooterContext"), paths("chatFooterUsage"));
         QVERIFY(paths("chatFooterUsage") != clock);
+        // After `/compact` the status has no context until the next answer.
+        status.remove("context");
+        status["rev"] = 3;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterContext")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(In("chatFooterUsage")->isVisible());
     }
 
     // The cards go up over the chat without dimming it; Escape and a press
@@ -6145,33 +6152,38 @@ private slots:
         QVERIFY(Calls("send").isEmpty());
     }
 
-    // A card that does not fit over the bar is cut to the room and scrolls.
+    // A card that does not fit over the bar is cut to the room and scrolls,
+    // with the button that has the keyboard in view. No window of the panel's
+    // least height is that short, so the case gives the card its room.
     void ATallCardOfTheBarScrolls() {
         Boot({{"open", Result(BarSnapshot())}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        Window()->resize(Window()->width(), 260);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
-        NextFrame();
-        NextFrame();
         Click(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         QObject* card = Panel()->findChild<QObject*>("chatContextPopup");
+        QVERIFY(card->setProperty("room", 100));
         auto* view = card->property("contentItem").value<QQuickItem*>();
         QTRY_VERIFY_WITH_TIMEOUT(
-            view->property("contentHeight").toDouble() > view->height(),
+            card->property("height").toDouble() <= 100 &&
+                view->property("contentHeight").toDouble() > view->height(),
             TIMEOUT_MS);
-        QVERIFY(card->property("y").toDouble() +
-                    In("chatFooter")->mapToScene(QPointF()).y() >=
-                0);
-        // "Compact…" has the keyboard: it is brought into view.
+        // Scrolled to the button, which is under the rest of the card.
         QQuickItem* compact = In("chatContextCompact");
         QTRY_VERIFY_WITH_TIMEOUT(
-            compact->mapToItem(view, QPointF(0, compact->height())).y() <=
-                view->height() + 0.5,
+            view->property("contentY").toDouble() > 0 &&
+                compact->mapToItem(view, QPointF(0, compact->height())).y() <=
+                    view->height() + 0.5 &&
+                compact->mapToItem(view, QPointF()).y() >= 0,
             TIMEOUT_MS);
+        // Up goes back to the top of the card.
+        const qreal bottom = view->property("contentY").toDouble();
+        QTest::keyClick(Window(), Qt::Key_Up);
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("contentY").toDouble() < bottom,
+                                 TIMEOUT_MS);
     }
 
     // The status line of Claude Code is off by default: not shown, and the

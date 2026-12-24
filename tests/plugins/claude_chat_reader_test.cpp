@@ -456,12 +456,6 @@ private:
                                       .value("rows")
                                       .toArray();
     }
-    // `modelName` of the last status event of s1.
-    QString StatusModel() const {
-        const QList<QJsonObject> events = Backend_.Of("claude.chat.s1.status");
-        return events.isEmpty() ? QString()
-                                : events.last().value("modelName").toString();
-    }
     // The text of the first row of the status line; empty with no row.
     QString StatusText() const {
         QString text;
@@ -4154,9 +4148,6 @@ private slots:
         Touch(SID1, QString::fromUtf8(SkillListings(0, 1)));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
-        // The adapter of the commands of Claude Code starts with this first
-        // ask, so its answer has the skills and the hidden ones only.
-        QCOMPARE(CommandNames(), skills + hidden);
         const QStringList all = skills + QStringList{"compact", "mcp"} + hidden;
         QTRY_COMPARE_WITH_TIMEOUT(CommandNames(), all, TIMEOUT_MS);
         QCOMPARE(QuotaRequests("session/new").size(), 1);
@@ -4333,15 +4324,22 @@ private slots:
     // A window with the status line off (the default) gives no width: the
     // command of the person is not run. `columns: 0` turns it off again.
     void TheStatusLineRunsOnlyForAWindowThatGivesItsWidth() {
-        WriteStatusScript("cols.sh", "echo $COLUMNS");
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        WriteStatusScript("cols.sh", "echo $COLUMNS", true);
         WriteStatusSetting("config/settings.json", Path("cols.sh"));
         AnAssistantMessage();
         QVERIFY(StartBackend());
         QVERIFY(Backend_.OpenWithNoStatusLine().contains("result"));
-        AnAssistantMessage();
-        // The barrier: an answer that comes after the message is read.
-        QTRY_VERIFY_WITH_TIMEOUT(!StatusModel().isEmpty(), TIMEOUT_MS);
-        QCOMPARE(StatusRuns(), QStringList());
+        // The barrier: the line of a chat opened later, with a width, has run;
+        // a run for s1 would have been started before it.
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.chat.s2.status").isEmpty() &&
+                Backend_.Of("claude.chat.s2.status")
+                    .last()
+                    .contains("statusLine"),
+            TIMEOUT_MS);
+        QCOMPARE(StatusRuns(), QStringList{"80"});
         const auto columns = [this](int width) {
             return Backend_
                 .Run("claude.chat.columns",

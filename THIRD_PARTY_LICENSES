@@ -135,6 +135,14 @@ Version 3.55.0: the path of icons/outline/flame.svg is in
 plugins/sessions/qml/SessionsPanel.qml, the "chat loaded" mark of a row of the
 sessions list. Installed with the sessions plugin as QML.
 
+Version 3.55.0: the paths of icons/outline/alert-triangle.svg,
+icons/outline/clock-hour-4.svg, icons/outline/cpu.svg,
+icons/outline/pencil.svg, icons/outline/list-check.svg, icons/outline/bolt.svg
+and icons/outline/shield.svg are in plugins/chat/qml/ChatBar.qml, and of
+icons/outline/alert-triangle.svg also in plugins/chat/qml/ChatWork.qml: the
+bar of the session under the input of the chat. Installed with the chat plugin
+as QML.
+
     MIT License
 
     Copyright (c) 2020-2026 Paweł Kuna

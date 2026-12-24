@@ -53,7 +53,7 @@ RowLayout {
     // What had the keyboard when a card opened is gone.
     signal focusReturned
 
-    spacing: Roost.theme.spaceSmall
+    spacing: gap(level)
     onVisibleChanged: if (!visible) {
         contextPopup.close();
         usagePopup.close();
@@ -110,6 +110,18 @@ RowLayout {
         return step < 4 ? Roost.theme.space : Roost.theme.spaceSmall;
     }
 
+    // Between the items; at the last step the paddings of the buttons are
+    // enough.
+    function gap(step) {
+        return step < 5 ? Roost.theme.spaceSmall : 0;
+    }
+
+    // The room at the sides of the mode and of the model (the model keeps it
+    // on the left).
+    function margin(step) {
+        return step < 4 ? Roost.theme.spaceSmall : 0;
+    }
+
     function modelText(step) {
         return step < 2 && effortName !== "" ? modelName + " · " + effortName : modelName;
     }
@@ -131,16 +143,16 @@ RowLayout {
         const button = icons => Math.max(24, 2 * pad(step) + icons * iconSize + (icons - 1) * Roost.theme.spaceSmall);
         let sum = 0;
         if (modeName !== "") {
-            sum += iconSize + 2 * Roost.theme.spaceSmall + (step < 1 ? text(modeName) : 0) + root.spacing;
+            sum += iconSize + 2 * margin(step) + (step < 1 ? text(modeName) : 0) + gap(step);
         }
         if (modelName !== "") {
-            sum += (step < 4 ? iconSize : -Roost.theme.spaceSmall) + text(modelText(step)) + 2 * Roost.theme.spaceSmall + root.spacing;
+            sum += (step < 4 ? iconSize : -Roost.theme.spaceSmall) + text(modelText(step)) + Roost.theme.spaceSmall + margin(step) + gap(step);
         }
         // The work, a RowLayout with a spacer before its buttons.
-        const group = words => 2 * Roost.theme.space + iconSize + text(words) + work.spacing;
-        const word = (running, noun) => step >= 3 && running > 0 ? String(running) : work.words(running, noun);
+        const group = words => 2 * Roost.theme.space + iconSize + text(words);
+        const word = (running, noun) => work.words(running, noun, step >= 3);
         if (work.shown.length > 0 && step >= 5) {
-            sum += group("! " + work.shown.length);
+            sum += group(String(work.shown.length));
         } else {
             if (work.agents > 0) {
                 sum += group(step >= 3 ? String(work.agents) : work.plural(work.agents, "agent"));
@@ -154,12 +166,12 @@ RowLayout {
                 }
             }
         }
-        sum += root.spacing;
+        sum += gap(step);
         if (context !== null) {
-            sum += button(contextIcons(step)) + text(contextText(step)) + root.spacing;
+            sum += button(contextIcons(step)) + text(contextText(step)) + gap(step);
         }
         if (limit !== null) {
-            sum += button(1) + text(limitText(step)) + root.spacing;
+            sum += button(1) + text(limitText(step)) + gap(step);
         }
         return sum;
     }
@@ -215,7 +227,7 @@ RowLayout {
             size: root.iconSize
             color: ring.tint
             // 56.55 is the length of the circle of radius 9.
-            paths: '<circle cx="12" cy="12" r="9" stroke-width="4" stroke-linecap="butt" transform="rotate(-90 12 12)" stroke-dasharray="' + (Math.min(100, ring.percent) * 0.5655).toFixed(2) + ' 60"/>'
+            paths: '<circle cx="12" cy="12" r="9" stroke-width="4" stroke-linecap="butt" transform="rotate(-90 12 12)" stroke-dasharray="' + (Math.max(0, Math.min(100, ring.percent)) * 0.5655).toFixed(2) + ' 60"/>'
         }
     }
 
@@ -281,6 +293,15 @@ RowLayout {
             room = root.mapToItem(null, 0, 0).y - Roost.theme.spaceSmall - Roost.theme.space;
         }
 
+        // The button that has the keyboard is not left under the edge of a card
+        // that was cut.
+        function reveal() {
+            if (first !== null) {
+                const bottom = first.mapToItem(view.contentItem, 0, first.height).y + ringRoom;
+                view.contentY = Math.max(view.contentY, bottom - view.height);
+            }
+        }
+
         parent: root
         width: Math.min(Math.round(320 * Math.max(1, Roost.theme.fontScale)), root.width)
         height: Math.min(implicitHeight, room)
@@ -298,7 +319,10 @@ RowLayout {
             root.nowMs = root.clock();
             fit();
         }
-        onOpened: (first ?? view).forceActiveFocus(Qt.PopupFocusReason)
+        onOpened: {
+            (first ?? view).forceActiveFocus(Qt.PopupFocusReason);
+            reveal();
+        }
         onClosed: {
             if (opener !== null && opener.visible && opener.enabled) {
                 opener.forceActiveFocus(Qt.TabFocusReason);
@@ -307,6 +331,14 @@ RowLayout {
             }
         }
 
+        // The layout places the button after the card is shown.
+        property Connections placed: Connections {
+            target: card.first
+
+            function onYChanged() {
+                card.reveal();
+            }
+        }
         // A property: the default one takes the rows of the card.
         property Connections heights: Connections {
             target: root.Window.window
@@ -352,6 +384,7 @@ RowLayout {
             contentHeight: body.implicitHeight + 2 * card.ringRoom
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            onHeightChanged: card.reveal()
             ScrollBar.vertical: ScrollBar {}
             // The keys scroll a card that does not fit.
             Keys.onUpPressed: contentY = Math.max(0, contentY - Roost.theme.rowHeight)
@@ -492,8 +525,8 @@ RowLayout {
         objectName: "chatFooterMode"
         visible: root.modeName !== ""
         spacing: Roost.theme.spaceSmall
-        Layout.leftMargin: Roost.theme.spaceSmall
-        Layout.rightMargin: Roost.theme.spaceSmall
+        Layout.leftMargin: root.margin(root.level)
+        Layout.rightMargin: root.margin(root.level)
         Accessible.role: Accessible.StaticText
         Accessible.name: "Permission mode " + text
         ToolTip.visible: modeHover.hovered
@@ -533,7 +566,7 @@ RowLayout {
         Layout.minimumWidth: 0
         Layout.maximumWidth: Math.ceil(implicitWidth)
         Layout.leftMargin: Roost.theme.spaceSmall
-        Layout.rightMargin: Roost.theme.spaceSmall
+        Layout.rightMargin: root.margin(root.level)
         Accessible.role: Accessible.StaticText
         Accessible.name: "Model " + root.modelName + (root.effortName !== "" ? ", effort " + root.effortName : "")
         ToolTip.visible: modelHover.hovered
@@ -572,6 +605,8 @@ RowLayout {
         compact: root.level >= 3
         merged: root.level >= 5
         maxWidth: root.width
+        // The paddings of its buttons are the gap.
+        spacing: 0
         Layout.fillWidth: true
         onCallRequested: id => root.callRequested(id)
     }
