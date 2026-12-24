@@ -6677,6 +6677,39 @@ private slots:
         QVERIFY(Calls("send").isEmpty());
     }
 
+    // The commands of the cards are listed before the agent names its own: the
+    // answer that comes then does not take the choice away, an edit does.
+    void ACommandStaysChosenWhenTheAgentNamesItsOwn() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Type("/eff");
+        QTRY_VERIFY_WITH_TIMEOUT(SlashOpened(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SlashAnswered(1), TIMEOUT_MS);
+        const auto current = [this] {
+            return SlashPopup()->property("currentIndex").toInt();
+        };
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(current(), 0, TIMEOUT_MS);
+        // What the answer of the backend does.
+        QVERIFY(Panel()->setProperty(
+            "slashCommands",
+            QVariantList{QVariantMap{{"name", "efficiency"},
+                                     {"description", "Of the agent"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            SlashShown(), (QStringList{"efficiency", "effort"}), TIMEOUT_MS);
+        QCOMPARE(current(), 1);
+        Type("o");
+        QTRY_COMPARE_WITH_TIMEOUT(SlashShown(), QStringList{"effort"},
+                                  TIMEOUT_MS);
+        QCOMPARE(current(), -1);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("/effort "), TIMEOUT_MS);
+        QVERIFY(Calls("send").isEmpty());
+    }
+
     void ACardCommandThatIsAMessageGoesToTheAgent_data() {
         QTest::addColumn<QString>("text");
         QTest::addColumn<QJsonObject>("snapshot");

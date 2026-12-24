@@ -25,6 +25,12 @@ Popup {
     property string namePrefix: ""
     // The highlighted row, -1 for none.
     property int currentIndex: -1
+    // New rows keep the highlighted string, if they have it: for rows that
+    // change while the text of the field does not. The owner sets
+    // `currentIndex` to -1 when the text changes.
+    property bool keepsChosen: false
+    // The highlighted string, "" for none.
+    property string chosen: ""
 
     // The string of the row that was picked.
     signal picked(string text)
@@ -96,8 +102,9 @@ Popup {
     padding: 4
     focus: false
     onAboutToShow: place()
+    onCurrentIndexChanged: chosen = currentIndex >= 0 && currentIndex < model.length ? textOf(model[currentIndex]) : ""
     // New rows start with none chosen.
-    onModelChanged: currentIndex = -1
+    onModelChanged: currentIndex = keepsChosen && chosen !== "" ? model.findIndex(entry => textOf(entry) === chosen) : -1
     closePolicy: Popup.NoAutoClose
 
     contentItem: ListView {
