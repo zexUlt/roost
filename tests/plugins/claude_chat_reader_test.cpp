@@ -220,7 +220,17 @@ public:
     static QJsonObject Session(const QString& session) {
         return QJsonObject{{"session", session}};
     }
+    // As a window with the status line on: the open, then the width of its
+    // column, which is what runs the command.
     QJsonObject Open(const QString& session = "s1") {
+        const QJsonObject answer = OpenWithNoStatusLine(session);
+        if (answer.contains("result")) {
+            Run("claude.chat.columns",
+                QJsonObject{{"session", session}, {"columns", 80}});
+        }
+        return answer;
+    }
+    QJsonObject OpenWithNoStatusLine(const QString& session = "s1") {
         return Run("claude.chat.open", Session(session));
     }
     QJsonObject Close(const QString& session = "s1") {
@@ -3352,6 +3362,7 @@ private slots:
             TIMEOUT_MS);
         const QJsonObject later = Backend_.Of("claude.chat.s1.status").last();
         QCOMPARE(later.value("model").toString(), "claude-opus-5-5");
+        QCOMPARE(later.value("modelName").toString(), "Opus 5.5");
     }
 
     // An assistant record in the shape of Claude Code 2.1.x
@@ -4886,12 +4897,54 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "47", TIMEOUT_MS);
         QVERIFY(Backend_
                     .Run("claude.chat.columns",
-                         QJsonObject{{"session", "s1"}, {"columns", 0}})
+                         QJsonObject{{"session", "s1"}, {"columns", -1}})
                     .contains("error"));
         QVERIFY(Backend_
                     .Run("claude.chat.columns",
                          QJsonObject{{"session", "nope"}, {"columns", 50}})
                     .contains("error"));
+    }
+
+    // A window with the status line off (the default) gives no width: the
+    // command of the person is not run. `columns: 0` turns it off again.
+    void TheStatusLineRunsOnlyForAWindowThatGivesItsWidth() {
+        Agents({Entry("s1", "working", SID1), Entry("s2", "working", SID2)});
+        WriteStatusScript("cols.sh", "echo $COLUMNS", true);
+        WriteStatusSetting("config/settings.json", Path("cols.sh"));
+        AnAssistantMessage();
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.OpenWithNoStatusLine().contains("result"));
+        // The barrier: the line of a chat opened later, with a width, has run;
+        // a run for s1 would have been started before it.
+        QVERIFY(Backend_.Open("s2").contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.chat.s2.status").isEmpty() &&
+                Backend_.Of("claude.chat.s2.status")
+                    .last()
+                    .contains("statusLine"),
+            TIMEOUT_MS);
+        QCOMPARE(StatusRuns(), QStringList{"80"});
+        const auto columns = [this](int width) {
+            return Backend_
+                .Run("claude.chat.columns",
+                     QJsonObject{{"session", "s1"}, {"columns", width}})
+                .contains("result");
+        };
+        QVERIFY(columns(60));
+        QTRY_COMPARE_WITH_TIMEOUT(StatusText(), "60", TIMEOUT_MS);
+        QVERIFY(columns(0));
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRows().isEmpty(), TIMEOUT_MS);
+        const QStringList runs = StatusRuns();
+        // A turn of s1 after the switch off, seen in its status; then a turn
+        // of s2: its line runs after the debounce, so a run for s1 would have
+        // been started before it.
+        AnAssistantMessageOf(SID1, "claude-sonnet-5");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Backend_.Of("claude.chat.s1.status").last().value("model"),
+            QJsonValue("claude-sonnet-5"), TIMEOUT_MS);
+        AnAssistantMessageOf(SID2, "claude-sonnet-5");
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRuns().size() > runs.size(), TIMEOUT_MS);
+        QCOMPARE(StatusRuns(), runs + QStringList{"80"});
     }
 
     // While the session is blocked, a write to its transcript asks for a

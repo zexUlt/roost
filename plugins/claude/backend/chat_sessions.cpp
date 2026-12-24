@@ -370,7 +370,7 @@ struct ChatSessions::Chat {
     // after it is applied, the listing still shows the dialog that is
     // answered, and the status does not say that the session waits.
     unsigned long long AnsweredRun = 0;
-    // The status line of Claude Code; made with the first open.
+    // The status line of Claude Code; made when a window asks for it (columns).
     std::unique_ptr<StatusLine> Line;
     int Columns = 80;
     // The window of the last Stop hook of the roost plugin and the model of
@@ -627,6 +627,7 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     }
     if (!chat.Queued.Model().isEmpty()) {
         status.insert(Key("model"), chat.Queued.Model());
+        status.insert(Key("modelName"), DisplayName(chat.Queued.Model()));
     }
     if (!chat.Queued.Mode().isEmpty()) {
         status.insert(Key("mode"), chat.Queued.Mode());
@@ -812,12 +813,22 @@ jsonrpc::Result ChatSessions::SetColumns(const QString& id,
             QStringLiteral("the chat of the session is not open"));
     }
     const auto width = jsonrpc::ToInteger(columns);
-    if (!width || *width < 1 || *width > 1000) {
+    if (!width || *width < 0 || *width > 1000) {
         return InvalidParams(
-            QStringLiteral("columns is an integer from 1 to 1000"));
+            QStringLiteral("columns is an integer from 0 to 1000"));
     }
     Chat& chat = *open;
+    // The window shows no status line (its setting is off, the default): the
+    // command of the person is not run.
+    if (*width == 0) {
+        chat.Line.reset();
+        PublishStatus(chat);
+        return QJsonValue();
+    }
     chat.Columns = static_cast<int>(*width);
+    if (!chat.Line) {
+        MakeStatusLine(chat);
+    }
     if (chat.Loaded) {
         FeedStatusLine(chat);
     }
@@ -1433,7 +1444,6 @@ void ChatSessions::Open(const QString& id, Reply reply) {
                 Qt::QueuedConnection);
         });
         ++slot->Opens;
-        MakeStatusLine(*slot);
         ApplyListing(*slot, found, Applied_);
         SyncWatcher();
     } else if (slot->Opens == 0) {
@@ -1449,7 +1459,6 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         warm.TooLarge = false;
         warm.Problem.clear();
         warm.LastStatus = {};
-        MakeStatusLine(warm);
         ApplyListing(warm, found, Applied_);
         // Events of a catch-up this big would be more than the answer: the
         // open waits for the read.

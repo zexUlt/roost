@@ -60,6 +60,8 @@ class ChatModel : public QAbstractListModel {
     // event has none.
     Q_PROPERTY(QString mode READ mode NOTIFY statusChanged)
     Q_PROPERTY(QString modeName READ modeName NOTIFY statusChanged)
+    // The display name of the model of the last answer (`Opus 5.6`).
+    Q_PROPERTY(QString modelName READ modelName NOTIFY statusChanged)
     // The effort of the last answer, the context after it ({tokens, cacheRead,
     // window, compactWindow, usedPercentage}) and the plan limits ({fiveHour?,
     // sevenDay?}, each {usedPercentage, resetsAt}) from `status`; empty when
@@ -113,6 +115,7 @@ public:
     QString problem() const { return Problem_; }
     QString mode() const { return Mode_; }
     QString modeName() const;
+    QString modelName() const { return ModelName_; }
     QString effort() const { return Effort_; }
     QVariantMap context() const { return Context_; }
     QVariantMap limits() const { return Limits_; }
@@ -222,6 +225,7 @@ private:
     QString Detail_;
     QString Problem_;
     QString Mode_;
+    QString ModelName_;
     QString Effort_;
     QVariantMap Context_;
     QVariantMap Limits_;

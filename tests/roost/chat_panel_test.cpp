@@ -687,6 +687,90 @@ private:
                                   on, TIMEOUT_MS);
     }
 
+    // settings.claudeStatusLine of the plugin's document, and the panel has
+    // heard it.
+    void ShowStatusLine(bool on = true) {
+        const QFuture<rpc::Result> writing = Api_->Store().Set(
+            QStringLiteral("chat"),
+            QJsonObject{{"settings", QJsonObject{{"claudeStatusLine", on}}}});
+        QTRY_VERIFY_WITH_TIMEOUT(writing.isFinished(), TIMEOUT_MS);
+        QVERIFY(writing.result().has_value());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Panel()->property("claudeStatusLine").toBool(), on, TIMEOUT_MS);
+    }
+
+    // A snapshot whose status has all that the bar shows.
+    static QJsonObject BarSnapshot(int contextPercent = 66, int fiveHour = 4,
+                                   int sevenDay = 1) {
+        QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
+        const auto window = [](int used, int resetsIn) {
+            return QJsonObject{{"usedPercentage", used},
+                               {"resetsAt", NOW_MS / 1000 + resetsIn}};
+        };
+        snapshot["status"] = QJsonObject{
+            {"state", "idle"},
+            {"model", "claude-opus-5-6"},
+            {"modelName", "Opus 5.6"},
+            {"effort", "high"},
+            {"mode", "auto"},
+            {"context", QJsonObject{{"tokens", contextPercent * 4000},
+                                    {"cacheRead", 263000},
+                                    {"window", 1000000},
+                                    {"compactWindow", 400000},
+                                    {"usedPercentage", contextPercent}}},
+            {"limits",
+             QJsonObject{
+                 {"fiveHour", window(fiveHour, 3 * 3600 + 9 * 60)},
+                 {"sevenDay", window(sevenDay, 6 * 86400 + 14 * 3600)}}}};
+        return snapshot;
+    }
+
+    // The time the cards count the resets from.
+    void SetBarClock() {
+        QQuickItem* bar = In("chatFooter");
+        QVERIFY(bar != nullptr);
+        const QJSValue clock =
+            qmlEngine(bar)->evaluate(QString("(() => %1)").arg(NOW_MS));
+        QVERIFY(clock.isCallable());
+        QVERIFY(bar->setProperty("clock", QVariant::fromValue(clock)));
+    }
+
+    bool CardOpen(const char* name) {
+        QObject* card = Panel()->findChild<QObject*>(name);
+        return card != nullptr && card->property("opened").toBool();
+    }
+
+    bool CardClosed(const char* name) {
+        QObject* card = Panel()->findChild<QObject*>(name);
+        return card != nullptr && !card->property("visible").toBool();
+    }
+
+    QString NameOf(const char* object) {
+        QAccessibleInterface* accessible =
+            QAccessible::queryAccessibleInterface(In(object));
+        return accessible == nullptr ? QString()
+                                     : accessible->text(QAccessible::Name);
+    }
+
+    // The texts of a card.
+    QStringList CardTexts(const char* name) {
+        QStringList texts;
+        QObject* card = Panel()->findChild<QObject*>(name);
+        if (card == nullptr) {
+            return texts;
+        }
+        const std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
+            if (item->isVisible() && item->property("text").isValid()) {
+                texts.append(item->property("text").toString());
+            }
+            for (QQuickItem* child : item->childItems()) {
+                walk(child);
+            }
+        };
+        walk(card->property("contentItem").value<QQuickItem*>());
+        return texts;
+    }
+
     // Whether the thought of the row, made by the feed, shows its text.
     bool Unfolded(int row) {
         QQuickItem* item = RowItem(row);
@@ -5263,6 +5347,7 @@ private slots:
             return;
         }
         Open();
+        ShowStatusLine();
         WaitForAWidePanel();
         QTRY_VERIFY_WITH_TIMEOUT(
             Shown(In("chatFooterMode")) && Shown(In("chatStatusLine")),
@@ -5289,7 +5374,7 @@ private slots:
         QVERIFY(right("chatFooter") <= right("chatInputField") + 0.5);
         QVERIFY(right("chatStatusLine") <= right("chatInputField") + 0.5);
         // The mode has the width its text needs.
-        QQuickItem* mode = In("chatFooterMode");
+        QQuickItem* mode = In("chatFooterModeText");
         QVERIFY(!mode->property("truncated").toBool());
         QVERIFY(mode->width() >= mode->property("implicitWidth").toDouble());
         QVERIFY(testing::SaveSnapshot(Window(), "footer_column"));
@@ -5455,6 +5540,7 @@ private slots:
             return;
         }
         Open();
+        ShowStatusLine();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
         QCOMPARE(ItemsNamed("chatStatusLineRow").size(), 2);
         QCOMPARE(PlainOfRow(0), QString("main 3 changed docs bad"));
@@ -5511,6 +5597,7 @@ private slots:
             return;
         }
         Open();
+        ShowStatusLine();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
         QQuickItem* input = In("chatInput");
         input->forceActiveFocus();
@@ -5567,6 +5654,7 @@ private slots:
             return;
         }
         Open();
+        ShowStatusLine();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
         QQuickItem* input = In("chatInput");
         input->forceActiveFocus();
@@ -5613,6 +5701,7 @@ private slots:
             return;
         }
         Open();
+        ShowStatusLine();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
         const QList<QQuickItem*> ellipses =
             ItemsNamed("chatStatusLineEllipsis");
@@ -5686,11 +5775,16 @@ private slots:
         QJsonArray items;
         items.append(Message(1, "assistant", "Done. The tests pass."));
         QJsonObject snapshot = WithStatusLine(StatusLineOf(rows, 1), items);
+        // With all that the bar shows, to see the two together.
+        QJsonObject status = BarSnapshot()["status"].toObject();
+        status["statusLine"] = StatusLineOf(rows, 1);
+        snapshot["status"] = status;
         Boot({{"open", Result(snapshot)}, {"columns", Result(QJsonValue())}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
+        ShowStatusLine();
         if (scene == "narrow" || scene == "narrowlong") {
             Window()->resize(480, Window()->height());
             QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
@@ -5701,52 +5795,55 @@ private slots:
         }
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!PlainOfRow(0).isEmpty(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
         QVERIFY(SaveCapture(
             QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene)));
     }
 
-    // The footer shows the permission mode only: the model is in the status
-    // line of Claude Code, and showing it twice is noise.
-    void TheFooterShowsTheModeAndNotTheModel() {
+    // The bar shows the permission mode and the model with its effort, both
+    // to be read only; what the status does not say has no item.
+    void TheFooterShowsTheModeAndTheModel() {
         QJsonObject snapshot = Snapshot(Messages(0, 2), "idle");
         snapshot["status"] = QJsonObject{{"state", "idle"},
                                          {"model", "claude-opus-5-5"},
+                                         {"modelName", "Opus 5.5"},
                                          {"mode", "acceptEdits"}};
         Boot({{"open", Result(snapshot)}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        const auto name = [this](const char* object) {
-            QAccessibleInterface* accessible =
-                QAccessible::queryAccessibleInterface(In(object));
-            return accessible == nullptr ? QString()
-                                         : accessible->text(QAccessible::Name);
-        };
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterMode")), TIMEOUT_MS);
         QCOMPARE(In("chatFooterMode")->property("text").toString(),
                  QString("Accept edits"));
-        QCOMPARE(name("chatFooterMode"),
+        QCOMPARE(NameOf("chatFooterMode"),
                  QString("Permission mode Accept edits"));
         QVERIFY(!In("chatFooterMode")->activeFocusOnTab());
-        QVERIFY(In("chatFooterModel") == nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
+        QCOMPARE(TextOf("chatFooterModelText"), QString("Opus 5.5"));
+        QCOMPARE(NameOf("chatFooterModel"), QString("Model Opus 5.5"));
+        QVERIFY(!In("chatFooterModel")->activeFocusOnTab());
+        // No context and no limits: nothing in their places.
+        QVERIFY(!In("chatFooterContext")->isVisible());
+        QVERIFY(!In("chatFooterUsage")->isVisible());
         QVERIFY(testing::SaveSnapshot(Window(), "footer"));
         // Later records: another mode; the default mode has no label and,
-        // with a model and nothing else, there is no footer row.
+        // with nothing else, there is no bar.
         Publish(ONE + ".status", {{"rev", 2},
                                   {"state", "idle"},
-                                  {"model", "claude-sonnet-5-5-20251001"},
+                                  {"modelName", "Sonnet 5.5"},
+                                  {"effort", "xhigh"},
                                   {"mode", "plan"}});
         QTRY_COMPARE_WITH_TIMEOUT(
             In("chatFooterMode")->property("text").toString(), QString("Plan"),
             TIMEOUT_MS);
-        Publish(ONE + ".status", {{"rev", 3},
-                                  {"state", "idle"},
-                                  {"model", "my-own-model"},
-                                  {"mode", "default"}});
-        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterMode")->isVisible(),
-                                 TIMEOUT_MS);
-        QVERIFY(!In("chatFooter")->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                  QString("Sonnet 5.5 · xHigh"), TIMEOUT_MS);
+        QCOMPARE(NameOf("chatFooterModel"),
+                 QString("Model Sonnet 5.5, effort xHigh"));
+        Publish(ONE + ".status",
+                {{"rev", 3}, {"state", "idle"}, {"mode", "default"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooter")->isVisible(), TIMEOUT_MS);
         Publish(ONE + ".status",
                 {{"rev", 4}, {"state", "idle"}, {"mode", "dream"}});
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -5876,51 +5973,595 @@ private slots:
         QVERIFY(WorkOpen());
     }
 
-    // In a narrow panel the texts of the footer elide: the model, the mode and
-    // the buttons keep their order and none of them leaves the row.
-    void TheFooterTextsElideInANarrowPanel() {
-        QJsonObject snapshot = WorkSnapshot();
-        snapshot["status"] = QJsonObject{
-            {"state", "working"},
-            {"model", "a-very-long-model-id-of-another-vendor-2026-12-14"},
-            {"mode", "bypassPermissions"},
-            {"work", BackgroundWork()}};
+    // In a narrow panel the bar gives way step by step, in one row: first the
+    // word of the mode, then the effort, then the words of the work, then the
+    // number of a limit that is far from its end. The name of the model is
+    // not cut.
+    void TheBarGivesWayInANarrowPanelStepByStep() {
+        QJsonObject snapshot = BarSnapshot(86, 4, 1);
+        QJsonObject status = snapshot["status"].toObject();
+        status["work"] = BackgroundWork();
+        snapshot["status"] = status;
         Boot({{"open", Result(snapshot)}});
         if (QTest::currentTestFailed()) {
             return;
         }
         Open();
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterAgents")), TIMEOUT_MS);
-        Window()->resize(220, Window()->height());
-        const auto left = [](QQuickItem* item) {
-            return item->mapToScene(QPointF(0, 0)).x();
-        };
-        const auto right = [&](QQuickItem* item) {
-            return left(item) + item->width();
-        };
-        const QList<QQuickItem*> row{In("chatFooterMode"),
-                                     In("chatFooterAgents"),
-                                     In("chatFooterTasks")};
-        QQuickItem* footer = In("chatFooter");
-        QTRY_VERIFY_WITH_TIMEOUT(
-            In("chatFooterAgentsText")->property("truncated").toBool(),
-            TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(right(row.last()) <= right(footer) + 0.5,
+        QQuickItem* bar = In("chatFooter");
+        SetWorkClock(NOW_MS);
+        Window()->resize(1300, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(bar->property("level").toInt() == 0,
                                  TIMEOUT_MS);
-        for (qsizetype at = 0; at < row.size(); ++at) {
-            QVERIFY2(left(row[at]) >= left(footer) - 0.5, "left of the row");
-            QVERIFY2(right(row[at]) <= right(footer) + 0.5, "right of the row");
-            if (at > 0) {
-                QVERIFY2(left(row[at]) >= right(row[at - 1]) - 0.5, "overlap");
+        const QStringList order{"chatFooterMode", "chatFooterModel",
+                                "chatFooterContext", "chatFooterUsage"};
+        QList<int> seen;
+        for (int width = 1300; width >= 560; width -= 10) {
+            Window()->resize(width, Window()->height());
+            NextFrame();
+            NextFrame();
+            const int level = bar->property("level").toInt();
+            if (!seen.contains(level)) {
+                seen.append(level);
+            }
+            const auto visible = [this](const char* name) {
+                return In(name)->isVisible();
+            };
+            QCOMPARE(visible("chatFooterModeText"), level < 1);
+            QCOMPARE(
+                TextOf("chatFooterModelText"),
+                level < 2 ? QString("Opus 5.6 · High") : QString("Opus 5.6"));
+            QVERIFY2(!In("chatFooterModelText")->property("truncated").toBool(),
+                     qPrintable(QString::number(width)));
+            // Near its end the context keeps its number.
+            QCOMPARE(TextOf("chatFooterContextText"), QString("86%"));
+            QCOMPARE(visible("chatFooterUsageText"), level < 4);
+            qreal at = bar->mapToScene(QPointF()).x() - 0.5;
+            for (const QString& name : order) {
+                QQuickItem* item = In(name.toLatin1().constData());
+                QVERIFY2(item->mapToScene(QPointF()).x() >= at,
+                         qPrintable(name + " " + QString::number(width)));
+                at = item->mapToScene(QPointF()).x() + item->width() - 0.5;
+            }
+            QVERIFY2(at <= bar->mapToScene(QPointF()).x() + bar->width() + 1,
+                     qPrintable(QString::number(width)));
+        }
+        QVERIFY2(seen.size() >= 4, qPrintable(QString::number(seen.size())));
+        // The last step: one button for the work, with the number of its
+        // entries, that opens the list of all of them.
+        Window()->resize(585, Window()->height());
+        QTRY_COMPARE_WITH_TIMEOUT(bar->property("level").toInt(), 5,
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterWork")), TIMEOUT_MS);
+        QCOMPARE(TextOf("chatFooterWorkText"), QString("5"));
+        OpenWorkList("chatFooterWork");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QCOMPARE(WorkList()->property("count").toInt(), 5);
+    }
+
+    // Tab from the input to a button of the bar.
+    void TabTo(const char* button) {
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In(button)), TIMEOUT_MS);
+        NextFrame();
+        for (int press = 0; press < 12 && !In(button)->hasActiveFocus();
+             ++press) {
+            QTest::keyClick(Window(), Qt::Key_Tab);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(In(button)->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    void ABarButtonHiddenUnderTheKeyboardGivesItToTheInput_data() {
+        QTest::addColumn<QString>("button");
+        QTest::addColumn<QString>("field");
+        QTest::addColumn<QString>("card");
+        QTest::addColumn<bool>("open");
+        for (const bool open : {false, true}) {
+            const char* state = open ? "card open" : "card closed";
+            QTest::addRow("context, %s", state)
+                << "chatFooterContext" << "context" << "chatContextPopup"
+                << open;
+            QTest::addRow("limits, %s", state)
+                << "chatFooterUsage" << "limits" << "chatUsagePopup" << open;
+        }
+    }
+
+    // After `/compact` the status has no context: the button with the keyboard,
+    // or the one its card goes back to, is gone.
+    void ABarButtonHiddenUnderTheKeyboardGivesItToTheInput() {
+        QFETCH(QString, button);
+        QFETCH(QString, field);
+        QFETCH(QString, card);
+        QFETCH(bool, open);
+        Boot({{"open", Result(BarSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        const QByteArray name = button.toLatin1();
+        TabTo(name.constData());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (open) {
+            QTest::keyClick(Window(), Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(CardOpen(card.toLatin1().constData()),
+                                     TIMEOUT_MS);
+        }
+        QJsonObject status = BarSnapshot()["status"].toObject();
+        status.remove(field);
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(!In(name.constData())->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed(card.toLatin1().constData()),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_X);
+        QTRY_COMPARE_WITH_TIMEOUT(InputText(), QString("x"), TIMEOUT_MS);
+    }
+
+    // The keyboard that a hidden button did not have stays where it is.
+    void ABarButtonHiddenWithoutTheKeyboardDoesNotTakeIt() {
+        Boot({{"open", Result(BarSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        TabTo("chatFooterUsage");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QJsonObject status = BarSnapshot()["status"].toObject();
+        status.remove("context");
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterContext")->isVisible(),
+                                 TIMEOUT_MS);
+        NextFrame();
+        QVERIFY(In("chatFooterUsage")->hasActiveFocus());
+    }
+
+    // A status with all that the bar shows and this work, with `rev`.
+    void PublishWork(const QJsonArray& work, int rev) {
+        QJsonObject status = BarSnapshot(86)["status"].toObject();
+        status["work"] = work;
+        status["rev"] = rev;
+        Publish(ONE + ".status", status);
+    }
+
+    void TheKeyboardOfAWorkButtonFollowsTheWorkAsTheBarNarrows_data() {
+        QTest::addColumn<QString>("button");
+        QTest::addColumn<bool>("listOpen");
+        for (const char* button : {"chatFooterAgents", "chatFooterTasks"}) {
+            QTest::addRow("%s", button) << QString(button) << false;
+            QTest::addRow("%s, list open", button) << QString(button) << true;
+        }
+    }
+
+    // The buttons of the work merge into one in a narrow panel, and part again
+    // in a wide one: the keyboard goes to what took the place of its button,
+    // and to the input when no work is left.
+    void TheKeyboardOfAWorkButtonFollowsTheWorkAsTheBarNarrows() {
+        QFETCH(QString, button);
+        QFETCH(bool, listOpen);
+        QJsonObject snapshot = BarSnapshot(86, 4, 1);
+        QJsonObject status = snapshot["status"].toObject();
+        status["work"] = BackgroundWork();
+        snapshot["status"] = status;
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        Window()->resize(1300, Window()->height());
+        const QByteArray name = button.toLatin1();
+        TabTo(name.constData());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (listOpen) {
+            QTest::keyClick(Window(), Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                WorkList() != nullptr && WorkList()->hasActiveFocus(),
+                TIMEOUT_MS);
+        }
+        Window()->resize(585, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterWork")), TIMEOUT_MS);
+        if (listOpen) {
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterWork")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(WorkOpen(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterWork")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        Window()->resize(1300, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterWork")->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterAgents")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        status["work"] = QJsonArray{};
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterAgents")->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // Two chats in one window: the bar of the first one leaves alone the button
+    // of the second one that is hidden with the keyboard on it.
+    void AHiddenWorkButtonKeepsTheKeyboardInItsOwnChat() {
+        QJsonObject snapshot = BarSnapshot(86, 4, 1);
+        QJsonObject status = snapshot["status"].toObject();
+        status["work"] = BackgroundWork();
+        snapshot["status"] = status;
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Window()->resize(2000, Window()->height());
+        Layout layout = Shell_->CurrentLayout();
+        LayoutNode second;
+        second.Instance = "chat2";
+        second.Panel = CHAT;
+        second.Links.insert(
+            "session", {.From = "list", .Output = "selected", .Problem = {}});
+        layout.Root.Children.push_back(std::move(second));
+        layout.Root.Sizes.push_back(LayoutSize::Rest());
+        Shell_->SetLayout(layout);
+        Open();
+        const auto inSecond = [this](const char* name) {
+            QQuickItem* panel = PanelByInstance("chat2");
+            return panel == nullptr ? nullptr
+                                    : panel->findChild<QQuickItem*>(name);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            inSecond("chatFooterAgents") != nullptr &&
+                inSecond("chatFooterAgents")->isVisible() &&
+                Shown(In("chatFooterAgents")),
+            TIMEOUT_MS);
+        inSecond("chatFooterAgents")->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(inSecond("chatFooterAgents")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        Window()->resize(850, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterWork")) &&
+                                     inSecond("chatFooterWork")->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(inSecond("chatFooterWork")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+
+    // The one button of the work warns when a button of a kind would: not
+    // while another of its kind runs. The screen reader hears how many failed.
+    void TheMergedWorkButtonWarnsAsTheButtonsOfTheKindsDo() {
+        const auto entry = [](const QString& id, bool failed,
+                              const QString& kind = "shell") {
+            QJsonObject one{{"id", id},
+                            {"kind", kind},
+                            {"title", id},
+                            {"startedAt", NOW_MS - 60'000}};
+            if (failed) {
+                one["endedAt"] = NOW_MS - 1'000;
+                one["outcome"] = "exit 2";
+                one["failed"] = true;
+            }
+            return one;
+        };
+        Boot({{"open", Result(BarSnapshot(86))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        SetWorkClock(NOW_MS);
+        Window()->resize(585, Window()->height());
+        // With a subagent and a monitor that run, so that the buttons of the
+        // kinds do not fit and are merged.
+        const QJsonObject agent = entry("agent", false, "agent");
+        const QJsonObject monitor = entry("monitor", false, "monitor");
+        PublishWork({agent, monitor, entry("run", false), entry("bad", true)},
+                    2);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterWork")), TIMEOUT_MS);
+        QCOMPARE(NameOf("chatFooterWork"),
+                 QString("4 background tasks, show the list"));
+        const QColor plain =
+            In("chatFooterWorkText")->property("color").value<QColor>();
+        QCOMPARE(plain, Theme()->property("textSecondary").value<QColor>());
+        PublishWork({agent, monitor, entry("bad", true), entry("worse", true)},
+                    3);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            NameOf("chatFooterWork"),
+            QString("4 background tasks, 2 failed, show the list"), TIMEOUT_MS);
+        QCOMPARE(In("chatFooterWorkText")->property("color").value<QColor>(),
+                 Theme()->property("error").value<QColor>());
+    }
+
+    // The context and the plan limit are buttons with a percentage; near
+    // their ends they are told by a triangle and in words, not by colour
+    // alone, and the fullest limit takes the place of the 5-hour one.
+    void TheBarTellsTheContextAndTheLimitNearTheirEnds() {
+        Boot({{"open", Result(BarSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
+        QCOMPARE(TextOf("chatFooterContextText"), QString("66%"));
+        QCOMPARE(TextOf("chatFooterUsageText"), QString("5h 4%"));
+        QCOMPARE(NameOf("chatFooterContext"), QString("Context 66% used"));
+        QCOMPARE(NameOf("chatFooterUsage"), QString("5-hour limit 4% used"));
+        const auto paths = [this](const char* name) {
+            return In(name)->property("paths").toString();
+        };
+        QCOMPARE(paths("chatFooterContext"), QString());
+        const QString clock = paths("chatFooterUsage");
+        QJsonObject status = BarSnapshot(86, 4, 85)["status"].toObject();
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterUsageText"),
+                                  QString("7d 85%"), TIMEOUT_MS);
+        QCOMPARE(TextOf("chatFooterContextText"), QString("86%"));
+        QVERIFY(!paths("chatFooterContext").isEmpty());
+        QCOMPARE(paths("chatFooterContext"), paths("chatFooterUsage"));
+        QVERIFY(paths("chatFooterUsage") != clock);
+        // After `/compact` the status has no context until the next answer.
+        status.remove("context");
+        status["rev"] = 3;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterContext")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(In("chatFooterUsage")->isVisible());
+    }
+
+    // The cards go up over the chat without dimming it; Escape and a press
+    // outside close them and the keyboard goes back to where it was.
+    void TheCardsOfTheBarCloseAndGiveTheKeyboardBack() {
+        Boot({{"open", Result(BarSnapshot(86, 4, 85))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        SetBarClock();
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
+        NextFrame();
+        for (const auto& [button, card] :
+             {std::pair{"chatFooterContext", "chatContextPopup"},
+              std::pair{"chatFooterUsage", "chatUsagePopup"}}) {
+            Click(In(button));
+            QTRY_VERIFY_WITH_TIMEOUT(CardOpen(card), TIMEOUT_MS);
+            QVERIFY(
+                !Panel()->findChild<QObject*>(card)->property("dim").toBool());
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(CardClosed(card), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+            Click(In(button));
+            QTRY_VERIFY_WITH_TIMEOUT(CardOpen(card), TIMEOUT_MS);
+            QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
+                              QPoint(4, 4));
+            QTRY_VERIFY_WITH_TIMEOUT(CardClosed(card), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        }
+        // From the input the keys reach the two buttons, and a card opened by
+        // Enter or Space gives the keyboard back to its button.
+        for (const auto& [button, card, key] :
+             {std::tuple{"chatFooterContext", "chatContextPopup",
+                         Qt::Key_Return},
+              std::tuple{"chatFooterUsage", "chatUsagePopup", Qt::Key_Space}}) {
+            for (int step = 0; step < 5 && !In(button)->hasActiveFocus();
+                 ++step) {
+                QTest::keyClick(Window(), Qt::Key_Tab);
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(In(button)->hasActiveFocus(), TIMEOUT_MS);
+            QTest::keyClick(Window(), key);
+            QTRY_VERIFY_WITH_TIMEOUT(CardOpen(card), TIMEOUT_MS);
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(CardClosed(card), TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(In(button)->hasActiveFocus(), TIMEOUT_MS);
+        }
+    }
+
+    // What the cards say, and "Compact…": the command is put into the input
+    // and not sent; a draft stays after it.
+    void TheCardsSayTheContextAndTheLimitsAndCompactIsPutIntoTheInput() {
+        Boot({{"open", Result(BarSnapshot(86, 4, 85))},
+              {"send", Result(QJsonValue())},
+              {"commands", CommandsAnswer({"compact"})}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        SetBarClock();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterUsage")), TIMEOUT_MS);
+        NextFrame();
+        Click(In("chatFooterUsage"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatUsagePopup"), TIMEOUT_MS);
+        QStringList texts = CardTexts("chatUsagePopup");
+        for (const char* text :
+             {"5-hour limit", "Resets in 3h 9m", "Weekly limit", "85%",
+              "Resets in 6d 14h", "Shared by all sessions of your account."}) {
+            QVERIFY2(texts.contains(text), qPrintable(texts.join(" | ")));
+        }
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatUsagePopup"), TIMEOUT_MS);
+        Click(In("chatFooterContext"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
+        texts = CardTexts("chatContextPopup");
+        for (const char* text :
+             {"344k of 400k tokens", "86%",
+              "Claude Code compacts the conversation soon.", "Read from cache",
+              "263k", "Model window", "1M"}) {
+            QVERIFY2(texts.contains(text), qPrintable(texts.join(" | ")));
+        }
+        QQuickItem* input = In("chatInput");
+        input->setProperty("text", "keep the plan");
+        QQuickItem* compact = In("chatContextCompact");
+        QTRY_VERIFY_WITH_TIMEOUT(compact->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatContextPopup"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            InputText(), QString("/compact keep the plan"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(Calls("send").isEmpty());
+    }
+
+    // A card that does not fit over the bar is cut to the room and scrolls,
+    // with the button that has the keyboard in view. No window of the panel's
+    // least height is that short, so the case gives the card its room.
+    void ATallCardOfTheBarScrolls() {
+        Boot({{"open", Result(BarSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
+        Click(In("chatFooterContext"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
+        QObject* card = Panel()->findChild<QObject*>("chatContextPopup");
+        QVERIFY(card->setProperty("room", 100));
+        auto* view = card->property("contentItem").value<QQuickItem*>();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            card->property("height").toDouble() <= 100 &&
+                view->property("contentHeight").toDouble() > view->height(),
+            TIMEOUT_MS);
+        // Scrolled to the button, which is under the rest of the card.
+        QQuickItem* compact = In("chatContextCompact");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("contentY").toDouble() > 0 &&
+                compact->mapToItem(view, QPointF(0, compact->height())).y() <=
+                    view->height() + 0.5 &&
+                compact->mapToItem(view, QPointF()).y() >= 0,
+            TIMEOUT_MS);
+        // Up goes back to the top of the card.
+        const qreal bottom = view->property("contentY").toDouble();
+        QTest::keyClick(Window(), Qt::Key_Up);
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("contentY").toDouble() < bottom,
+                                 TIMEOUT_MS);
+    }
+
+    // The status line of Claude Code is off by default: not shown, and the
+    // backend is told no width, so it does not run the command. The setting
+    // turns it on and off again.
+    void TheStatusLineIsShownOnlyWithItsSetting() {
+        const QJsonArray rows = OneRow({Span("main ", 2), Span("3 changed")});
+        Boot({{"open", Result(WithStatusLine(StatusLineOf(rows)))},
+              {"columns", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatInput")), TIMEOUT_MS);
+        QVERIFY(!In("chatStatusLine")->isVisible());
+        ShowStatusLine();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatStatusLine")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!Calls("columns").isEmpty(), TIMEOUT_MS);
+        const auto last = [this] {
+            return Calls("columns")
+                .last()
+                .value("args")
+                .toObject()
+                .value("columns")
+                .toInt();
+        };
+        QVERIFY(last() > 10);
+        // The first call was not 0 or a narrow 1: off sent nothing.
+        QVERIFY(Calls("columns")
+                    .first()
+                    .value("args")
+                    .toObject()
+                    .value("columns")
+                    .toInt() > 10);
+        ShowStatusLine(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatStatusLine")->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(last(), 0, TIMEOUT_MS);
+    }
+
+    void TheBarIsDrawnInTheLightAndTheDarkTheme_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const char* scene :
+             {"idle", "context", "usage", "near", "nearcard", "narrow",
+              "narrownear", "bigfont", "bigcard", "focus"}) {
+            for (const bool dark : {false, true}) {
+                QTest::newRow(qPrintable(QStringLiteral("%1-%2").arg(
+                    dark ? "dark" : "light", scene)))
+                    << dark << QString(scene);
             }
         }
-        // The words of a button are cut, not drawn over the next one.
-        QVERIFY(In("chatFooterAgentsText")->property("truncated").toBool());
-        for (const char* words :
-             {"chatFooterAgentsText", "chatFooterShellsText",
-              "chatFooterMonitorsText"}) {
-            QVERIFY(right(In(words)) <= right(footer) + 0.5);
+    }
+
+    // The pictures of the bar and of its cards, for the eyes.
+    void TheBarIsDrawnInTheLightAndTheDarkTheme() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            settings["theme"] = "test";
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
         }
+        if (scene == "bigfont" || scene == "bigcard") {
+            settings["uiFontSize"] = 26;
+        }
+        QVERIFY(WriteSettings(settings));
+        const bool near = scene.contains("near");
+        QJsonObject snapshot = BarSnapshot(near ? 86 : 66, near ? 96 : 4);
+        if (scene == "bigfont" || scene == "narrow") {
+            QJsonObject status = snapshot["status"].toObject();
+            status["work"] = BackgroundWork();
+            snapshot["status"] = status;
+        }
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (scene.startsWith("narrow")) {
+            Window()->resize(585, 600);
+        } else if (scene == "bigfont" || scene == "bigcard") {
+            Window()->resize(1300, 1000);
+        } else {
+            Window()->resize(1060, 620);
+        }
+        SetBarClock();
+        NextFrame();
+        NextFrame();
+        if (scene == "focus") {
+            TabTo("chatFooterContext");
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        }
+        const char* button =
+            scene == "context" || scene == "nearcard" || scene == "bigcard"
+                ? "chatFooterContext"
+            : scene == "usage" ? "chatFooterUsage"
+                               : nullptr;
+        if (button != nullptr) {
+            Click(In(button));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                CardOpen(scene == "usage" ? "chatUsagePopup"
+                                          : "chatContextPopup"),
+                TIMEOUT_MS);
+        }
+        NextFrame();
+        NextFrame();
+        QVERIFY(SaveCapture(
+            QStringLiteral("%1-%2").arg(scene, dark ? "dark" : "light")));
     }
 
     // The list opens from the footer by Enter, shows a row per entry in

@@ -7,7 +7,7 @@
 set(ROOST_CHAT_PLUGIN_DIR ${ROOST_PLUGINS_OUTPUT_DIR}/chat)
 
 configure_file(plugin.json ${ROOST_CHAT_PLUGIN_DIR}/plugin.json COPYONLY)
-foreach(file AdapterDownload.js ChatCodeBlocks.qml ChatDialogCard.qml ChatDrafts.qml ChatMarkdownText.qml ChatPanel.qml ChatSettings.qml ChatStatusLine.qml ChatWork.qml qmldir)
+foreach(file AdapterDownload.js ChatBar.qml ChatCodeBlocks.qml ChatDialogCard.qml ChatDrafts.qml ChatMarkdownText.qml ChatPanel.qml ChatSettings.qml ChatStatusLine.qml ChatWork.qml qmldir)
     configure_file(qml/${file} ${ROOST_CHAT_PLUGIN_DIR}/qml/${file} COPYONLY)
 endforeach()
 
@@ -54,7 +54,7 @@ install(FILES plugin.json DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat
 install(FILES qml/AdapterDownload.js qml/ChatCodeBlocks.qml qml/ChatDialogCard.qml
     qml/ChatDrafts.qml qml/qmldir
     qml/ChatMarkdownText.qml qml/ChatPanel.qml
-    qml/ChatSettings.qml qml/ChatStatusLine.qml qml/ChatWork.qml
+    qml/ChatSettings.qml qml/ChatStatusLine.qml qml/ChatWork.qml qml/ChatBar.qml
     DESTINATION ${ROOST_INSTALL_PLUGINS_DIR}/chat/qml COMPONENT roost)
 install(FILES
     ${ROOST_CHAT_PLUGIN_DIR}/qml/RoostChat/qmldir
