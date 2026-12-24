@@ -268,6 +268,11 @@ const Session* Find(const std::vector<Session>& sessions, const QString& id) {
     return it == sessions.end() ? nullptr : &*it;
 }
 
+// The question of `/model`, "Switch model?", with its answer "Yes" selected
+// (the screen of Claude Code 2.1.355). roostd writes our Enter only while this
+// is shown: a bare one approves a permission prompt.
+constexpr QUtf8StringView SWITCH_QUESTION{"❯ 1. Yes, switch to"};
+
 }  // namespace
 
 struct ChatSessions::Chat {
@@ -283,8 +288,8 @@ struct ChatSessions::Chat {
         // `Started_` when roostd had taken it: a later listing is of after it.
         // 0: not written yet.
         unsigned long long Run = 0;
-        // No Enter: it was sent, or something else went on since the send.
-        bool NoEnter = false;
+        // The Enter for its question: on its way, written.
+        bool Asking = false;
         bool Entered = false;
     };
     // Lives until it ends, also when the chat goes warm.
@@ -1261,14 +1266,11 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
             } else if (chat->Change && found == nullptr) {
                 chat->DropSwitch();
             } else if (chat->Change) {
-                // A switch goes on to its end: nothing else reads the
-                // transcript of a warm chat or looks at its state.
+                // A switch goes on to its end: nothing else looks at the
+                // state of a warm chat.
                 chat->State = found->State;
                 chat->WaitingFor = found->WaitingFor;
                 chat->Status = found->Status;
-                FindTranscript(*chat);
-                chat->Queued.Scan(chat->Path);
-                EndSwitch(*chat);
                 FollowSwitch(*chat, run);
             }
         } else {
@@ -1408,9 +1410,16 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         slot->ChangeLimit.setSingleShot(true);
         connect(&slot->ChangeLimit, &QTimer::timeout, this,
                 [this, chat = slot.get()] {
-                    FailSwitch(*chat,
-                               QStringLiteral("Claude Code has not answered; "
+                    // The answer may be in the file of a chat that nothing
+                    // reads.
+                    ReadSwitchReply(*chat);
+                    if (chat->Change && chat->Change->State != Key("failed")) {
+                        FailSwitch(*chat, QStringLiteral(
+                                              "Claude Code has not answered; "
                                               "check the terminal"));
+                    } else {
+                        PublishStatus(*chat);
+                    }
                 });
         Chat* chat = slot.get();
         connect(&chat->Timer, &QTimer::timeout, this,
@@ -1541,7 +1550,11 @@ bool ChatSessions::Close(const QString& id) {
         return true;
     }
     AnswerWaiters(chat);
-    if (!chat.Loaded || Options_.MaxWarmChats == 0) {
+    // A chat with a switch is kept with no list too: its question waits for an
+    // Enter.
+    // shortcut: WarmFor and MaxWarmChats still drop it, and the question is
+    // then the person's.
+    if ((!chat.Loaded && !chat.Change) || Options_.MaxWarmChats == 0) {
         ++chat.Generation;
         Reader_.Forget(chat.TranscriptId);
         Chats_.erase(id);
@@ -1881,7 +1894,6 @@ void ChatSessions::SendWith(const QString& id, const QJsonValue& text,
              {Key("keys"), QJsonArray{Key("Enter")}}});
         // Into a dialog the message is lost all the same, so `ok` of roostd
         // is not the end of it.
-        NoteInput(id);
         if (hooks.Writing) {
             hooks.Writing();
         }
@@ -1984,81 +1996,113 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
              std::move(hooks),
              [this, id, reply = std::move(reply)](jsonrpc::Result result) {
                  Chat* chat = FindLoaded(id);
+                 // `unconfirmed`: a prompt of the terminal may have taken it,
+                 // or may stand before it; the listings say how it goes.
                  if (!result && chat != nullptr && chat->Change &&
-                     chat->Change->State != Key("failed")) {
-                     // `unconfirmed`: a prompt of the terminal may have taken
-                     // it, or may stand before it.
-                     if (result.error()
-                             .Data.toObject()
-                             .value(Key("unconfirmed"))
-                             .toBool()) {
-                         chat->Change->State = Key("waiting");
-                         chat->Change->NoEnter = true;
-                     } else {
-                         chat->Change.reset();
-                         chat->ChangeLimit.stop();
-                     }
+                     chat->Change->State != Key("failed") &&
+                     !result.error()
+                          .Data.toObject()
+                          .value(Key("unconfirmed"))
+                          .toBool()) {
+                     chat->DropSwitch();
                      PublishStatus(*chat);
                  }
                  reply(std::move(result));
              });
 }
 
-void ChatSessions::NoteInput(const QString& id) {
-    if (Chat* chat = FindLoaded(id);
-        chat != nullptr && chat->Change && chat->Change->Run != 0) {
-        chat->Change->NoEnter = true;
-    }
-}
-
 void ChatSessions::FollowSwitch(Chat& chat, unsigned long long run) {
+    if (!chat.Change) {
+        return;
+    }
+    ReadSwitchReply(chat);
     if (!chat.Change || chat.Change->State == Key("failed") ||
         chat.Change->Run == 0 || run <= chat.Change->Run) {
         return;
     }
     Chat::Switching& change = *chat.Change;
-    if (!DialogOpen(chat.WaitingFor, chat.Status)) {
-        // A turn since the send: a dialog after it is not the one of `/model`.
-        if (chat.State == Key("working")) {
-            change.NoEnter = true;
-        }
-        // The person closed the dialog in the terminal: its answer is on the
-        // way to the transcript, or the limit runs out.
-        if (change.State == Key("waiting")) {
-            change.State = Key("pending");
-            change.Text.clear();
-            chat.ChangeLimit.start(Options_.SwitchLimit);
-        }
-        return;
-    }
-    // Only the question of `/model`, "Switch model?": a bare Enter approves a
-    // permission prompt.
-    // A request of the hook is on the card or, with the chat closed, held.
+    const bool dialog = DialogOpen(chat.WaitingFor, chat.Status);
     const bool question =
-        !change.Effort && chat.WaitingFor == Key("dialog open") &&
-        chat.Dialogs.empty() && !Held_.contains(chat.TranscriptId);
-    if (question && change.Entered) {
+        !change.Effort && chat.WaitingFor == Key("dialog open");
+    // The person closed the dialog, or the listing still shows the question
+    // that has its Enter: the answer is on the way to the transcript.
+    if (!dialog || (question && change.Entered)) {
+        ResumeSwitch(chat);
         return;
     }
-    if (!question || change.NoEnter) {
-        change.State = Key("waiting");
-        change.Text = DialogText(chat.WaitingFor);
-        chat.ChangeLimit.stop();
+    if (!question) {
+        AwaitPerson(chat, chat.WaitingFor);
         return;
     }
-    change.Entered = true;
-    change.NoEnter = true;
-    Host_.Request(Key("session.send"),
-                  {{Key("agent"), Key("claude")},
-                   {Key("session"), chat.Id},
-                   {Key("keys"), QJsonArray{Key("Enter")}}},
-                  [this, id = chat.Id](const QJsonObject& response) {
-                      const jsonrpc::Result result = FromResponse(response);
-                      if (Chat* loaded = FindLoaded(id);
-                          loaded != nullptr && !result) {
-                          FailSwitch(*loaded, result.error().Message);
-                      }
-                  });
+    if (change.Asking) {
+        return;
+    }
+    change.Asking = true;
+    Host_.Request(
+        Key("session.send"),
+        {{Key("agent"), Key("claude")},
+         {Key("session"), chat.Id},
+         {Key("whenShown"),
+          QJsonObject{{Key("text"), SWITCH_QUESTION.toString()},
+                      {Key("keys"), QJsonArray{Key("Enter")}}}}},
+        [this, id = chat.Id, asked = change.Run](const QJsonObject& response) {
+            Chat* loaded = FindLoaded(id);
+            // Not of a switch that came after the one that asked.
+            if (loaded == nullptr || !loaded->Change ||
+                loaded->Change->Run != asked) {
+                return;
+            }
+            const jsonrpc::Result result = FromResponse(response);
+            loaded->Change->Asking = false;
+            loaded->Change->Entered = result.has_value();
+            if (loaded->Change->State == Key("failed")) {
+                return;
+            }
+            if (result) {
+                ResumeSwitch(*loaded);
+            } else if (result.error()
+                           .Data.toObject()
+                           .value(Key("notShown"))
+                           .toBool()) {
+                // Nothing was written: the next listing with a dialog tries
+                // again.
+                AwaitPerson(*loaded, Key("dialog open"));
+            } else {
+                // A roostd with no `whenShown` refuses the whole request.
+                const bool refused =
+                    result.error().Code ==
+                    static_cast<int>(jsonrpc::EErrorCode::InvalidParams);
+                FailSwitch(*loaded,
+                           refused ? QStringLiteral(
+                                         "roostd could not confirm the change "
+                                         "(%1); answer in the terminal")
+                                         .arg(result.error().Message)
+                                   : result.error().Message);
+                return;
+            }
+            PublishStatus(*loaded);
+        });
+}
+
+void ChatSessions::AwaitPerson(Chat& chat, const QString& waitingFor) {
+    chat.Change->State = Key("waiting");
+    chat.Change->Text = DialogText(waitingFor);
+    chat.ChangeLimit.stop();
+}
+
+void ChatSessions::ResumeSwitch(Chat& chat) {
+    if (chat.Change->State != Key("waiting")) {
+        return;
+    }
+    chat.Change->State = Key("pending");
+    chat.Change->Text.clear();
+    chat.ChangeLimit.start(Options_.SwitchLimit);
+}
+
+void ChatSessions::ReadSwitchReply(Chat& chat) {
+    FindTranscript(chat);
+    chat.Queued.Scan(chat.Path);
+    EndSwitch(chat);
 }
 
 void ChatSessions::EndSwitch(Chat& chat) {
@@ -2247,7 +2291,6 @@ void ChatSessions::Interrupt(const QString& id, Reply reply) {
         reply(QJsonValue());
         return;
     }
-    NoteInput(id);
     Host_.Request(
         Key("session.send"),
         {{Key("agent"), Key("claude")},

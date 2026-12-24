@@ -261,12 +261,17 @@ private:
     void Switch(const QString& id, bool effort, const QString& to, Reply reply);
     // The chat of the session, open or warm; none: nullptr.
     Chat* FindLoaded(const QString& id) const;
-    // Other input went to the session: no Enter for a switch that is written.
-    void NoteInput(const QString& id);
-    // After a listing: confirms the dialog of `/model`, or says that the
-    // terminal waits.
+    // After a listing: reads the answer, confirms the question of `/model`, or
+    // says that the terminal waits.
     void FollowSwitch(Chat& chat, unsigned long long run);
-    // After a read: the answer of Claude Code ends the switch.
+    // The switch stops its limit while a dialog of the terminal waits for the
+    // person, and starts it again after.
+    static void AwaitPerson(Chat& chat, const QString& waitingFor);
+    void ResumeSwitch(Chat& chat);
+    // Reads the transcript for the answer, with or without a read of the
+    // adapter.
+    void ReadSwitchReply(Chat& chat);
+    // After a scan: the answer of Claude Code ends the switch.
     static void EndSwitch(Chat& chat);
     void FailSwitch(Chat& chat, const QString& why);
     // Sends the requests of `session.send` one after the other; the reply is

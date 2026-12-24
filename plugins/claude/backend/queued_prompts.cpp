@@ -369,8 +369,9 @@ void QueuedPrompts::FeedCommandReply(QByteArrayView line) {
         QStringLiteral("[\\x00-\\x1f\\x7f-\\x9f]"));
     said = said.remove(ESCAPES).simplified().remove(CONTROLS);
 
+    // No name without the back quotes: where it ends is not known.
     static const QRegularExpression MODEL(
-        QStringLiteral("^Set model to `([^`]+)`"));
+        QStringLiteral("^Set model to (?:`([^`]+)`)?"));
     static const QRegularExpression EFFORT(QStringLiteral(
         "^(?:Set effort level to|Effort level set to) ([a-z]+)"));
     const auto match = (CommandIsEffort_ ? EFFORT : MODEL).match(said);
