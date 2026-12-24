@@ -435,6 +435,30 @@ private:
         Click(item);
     }
 
+    // The bar under the input stands still with the words that fit. It is shown
+    // before it is laid out, and takes the words for its width after that.
+    void WaitForBar() {
+        const QQuickItem* bar = In("chatFooter");
+        QVERIFY(bar != nullptr);
+        const auto place = [&] {
+            return bar->mapRectToScene(bar->boundingRect());
+        };
+        QElapsedTimer timer;
+        timer.start();
+        QRectF before;
+        do {
+            QVERIFY2(!timer.hasExpired(TIMEOUT_MS), "the bar does not settle");
+            before = place();
+            NextFrame();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        } while (bar->width() <= 0 || place() != before ||
+                 bar->property("level") != bar->property("fitting"));
+        // The frame with the words of this step.
+        NextFrame();
+    }
+
     // Opens the context menu of the item: a right click at its centre.
     void RightClick(QQuickItem* item) {
         QVERIFY(item != nullptr);
@@ -1037,6 +1061,7 @@ private:
         QQuickItem* item = In(button);
         QVERIFY(item != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(item), TIMEOUT_MS);
+        WaitForBar();
         QQuickItem* input = In("chatInput");
         input->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
@@ -5439,7 +5464,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
             Shown(In("chatFooterMode")) && Shown(In("chatStatusLine")),
             TIMEOUT_MS);
-        NextFrame();
+        WaitForBar();
         const auto left = [&](const char* name) {
             return In(name)->mapToItem(Panel(), QPointF()).x();
         };
@@ -5907,7 +5932,8 @@ private slots:
                  QString("Permission mode Accept edits"));
         QVERIFY(!In("chatFooterMode")->activeFocusOnTab());
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        QCOMPARE(TextOf("chatFooterModelText"), QString("Opus 5.5"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                  QString("Opus 5.5"), TIMEOUT_MS);
         QCOMPARE(NameOf("chatFooterModel"), QString("Model Opus 5.5"));
         QVERIFY(!In("chatFooterModel")->activeFocusOnTab());
         // No context and no limits: nothing in their places.
@@ -5961,11 +5987,14 @@ private slots:
         }
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterAgents")), TIMEOUT_MS);
-        QCOMPARE(TextOf("chatFooterAgentsText"), QString("2 agents"));
-        QVERIFY(Shown(In("chatFooterTasks")));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterAgentsText"),
+                                  QString("2 agents"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterTasks")), TIMEOUT_MS);
         // The shell that failed is not counted: one runs.
-        QCOMPARE(TextOf("chatFooterShellsText"), QString("1 shell"));
-        QCOMPARE(TextOf("chatFooterMonitorsText"), QString("1 monitor"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterShellsText"),
+                                  QString("1 shell"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterMonitorsText"),
+                                  QString("1 monitor"), TIMEOUT_MS);
         QVERIFY(In("chatFooterAgents")->property("activeFocusOnTab").toBool());
         QVERIFY(testing::SaveSnapshot(Window(), "footer_work"));
         // The foreground subagent ends, the shell that failed and the one that
@@ -5978,7 +6007,8 @@ private slots:
                                   QString("1 agent"), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterShellsText")->isVisible(),
                                  TIMEOUT_MS);
-        QCOMPARE(TextOf("chatFooterMonitorsText"), QString("1 monitor"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterMonitorsText"),
+                                  QString("1 monitor"), TIMEOUT_MS);
         // The only shell is the one that failed a moment ago.
         Publish(ONE + ".status", {{"rev", 3},
                                   {"state", "working"},
@@ -6002,7 +6032,7 @@ private slots:
                                   {"work", QJsonArray{all.at(3)}}});
         QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterTasks")->isVisible(),
                                  TIMEOUT_MS);
-        QVERIFY(!In("chatFooter")->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooter")->isVisible(), TIMEOUT_MS);
     }
 
     static QJsonObject EndedShell(const QString& id, qint64 endedAgo,
@@ -6084,8 +6114,10 @@ private slots:
         QList<int> seen;
         for (int width = 1300; width >= 560; width -= 10) {
             Window()->resize(width, Window()->height());
-            NextFrame();
-            NextFrame();
+            WaitForBar();
+            if (QTest::currentTestFailed()) {
+                return;
+            }
             const int level = bar->property("level").toInt();
             if (!seen.contains(level)) {
                 seen.append(level);
@@ -6119,7 +6151,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(bar->property("level").toInt(), 5,
                                   TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterWork")), TIMEOUT_MS);
-        QCOMPARE(TextOf("chatFooterWorkText"), QString("5"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterWorkText"), QString("5"),
+                                  TIMEOUT_MS);
         OpenWorkList("chatFooterWork");
         if (QTest::currentTestFailed()) {
             return;
@@ -6133,7 +6166,7 @@ private slots:
         input->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In(button)), TIMEOUT_MS);
-        NextFrame();
+        WaitForBar();
         for (int press = 0; press < 12 && !In(button)->hasActiveFocus();
              ++press) {
             QTest::keyClick(Window(), Qt::Key_Tab);
@@ -6380,8 +6413,11 @@ private slots:
         }
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
-        QCOMPARE(TextOf("chatFooterContextText"), QString("66%"));
-        QCOMPARE(TextOf("chatFooterUsageText"), QString("5h 4%"));
+        WaitForBar();
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterContextText"),
+                                  QString("66%"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterUsageText"),
+                                  QString("5h 4%"), TIMEOUT_MS);
         QCOMPARE(NameOf("chatFooterContext"), QString("Context 66% used"));
         QCOMPARE(NameOf("chatFooterUsage"), QString("5-hour limit 4% used"));
         const auto paths = [this](const char* name) {
@@ -6394,7 +6430,9 @@ private slots:
         Publish(ONE + ".status", status);
         QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterUsageText"),
                                   QString("7d 85%"), TIMEOUT_MS);
-        QCOMPARE(TextOf("chatFooterContextText"), QString("86%"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterContextText"),
+                                  QString("86%"), TIMEOUT_MS);
+        WaitForBar();
         QVERIFY(!paths("chatFooterContext").isEmpty());
         QCOMPARE(paths("chatFooterContext"), paths("chatFooterUsage"));
         QVERIFY(paths("chatFooterUsage") != clock);
@@ -6423,14 +6461,14 @@ private slots:
         for (const auto& [button, card] :
              {std::pair{"chatFooterContext", "chatContextPopup"},
               std::pair{"chatFooterUsage", "chatUsagePopup"}}) {
-            Click(In(button));
+            ClickWhenStill(In(button));
             QTRY_VERIFY_WITH_TIMEOUT(CardOpen(card), TIMEOUT_MS);
             QVERIFY(
                 !Panel()->findChild<QObject*>(card)->property("dim").toBool());
             QTest::keyClick(Window(), Qt::Key_Escape);
             QTRY_VERIFY_WITH_TIMEOUT(CardClosed(card), TIMEOUT_MS);
             QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
-            Click(In(button));
+            ClickWhenStill(In(button));
             QTRY_VERIFY_WITH_TIMEOUT(CardOpen(card), TIMEOUT_MS);
             QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier,
                               QPoint(4, 4));
@@ -6729,7 +6767,8 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(InModelCard("chatModelAnswer") != nullptr,
                                  TIMEOUT_MS);
         QCOMPARE(TextOfItem(InModelCard("chatModelWaiting")), question);
-        QCOMPARE(TextOf("chatFooterModelText"), QString("Waiting in terminal"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                  QString("Waiting in terminal"), TIMEOUT_MS);
         NextFrame();
         QVERIFY(testing::SaveSnapshot(Window(), "waiting"));
         ClickInModelCard("chatModelAnswer");
@@ -7050,7 +7089,8 @@ private slots:
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
         NextFrame();
-        QCOMPARE(TextOf("chatFooterModelText"), QString("Opus 5.6 · High"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                  QString("Opus 5.6 · High"), TIMEOUT_MS);
         // The buttons are placed by the words they have now: none lies on
         // another or beyond the bar.
         const auto right = [this](const char* name) {
@@ -7251,7 +7291,7 @@ private slots:
             : scene == "usage" ? "chatFooterUsage"
                                : nullptr;
         if (button != nullptr) {
-            Click(In(button));
+            ClickWhenStill(In(button));
             QTRY_VERIFY_WITH_TIMEOUT(
                 CardOpen(scene == "usage" ? "chatUsagePopup"
                                           : "chatContextPopup"),
