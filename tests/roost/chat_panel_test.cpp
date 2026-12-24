@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequence>
+#include <QMetaMethod>
 #include <QMimeData>
 #include <QPainter>
 #include <QPointer>
@@ -10919,5 +10920,41 @@ private slots:
     }
 };
 
-QTEST_MAIN(ChatPanelTest)
+// ROOST_TEST_PART=K/N (tests/CMakeLists.txt): only every N-th case, from the
+// K-th on.
+int main(int argc, char** argv) {
+    const QGuiApplication app(argc, argv);
+    // As QTEST_MAIN does.
+    QCoreApplication::setAttribute(Qt::AA_Use96Dpi, true);
+    QTEST_SET_MAIN_SOURCE_PATH
+    ChatPanelTest test;
+    QStringList arguments = QCoreApplication::arguments();
+    if (const QString part = qEnvironmentVariable("ROOST_TEST_PART");
+        !part.isEmpty()) {
+        const int first = part.section('/', 0, 0).toInt();
+        const int parts = part.section('/', 1, 1).toInt();
+        if (first < 1 || first > parts) {
+            qFatal("ROOST_TEST_PART is not K/N: %s", qPrintable(part));
+        }
+        const QMetaObject& meta = ChatPanelTest::staticMetaObject;
+        int index = 0;
+        for (int i = meta.methodOffset(); i < meta.methodCount(); ++i) {
+            const QMetaMethod method = meta.method(i);
+            const QString name = QString::fromLatin1(method.name());
+            // What Qt Test takes for a case.
+            if (method.methodType() != QMetaMethod::Slot ||
+                method.access() != QMetaMethod::Private ||
+                method.returnMetaType().id() != QMetaType::Void ||
+                method.parameterCount() != 0 || name.endsWith("_data") ||
+                name == "init" || name == "cleanup") {
+                continue;
+            }
+            if (index++ % parts == first - 1) {
+                arguments.append(name);
+            }
+        }
+    }
+    return QTest::qExec(&test, arguments);
+}
+
 #include "chat_panel_test.moc"
