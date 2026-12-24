@@ -115,10 +115,10 @@ QString SizeHint() {
 
 // The most a paste may be, in UTF-8.
 constexpr qsizetype MAX_PASTE_BYTES = 256 * 1024;
-// The most a whenShown may be, in UTF-8.
+// The most the text of a whenShown may be, in UTF-8.
 constexpr qsizetype MAX_WHEN_SHOWN_BYTES = 256;
 
-// A whenShown: a text of MAX_WHEN_SHOWN_BYTES at most, without control
+// The text of a whenShown: of MAX_WHEN_SHOWN_BYTES at most, without control
 // characters, and not of spaces alone, which every row would show.
 bool IsScreenText(const QJsonValue& value) {
     const QString text = value.toString();
@@ -334,14 +334,19 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
     const QJsonValue agent = object.value(QStringLiteral("agent"));
     const QJsonValue session = object.value(QStringLiteral("session"));
     const QJsonValue paste = object.value(QStringLiteral("paste"));
-    const QJsonValue keys = object.value(QStringLiteral("keys"));
     const QJsonValue whenShown = object.value(QStringLiteral("whenShown"));
+    // Its keys are inside it: a roostd that does not know it finds nothing to
+    // send, and does not press them without the condition.
+    const QJsonValue keys = whenShown.isUndefined()
+                                ? object.value(QStringLiteral("keys"))
+                                : whenShown[QStringLiteral("keys")];
     SendRequest request;
     bool valid = agent.isString() && session.isString() &&
                  (paste.isUndefined() || paste.isString()) &&
                  (keys.isUndefined() || keys.isArray()) &&
                  (whenShown.isUndefined() ||
-                  (paste.isUndefined() && IsScreenText(whenShown)));
+                  (paste.isUndefined() && !object.contains("keys") &&
+                   IsScreenText(whenShown[QStringLiteral("text")])));
     if (valid) {
         request.Key = WarmSessionKey{.Agent = agent.toString(),
                                      .Session = session.toString()};
@@ -360,8 +365,8 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
             }
         }
         valid = valid && (request.Paste || !request.Keys.empty());
-        if (whenShown.isString()) {
-            request.WhenShown = whenShown.toString();
+        if (!whenShown.isUndefined()) {
+            request.WhenShown = whenShown[QStringLiteral("text")].toString();
         }
     }
     if (!valid) {
@@ -370,9 +375,10 @@ QFuture<rpc::Result> SessionChannels::Send(const QJsonValue& params,
                            "keys?, whenShown?}: the agent and the session are "
                            "strings, paste is a string without NUL of at most "
                            "%1 bytes, keys an array of Enter and Escape, and "
-                           "there is a paste or a key; whenShown is a text "
-                           "without control characters of at most %2 bytes, "
-                           "not blank, and goes without paste")
+                           "there is a paste or a key; whenShown is {text, "
+                           "keys} in place of paste and keys, its text not "
+                           "blank, without control characters and of at most "
+                           "%2 bytes")
                 .arg(MAX_PASTE_BYTES)
                 .arg(MAX_WHEN_SHOWN_BYTES)));
     }

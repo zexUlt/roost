@@ -1823,13 +1823,17 @@ private slots:
             TIMEOUT_MS);
     }
 
-    static QJsonObject With(QJsonObject params, const QJsonValue& whenShown) {
-        params.insert("whenShown", whenShown);
-        return params;
+    static QJsonObject EnterWhenShown(const QJsonValue& text) {
+        return {{"agent", "fake"},
+                {"session", "s1"},
+                {"whenShown",
+                 QJsonObject{{"text", text}, {"keys", QJsonArray{"Enter"}}}}};
     }
 
-    static QJsonObject EnterWhenShown(const QString& text) {
-        return With(SendParams("s1", QJsonValue(), QJsonArray{"Enter"}), text);
+    static QJsonObject With(QJsonObject params, const QString& key,
+                            const QJsonValue& value) {
+        params.insert(key, value);
+        return params;
     }
 
     // s1 of fake_tui has printed the bytes and reads on: what it gets from now
@@ -1874,6 +1878,8 @@ private slots:
         QTest::newRow("absent") << QByteArray("\x1b[12;1HAllow this?") << false;
         QTest::newRow("split over two rows")
             << QByteArray("\x1b[12;1HSwitch\x1b[13;1Hmodel?") << false;
+        QTest::newRow("was there and is erased")
+            << QByteArray("\x1b[12;1HSwitch model?\x1b[12;1H\x1b[2K") << false;
         // Printed on the last row and scrolled off the screen.
         QTest::newRow("history only")
             << QByteArray("\x1b[24;1HSwitch model?") + QByteArray(30, '\n')
@@ -2115,7 +2121,11 @@ private slots:
                  QJsonObject{{"agent", "shell"},
                              {"session", "shell-1"},
                              {"paste", "x"}},
-                 With(SendParams("s1", "x", QJsonArray{"Enter"}), "x"),
+                 With(EnterWhenShown("x"), "paste", "x"),
+                 With(EnterWhenShown("x"), "keys", QJsonArray{"Enter"}),
+                 With(EnterWhenShown("x"), "whenShown", "x"),
+                 With(EnterWhenShown("x"), "whenShown",
+                      QJsonObject{{"text", "x"}}),
                  EnterWhenShown(""),
                  EnterWhenShown("   "),
                  EnterWhenShown(QString(257, 'x')),
@@ -2124,7 +2134,7 @@ private slots:
                  EnterWhenShown("a\nb"),
                  EnterWhenShown("a\tb"),
                  EnterWhenShown(QString("a") + QChar(0x9b) + "b"),
-                 With(SendParams("s1", QJsonValue(), QJsonArray{"Enter"}), 1),
+                 EnterWhenShown(1),
              }) {
             const rpc::Result sent = window->Call("session.send", params);
             QVERIFY2(!sent, qPrintable(QJsonDocument(params).toJson()));
