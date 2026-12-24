@@ -1703,9 +1703,16 @@ target_compile_definitions(chat_panel_test PRIVATE
 add_dependencies(chat_panel_test roostd fake_tui fixture_backend claude-adapter
     codex-adapter sessions_qml chat_qml logs_qml notifications-backend
     pulls-backend keepawake-backend)
-# shortcut: one binary of 270 cases takes about half an hour under ASan on a
-# busy runner, the limit of the presets; split it into parts that run at once.
-set_tests_properties(chat_panel_test PROPERTIES TIMEOUT 3600)
+# The binary is the longest of the suite and other tests end long before it, so
+# ctest runs it in parts, at once: each takes every fourth case. A direct run
+# has all of them.
+set_tests_properties(chat_panel_test PROPERTIES
+    ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};ROOST_TEST_PART=1/4")
+foreach(part RANGE 2 4)
+    add_test(NAME chat_panel_test_${part} COMMAND chat_panel_test)
+    set_tests_properties(chat_panel_test_${part} PROPERTIES
+        ENVIRONMENT "${ROOST_TEST_ENVIRONMENT};ROOST_TEST_PART=${part}/4")
+endforeach()
 # The chat panel starts the thread of the colours of code (AsyncHighlighter,
 # QThread) at its first fence with a language; the jobs cross by Qt's queue, and
 # pictures are decoded in Qt's reader thread. The whole binary takes over three

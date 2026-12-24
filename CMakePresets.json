@@ -91,7 +91,7 @@
       "inherits": "base",
       "configurePreset": "asan-ubsan",
       "execution": { "noTestsAction": "error", "jobs": 3, "timeout": 3600 },
-      "description": "An hour for a test: chat_panel_test takes 12 to 22 minutes here and did not end in 30 on a slow runner; a case that hangs is ended by Qt Test after 5 minutes. Leak checking is off: macOS ASan has no LeakSanitizer (turning it on for Linux is a separate change). MallocNanoZone=0: under ASan macOS malloc otherwise prints 'nano zone abandoned' to the stderr of every process, into the screen of a terminal under test",
+      "description": "An hour for a test: chat_panel_test whole took 12 to 30 minutes here, now it runs in four parts; a case that hangs is ended by Qt Test after 5 minutes. Leak checking is off: macOS ASan has no LeakSanitizer (turning it on for Linux is a separate change). MallocNanoZone=0: under ASan macOS malloc otherwise prints 'nano zone abandoned' to the stderr of every process, into the screen of a terminal under test",
       "environment": {
         "ASAN_OPTIONS": "detect_leaks=0",
         "MallocNanoZone": "0"
