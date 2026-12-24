@@ -479,6 +479,16 @@ FocusScope {
 
     function requestSwitch(model, ref, verb, args) {
         actionError = "";
+        const session = ref.agent + "/" + ref.id;
+        askedSwitch = verb === "setModel" ? {
+            "session": session,
+            "kind": "model",
+            "to": args.model
+        } : {
+            "session": session,
+            "kind": "effort",
+            "to": args.effort
+        };
         args.session = ref.id;
         Roost.commands.run(ref.agent + ".chat." + verb, args, error => {
             if (chat === model && error) {
@@ -491,17 +501,23 @@ FocusScope {
 
     // The `switching` of the status before, with the value it started from.
     property var lastSwitch: ({})
+    // The last switch chosen in this panel ({session, kind, to}), until its
+    // end is said: it outlives a visit to another session.
+    property var askedSwitch: ({})
 
-    // A switch that failed before the eyes of this panel is said where the
-    // errors of the chat's actions are (the backend keeps the refusal, so a
-    // chat opened later has it too); one that ended with another value is said
-    // to the screen reader.
+    // A switch that failed is said where the errors of the chat's actions are,
+    // if this panel saw it go or asked for it (the backend keeps the refusal,
+    // so a chat opened later has it too); one that ended with another value is
+    // said to the screen reader.
     function followSwitch() {
         const now = chat.switching;
         const before = lastSwitch;
         const valueOf = kind => kind === "model" ? chat.modelName : chat.effort;
         if (now.kind === undefined) {
             lastSwitch = {};
+            if (before.was !== undefined) {
+                askedSwitch = {};
+            }
             if (before.was !== undefined && before.state !== "failed" && valueOf(before.kind) !== before.was) {
                 Accessible.announce(before.kind === "model" ? "Model changed to " + chat.modelName : "Effort changed to " + bar.effortLabel(chat.effort));
             }
@@ -514,7 +530,9 @@ FocusScope {
             "state": now.state,
             "was": same ? before.was : valueOf(now.kind)
         };
-        if (now.state === "failed" && same && before.state !== "failed") {
+        const asked = askedSwitch.session === openedRef.agent + "/" + openedRef.id && askedSwitch.kind === now.kind && askedSwitch.to === now.to;
+        if (now.state === "failed" && (same ? before.state !== "failed" : asked)) {
+            askedSwitch = {};
             actionError = (now.kind === "model" ? "Model not changed: " : "Effort not changed: ") + (now.text || "Claude Code refused it");
         }
     }

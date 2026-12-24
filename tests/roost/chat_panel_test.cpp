@@ -6767,6 +6767,45 @@ private slots:
             QString("Model not changed: Claude is working"), TIMEOUT_MS);
     }
 
+    // The answer came while the person was at another session: it is said to
+    // them when they are back, once.
+    void ARefusalOfAChoiceIsSaidAfterAVisitToAnotherSession() {
+        Boot({{"open", Result(ModelSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The chat of the session before may still be the one that is loaded.
+        const auto visit = [this](const QString& id) {
+            const qsizetype before = Calls("open").size();
+            Select(id);
+            QTRY_COMPARE_WITH_TIMEOUT(Calls("open").size(), before + 1,
+                                      TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Model() != nullptr && Model()->property("loaded").toBool(),
+                TIMEOUT_MS);
+        };
+        Open();
+        OpenModelCard();
+        ClickInModelCard("chatModelChoiceSonnet");
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setModel").size(), 1, TIMEOUT_MS);
+        visit(TWO);
+        QJsonObject snapshot = ModelSnapshot();
+        QJsonObject status = ModelStatus();
+        status["switching"] =
+            Switching("model", "sonnet", "failed", "No such model");
+        snapshot["status"] = status;
+        Answers({{"open", Result(snapshot)}});
+        visit(ONE);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatActionError"),
+                                  QString("Model not changed: No such model"),
+                                  TIMEOUT_MS);
+        visit(TWO);
+        QCOMPARE(In("chatActionError")->property("text").toString(), QString());
+        visit(ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
+        QCOMPARE(In("chatActionError")->property("text").toString(), QString());
+    }
+
     // The backend keeps a refused switch: a chat that is opened afterwards
     // did not see it go and says nothing of it.
     void ARefusalOfBeforeTheChatWasOpenedIsNotSaid() {
@@ -6790,6 +6829,46 @@ private slots:
                                   QString("Opus 5.6 · Low"), TIMEOUT_MS);
         QCOMPARE(In("chatActionError")->property("text").toString(), QString());
         QCOMPARE(announcements.CountOf("Model not changed: No such model"), 0);
+    }
+
+    // A status that changes something else leaves the keyboard where it is.
+    void AStatusLeavesTheKeyboardOnTheChoice_data() {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<Qt::Key>("key");
+        QTest::addColumn<QString>("choice");
+        QTest::newRow("a model")
+            << "idle" << Qt::Key_Down << "chatModelChoiceSonnet";
+        QTest::newRow("a level")
+            << "working" << Qt::Key_Left << "chatEffort_medium";
+    }
+    void AStatusLeavesTheKeyboardOnTheChoice() {
+        QFETCH(QString, state);
+        QFETCH(Qt::Key, key);
+        QFETCH(QString, choice);
+        Boot({{"open", Result(ModelSnapshot(state))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        TabTo("chatFooterModel");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            HasKeyboard(state == "idle" ? "chatModelChoiceOpus"
+                                        : "chatEffort_high"),
+            TIMEOUT_MS);
+        QTest::keyClick(Window(), key);
+        QVERIFY(HasKeyboard(choice));
+        QJsonObject status = ModelStatus(state);
+        QJsonObject context = status["context"].toObject();
+        context["usedPercentage"] = 71;
+        status["context"] = context;
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterContextText"),
+                                  QString("71%"), TIMEOUT_MS);
+        // What the status put off is done by the next frame.
+        NextFrame();
+        QVERIFY(HasKeyboard(choice));
     }
 
     // The choices under the keyboard go with another model or another list:

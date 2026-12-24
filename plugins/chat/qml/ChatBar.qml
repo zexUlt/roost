@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Roost.Api
 
 // The bar of the session under the input of the chat (ChatPanel.qml,
@@ -841,8 +842,10 @@ RowLayout {
         // What had the keyboard is off now.
         function keepFocus() {
             const item = root.Window.activeFocusItem;
-            // Not a button that is there and on: the card itself has it.
-            if (opened && !(item instanceof AbstractButton && item.enabled && item.visible)) {
+            // Not a button that is there and on: the card itself has it. The
+            // type of the template: AbstractButton is one of the style, which
+            // RoostButton is not.
+            if (opened && !(item instanceof T.AbstractButton && item.enabled && item.visible)) {
                 (start() ?? contentItem).forceActiveFocus(Qt.TabFocusReason);
             }
         }
