@@ -229,6 +229,17 @@
 
 Цвет состояния заголовок строки не красит: заголовок — `text`, у открытой строки `accent`. Состояние — слово во второй строке; у ждущей сессии вся вторая строка цветом `attention`, у остальных — `textSecondary`.
 
+## Полоса сессии чата
+
+`ChatBar.qml` (06-panels.md), #1067.
+
+| что | значение |
+|---|---|
+| полоса | `space` под полем и до края панели (снизу вместо `panelPadding`): кольцо кнопки не касается поля; кнопки `RoostButton` `quiet`, высота `iconButtonSize`, ширина не меньше 24, отступы `space` (узко — `spaceSmall`), между элементами `spaceSmall`; `metaFont` с табличными цифрами; значок 14 × `fontScale` |
+| кольцо-шкала | два `Icon` 14 × `fontScale`, обводка 4: дорожка `line` (пустое кольцо — `controlBorder`), дуга цветом текста кнопки |
+| шкала в карточке | высота 8, радиус 4, дорожка `pressedBackground`, заливка `accent`, от 80% `warning`, от 95% `error`; число рядом всегда |
+| карточка | ширина 320 × `fontScale`, не шире полосы; отступ `panelGap`, `surface`, линия `line`, тень как у `chatWorkPopup`; без `scrim` |
+
 ## Терминал
 
 Палитра терминала — Tomorrow, светлый вариант, автор Chris Kempson, лицензия MIT (https://github.com/chriskempson/tomorrow-theme/blob/master/LICENSE.md). Токены `terminal*` взяты из файлов репозитория:

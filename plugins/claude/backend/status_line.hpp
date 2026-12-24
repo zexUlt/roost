@@ -169,6 +169,10 @@ QByteArray StatusLineJson(const StatusLineSession& session);
 // default, or when the session was seen over 200k; else 200k.
 qint64 ContextWindowTokens(const QString& modelId, bool seenOver200k);
 
+// `claude-opus-5-5-20260101` is `Opus 5.5`; an id of another shape is its own
+// name.
+QString DisplayName(const QString& id);
+
 // The status line of one chat. It runs the command when the session has a new
 // assistant message, `/compact` ended, the mode or the width changed, the
 // setting changed (at once, no debounce) and every `refreshInterval`; a new

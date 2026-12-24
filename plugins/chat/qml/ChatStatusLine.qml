@@ -28,9 +28,12 @@ Column {
     readonly property var rows: line.rows !== undefined ? line.rows : []
     readonly property int padding: line.padding !== undefined ? line.padding : 0
     readonly property real charWidth: probe.advanceWidth / probe.text.length
+    // The width the line has, given by the panel: with no rows the item is
+    // hidden and no layout sizes it.
+    property real room: width
     // The width of the column, as Claude Code gives it: the padding is for the
     // script to subtract.
-    readonly property int columns: charWidth > 0 ? Math.max(1, Math.floor(width / charWidth)) : 80
+    readonly property int columns: charWidth > 0 ? Math.max(1, Math.floor(room / charWidth)) : 80
 
     signal columnsRequested(int columns)
     // A printable key that reached a row: the text goes to the input.
@@ -41,6 +44,11 @@ Column {
 
     visible: rows.length > 0
     spacing: 0
+
+    // The backend asks anew for each open of the chat.
+    function tellColumns() {
+        columnsTimer.restart();
+    }
 
     // ANSI colours 0-15 as the theme has them: no token is made for each.
     function ansiColor(index) {
@@ -90,7 +98,7 @@ Column {
         id: columnsTimer
 
         interval: 250
-        onTriggered: if (root.active && root.width > 0)
+        onTriggered: if (root.active && root.room > 0)
             root.columnsRequested(root.columns)
     }
 

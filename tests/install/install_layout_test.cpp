@@ -292,6 +292,7 @@ private:
             plugins + "/chat/qml/ChatPanel.qml",
             plugins + "/chat/qml/ChatSettings.qml",
             plugins + "/chat/qml/ChatStatusLine.qml",
+            plugins + "/chat/qml/ChatBar.qml",
             plugins + "/chat/qml/ChatWork.qml",
             plugins + "/chat/qml/RoostChat/qmldir",
             plugins + "/chat/qml/RoostChat/chat_qml.qmltypes",
