@@ -417,6 +417,9 @@ private:
     // the tabs and take a click aimed at a tab (#1000), and an item that moves
     // gets a click where it was. Waits for frames until the item has the same
     // place in two of them one after another.
+    // The buttons of the bar under the input are such items too: they are
+    // visible before the bar has its place, and move again when it finds how
+    // much text fits.
     void ClickWhenStill(QQuickItem* item) {
         QVERIFY(item != nullptr);
         QPointF place(-1, -1);
@@ -782,8 +785,7 @@ private:
 
     void OpenModelCard() {
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        NextFrame();
-        Click(In("chatFooterModel"));
+        ClickWhenStill(In("chatFooterModel"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatModelPopup"), TIMEOUT_MS);
         NextFrame();
     }
@@ -6505,8 +6507,7 @@ private slots:
         Open();
         SetBarClock();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterUsage")), TIMEOUT_MS);
-        NextFrame();
-        Click(In("chatFooterUsage"));
+        ClickWhenStill(In("chatFooterUsage"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatUsagePopup"), TIMEOUT_MS);
         QStringList texts = CardTexts("chatUsagePopup");
         for (const char* text :
@@ -6516,7 +6517,7 @@ private slots:
         }
         QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatUsagePopup"), TIMEOUT_MS);
-        Click(In("chatFooterContext"));
+        ClickWhenStill(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         texts = CardTexts("chatContextPopup");
         for (const char* text :
@@ -6547,7 +6548,7 @@ private slots:
         }
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
-        Click(In("chatFooterContext"));
+        ClickWhenStill(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         QObject* card = Panel()->findChild<QObject*>("chatContextPopup");
         QVERIFY(card->setProperty("room", 100));
@@ -6619,7 +6620,7 @@ private:
     }
 
     void OpenContextCard() {
-        Click(In("chatFooterContext"));
+        ClickWhenStill(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         NextFrame();
     }
@@ -7148,6 +7149,96 @@ private slots:
         }
     }
 
+    // From the terminal and the list the card is of the chat of their session,
+    // not of the chat of another one that comes first in the layout.
+    void ACardCommandFromAnotherPanelKeepsToItsSession() {
+        BootCards();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const auto leaf = [](const char* instance, const QString& panel,
+                             bool linked) {
+            LayoutNode node;
+            node.Instance = instance;
+            node.Panel = panel;
+            if (linked) {
+                node.Links.insert(
+                    "session",
+                    {.From = "list", .Output = "selected", .Problem = {}});
+            }
+            return node;
+        };
+        const auto show = [&](bool withChat) {
+            Window()->resize(2000, Window()->height());
+            Layout layout;
+            layout.Root.Kind = ELayoutNodeKind::Split;
+            layout.Root.Horizontal = true;
+            layout.Root.Children.push_back(leaf("list", LIST, false));
+            layout.Root.Children.push_back(leaf("other", CHAT, false));
+            layout.Root.Children.push_back(leaf("terminal", TERMINAL, true));
+            layout.Root.Sizes = {LayoutSize::Px(320), LayoutSize::Rest(),
+                                 LayoutSize::Rest()};
+            if (withChat) {
+                layout.Root.Children.push_back(leaf("chat", CHAT, true));
+                layout.Root.Sizes.push_back(LayoutSize::Rest());
+            }
+            Shell_->SetLayout(layout);
+        };
+        const auto card = [this](const char* instance, const char* name) {
+            QQuickItem* panel = PanelByInstance(instance);
+            const QObject* found =
+                panel == nullptr ? nullptr : panel->findChild<QObject*>(name);
+            return found != nullptr && found->property("opened").toBool();
+        };
+        const auto ready = [this](const char* instance) {
+            QQuickItem* panel = PanelByInstance(instance);
+            const auto* button =
+                panel == nullptr
+                    ? nullptr
+                    : panel->findChild<QQuickItem*>("chatFooterModel");
+            return button != nullptr && button->isVisible();
+        };
+        show(true);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("other") != nullptr &&
+                                     PanelByInstance("terminal") != nullptr,
+                                 TIMEOUT_MS);
+        PanelByInstance("other")->setProperty(
+            "session", QVariantMap{{"agent", "fixchat"}, {"id", TWO}});
+        QTRY_VERIFY_WITH_TIMEOUT(ready("chat") && ready("other"), TIMEOUT_MS);
+        for (const char* from : {"terminal", "list"}) {
+            PanelByInstance(from)->forceActiveFocus();
+            QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(from)->hasActiveFocus(),
+                                     TIMEOUT_MS);
+            RunFromPalette("Change Model");
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(card("chat", "chatModelPopup"),
+                                     TIMEOUT_MS);
+            QVERIFY(!card("other", "chatModelPopup"));
+            QTest::keyClick(Window(), Qt::Key_Escape);
+            QTRY_VERIFY_WITH_TIMEOUT(!card("chat", "chatModelPopup"),
+                                     TIMEOUT_MS);
+        }
+        // With no chat of the session only the limits of the account open.
+        show(false);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat") == nullptr,
+                                 TIMEOUT_MS);
+        PanelByInstance("terminal")->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("terminal")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        RunFromPalette("Change Model");
+        QTRY_VERIFY_WITH_TIMEOUT(Root()
+                                     ->property("shownProblems")
+                                     .toStringList()
+                                     .join(' ')
+                                     .contains("run Open Chat first"),
+                                 TIMEOUT_MS);
+        QVERIFY(!card("other", "chatModelPopup"));
+        RunFromPalette("Show Plan Usage");
+        QTRY_VERIFY_WITH_TIMEOUT(card("other", "chatUsagePopup"), TIMEOUT_MS);
+    }
+
     void TheCardCommandsAreSeenInThePalette_data() {
         QTest::addColumn<bool>("dark");
         QTest::addRow("light") << false;
@@ -7658,7 +7749,7 @@ private slots:
             TIMEOUT_MS);
         QCOMPARE(In("chatFooterModel")->property("focusPolicy").toInt(),
                  static_cast<int>(Qt::NoFocus));
-        Click(In("chatFooterModel"));
+        ClickWhenStill(In("chatFooterModel"));
         Barrier();
         QVERIFY(!Panel()
                      ->findChild<QObject*>("chatModelPopup")
