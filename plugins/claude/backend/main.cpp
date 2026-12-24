@@ -71,6 +71,10 @@ int main(int argc, char** argv) {
     const QCommandLineOption arrivalSettleMs(
         "arrival-settle-ms",
         "Milliseconds before the second look for the record of a send.", "ms");
+    const QCommandLineOption switchLimitMs(
+        "switch-limit-ms",
+        "Milliseconds a change of the model or effort waits for its answer.",
+        "ms");
     const QCommandLineOption statusLineTimeoutMs(
         "status-line-timeout-ms",
         "Milliseconds a run of the status line command may take before it is "
@@ -140,6 +144,7 @@ int main(int argc, char** argv) {
                        interruptGapMs,
                        pasteSettleMs,
                        arrivalSettleMs,
+                       switchLimitMs,
                        statusLineTimeoutMs,
                        warmChatMs,
                        maxWarmChats});
@@ -213,6 +218,8 @@ int main(int argc, char** argv) {
         parser.value(pasteSettleMs), options.Reading.PasteSettle);
     options.Reading.ArrivalSettle = roost::plugin::Milliseconds(
         parser.value(arrivalSettleMs), options.Reading.ArrivalSettle);
+    options.Reading.SwitchLimit = roost::plugin::Milliseconds(
+        parser.value(switchLimitMs), options.Reading.SwitchLimit);
     options.Reading.WarmFor = roost::plugin::Milliseconds(
         parser.value(warmChatMs), options.Reading.WarmFor);
     if (parser.isSet(maxWarmChats)) {

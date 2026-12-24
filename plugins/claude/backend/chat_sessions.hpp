@@ -92,6 +92,9 @@ struct ChatOptions {
     // is ready; replace it when one appears (the `[Image #N]` mark in the
     // input of the session, or a state of the listing).
     std::chrono::milliseconds PasteSettle{1'000};
+    // How long a `/model` or `/effort` of the chat waits for the answer of
+    // Claude Code before it is said to have failed.
+    std::chrono::milliseconds SwitchLimit{30'000};
     // How long a send that found a dialog and no record of its message waits
     // before it reads the transcript again and says so.
     std::chrono::milliseconds ArrivalSettle{400};
@@ -154,6 +157,11 @@ public:
     void Send(const QString& id, const QJsonValue& text,
               const QJsonValue& images, Reply reply);
     void Interrupt(const QString& id, Reply reply);
+    // `/model <value>` or `/effort <value>` through Send, for an open chat; the
+    // status says how the change goes (`switching`). A model changes only in a
+    // session that does not work.
+    void SetModel(const QString& id, const QJsonValue& model, Reply reply);
+    void SetEffort(const QString& id, const QJsonValue& effort, Reply reply);
     // The width of the chat column in characters, which the status line
     // command reads as COLUMNS; InvalidParams for a chat that is not open.
     plugin::jsonrpc::Result SetColumns(const QString& id,
@@ -238,6 +246,34 @@ private:
     void AdoptHeld(Chat& chat);
     // Applies a listing to the held requests.
     void ApplyListingToHeld(unsigned long long run);
+    // What a send of a command of the chat adds to Send.
+    struct SendHooks {
+        // Asked with the session of the fresh listing: why nothing is sent;
+        // empty: it is.
+        std::function<QString(const Session&)> Refuse;
+        // Before the first request of `session.send`, and after the last one
+        // was taken.
+        std::function<void()> Writing;
+        std::function<void()> Written;
+    };
+    void SendWith(const QString& id, const QJsonValue& text,
+                  const QJsonValue& images, SendHooks hooks, Reply reply);
+    void Switch(const QString& id, bool effort, const QString& to, Reply reply);
+    // The chat of the session, open or warm; none: nullptr.
+    Chat* FindLoaded(const QString& id) const;
+    // After a listing: reads the answer, confirms the question of `/model`, or
+    // says that the terminal waits.
+    void FollowSwitch(Chat& chat, unsigned long long run);
+    // The switch stops its limit while a dialog of the terminal waits for the
+    // person, and starts it again after.
+    static void AwaitPerson(Chat& chat, const QString& waitingFor);
+    void ResumeSwitch(Chat& chat);
+    // Reads the transcript for the answer, with or without a read of the
+    // adapter.
+    void ReadSwitchReply(Chat& chat);
+    // After a scan: the answer of Claude Code ends the switch.
+    static void EndSwitch(Chat& chat);
+    void FailSwitch(Chat& chat, const QString& why);
     // Sends the requests of `session.send` one after the other; the reply is
     // that of the first failure or of the last.
     void SendInTurn(std::vector<QJsonObject> requests, std::size_t at,

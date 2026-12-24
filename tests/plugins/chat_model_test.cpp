@@ -139,6 +139,7 @@ private slots:
     void TheDialogOfAStatusIsACardUntilTheNextStatusDropsIt();
     void TheStatusLineFollowsTheStatus();
     void TheEffortContextAndLimitsFollowTheStatus();
+    void TheModelAndEffortAreAskedAndTheSwitchFollowsTheStatus();
     void AwaitSnapshotStartsOverWithANewRev();
     void ASnapshotWithoutRevIsIgnored();
     // The diffs
@@ -808,6 +809,29 @@ void ChatModelTest::TheEffortContextAndLimitsFollowTheStatus() {
     QCOMPARE(model.property("effort").toString(), "");
     QVERIFY(model.property("context").toMap().isEmpty());
     QVERIFY(model.property("limits").toMap().isEmpty());
+    QCOMPARE(changed.count(), 2);
+}
+
+void ChatModelTest::TheModelAndEffortAreAskedAndTheSwitchFollowsTheStatus() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {}));
+    QSignalSpy models(&model, &ChatModel::modelRequested);
+    QSignalSpy efforts(&model, &ChatModel::effortRequested);
+    model.setModel("sonnet");
+    model.setEffort("medium");
+    QCOMPARE(models.count(), 1);
+    QCOMPARE(models.at(0).at(0).toString(), "sonnet");
+    QCOMPARE(efforts.count(), 1);
+    QCOMPARE(efforts.at(0).at(0).toString(), "medium");
+
+    QSignalSpy changed(&model, &ChatModel::statusChanged);
+    const QVariantMap switching{
+        {"kind", "model"}, {"to", "sonnet"}, {"state", "pending"}};
+    model.applyEvent("status",
+                     {{"rev", 2}, {"state", "idle"}, {"switching", switching}});
+    QCOMPARE(model.property("switching").toMap(), switching);
+    model.applyEvent("status", {{"rev", 3}, {"state", "idle"}});
+    QVERIFY(model.property("switching").toMap().isEmpty());
     QCOMPARE(changed.count(), 2);
 }
 
