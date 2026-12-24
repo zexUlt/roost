@@ -18,6 +18,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
+#include <QUuid>
 
 #include <fcntl.h>
 #include <signal.h>
@@ -2142,21 +2143,69 @@ private slots:
         }
     }
 
-    // The `system` record of Claude Code with the answer to `/model` or
-    // `/effort`. Written by hand: the text is that of a probe with claude
-    // 2.1.355, the envelope has only the keys that the backend reads.
-    static QByteArray Reply(const QString& said) {
-        return QJsonDocument(
-                   QJsonObject{{"type", "system"},
-                               {"subtype", "local_command"},
-                               {"content", "<local-command-stdout>" + said}})
-                   .toJson(QJsonDocument::Compact) +
-               '\n';
+    // The records of Claude Code 2.1.355 for `/model` or `/effort` with an
+    // argument, made anonymous: the caveat, the command and its output.
+    static QByteArray Reply(const QString& said,
+                            const QString& command = "model") {
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto record = [](const QString& parent, const QString& uuid,
+                               const QString& content) {
+            return QJsonDocument(
+                       QJsonObject{
+                           {"parentUuid", parent},
+                           {"isSidechain", false},
+                           {"type", "user"},
+                           {"message", QJsonObject{{"role", "user"},
+                                                   {"content", content}}},
+                           {"uuid", uuid},
+                           {"rowSource", "local"}})
+                       .toJson(QJsonDocument::Compact) +
+                   '\n';
+        };
+        return record("A0", id + "-1",
+                      "<local-command-caveat>…</local-command-caveat>") +
+               record(id + "-1", id + "-2",
+                      QString("<command-name>/%1</command-name>\n            "
+                              "<command-message>%1</command-message>\n"
+                              "            <command-args>x</command-args>")
+                          .arg(command)) +
+               record(
+                   id + "-2", id + "-3",
+                   "<local-command-stdout>" + said + "</local-command-stdout>");
+    }
+    // The pair that the menu of `/model` writes (Claude Code 2.1.325).
+    static QByteArray MenuReply(const QString& said) {
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto record = [](const QString& parent, const QString& uuid,
+                               const QString& content) {
+            return QJsonDocument(QJsonObject{{"parentUuid", parent},
+                                             {"isSidechain", false},
+                                             {"type", "system"},
+                                             {"subtype", "local_command"},
+                                             {"content", content},
+                                             {"uuid", uuid}})
+                       .toJson(QJsonDocument::Compact) +
+                   '\n';
+        };
+        return record("A0", id + "-1",
+                      "<command-name>/model</command-name>\n            "
+                      "<command-message>model</command-message>\n"
+                      "            <command-args></command-args>") +
+               record(
+                   id + "-1", id + "-2",
+                   "<local-command-stdout>" + said + "</local-command-stdout>");
     }
     static QByteArray SetModel() {
         return Reply(
             "Set model to `Sonnet 5.6` and saved as your default for new "
             "sessions");
+    }
+    static QByteArray SetMedium() {
+        return Reply(
+            "Set effort level to medium (saved as your default for new "
+            "sessions): Balanced approach with standard implementation and "
+            "testing",
+            "effort");
     }
 
     // The `switching` of the last status of s1.
@@ -2214,6 +2263,15 @@ private slots:
             (QJsonObject{
                 {"kind", "model"}, {"to", "sonnet"}, {"state", "pending"}}),
             TIMEOUT_MS);
+        // The output of another command ends nothing; the mode of the record
+        // after it is the barrier.
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 Reply("Set model to `Haiku 5.5`", "other") +
+                     "{\"type\":\"permission-mode\",\"permissionMode\":"
+                     "\"plan\"}\n");
+        QTRY_COMPARE_WITH_TIMEOUT(LastStatusValue("mode").toString(), "plan",
+                                  TIMEOUT_MS);
+        QCOMPARE(Switching().value("state").toString(), "pending");
         AppendTo(Transcript(Dir_->path(), SID1), SetModel());
         QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
         QCOMPARE(LastStatusValue("modelName").toString(), "Sonnet 5.6");
@@ -2320,16 +2378,152 @@ private slots:
         QVERIFY(Switching().isEmpty());
     }
 
-    void ARefusedModelChangeKeepsTheModel() {
+    // Any other output of the command is a failure with its own words. The
+    // texts of the effort rows are from the binary of Claude Code, not from a
+    // record.
+    void AnOutputOfNoChangeFails_data() {
+        QTest::addColumn<bool>("effort");
+        QTest::addColumn<QByteArray>("records");
+        QTest::addColumn<QString>("text");
+        QTest::newRow("kept the model, from the menu")
+            << false << MenuReply("Kept model as `Opus 5.5`")
+            << "Kept model as `Opus 5.5`";
+        QTest::newRow("the variable stands")
+            << true
+            << Reply("Not applied: CLAUDE_CODE_EFFORT_LEVEL=low overrides it",
+                     "effort")
+            << "Not applied: CLAUDE_CODE_EFFORT_LEVEL=low overrides it";
+        QTest::newRow("escapes and a long text")
+            << true
+            << Reply("\x1b[1mCouldn't set effort level:\x1b[22m\n" +
+                         QString(400, u'x'),
+                     "effort")
+            << "Couldn't set effort level: " + QString(172, u'x') +
+                   QChar(0x2026);
+    }
+    void AnOutputOfNoChangeFails() {
+        QFETCH(bool, effort);
+        QFETCH(QByteArray, records);
+        QFETCH(QString, text);
         QVERIFY(OpenIdle());
-        QVERIFY(SetSonnet().contains("result"));
-        AppendTo(Transcript(Dir_->path(), SID1),
-                 Reply("Kept model as `Haiku 5.5`"));
+        QVERIFY(
+            Backend_
+                .Run(effort ? "claude.chat.setEffort" : "claude.chat.setModel",
+                     QJsonObject{{"session", "s1"},
+                                 {effort ? "effort" : "model", "high"}})
+                .contains("result"));
+        AppendTo(Transcript(Dir_->path(), SID1), records);
         QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
                                   "failed", TIMEOUT_MS);
-        QCOMPARE(Switching().value("text").toString(),
-                 "Claude Code kept the model Haiku 5.5");
+        QCOMPARE(Switching().value("text").toString(), text);
         QVERIFY(LastStatusValue("modelName").isUndefined());
+        QVERIFY(LastStatusValue("effort").isUndefined());
+    }
+
+    // `auto` names no level: the one of the last answer or command stays.
+    void AnAutoEffortKeepsTheLevel() {
+        QVERIFY(OpenIdle());
+        const auto set = [this](const QString& effort) {
+            return Backend_
+                .Run("claude.chat.setEffort",
+                     QJsonObject{{"session", "s1"}, {"effort", effort}})
+                .contains("result");
+        };
+        QVERIFY(set("medium"));
+        AppendTo(Transcript(Dir_->path(), SID1), SetMedium());
+        QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
+        QVERIFY(set("auto"));
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("to").toString(), "auto",
+                                  TIMEOUT_MS);
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 Reply("Effort level set to auto", "effort"));
+        QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(LastStatusValue("effort").toString(), "medium");
+    }
+
+    // The chat goes warm with the question not answered: the switch goes on.
+    void ASwitchGoesOnWithTheChatClosed_data() {
+        QTest::addColumn<QString>("waitingFor");
+        QTest::addColumn<bool>("hook");
+        QTest::addColumn<int>("sends");
+        QTest::newRow("the question") << "dialog open" << false << 2;
+        QTest::newRow("permission prompt") << "permission prompt" << false << 1;
+        QTest::newRow("a held request of the hook")
+            << "dialog open" << true << 1;
+    }
+    void ASwitchGoesOnWithTheChatClosed() {
+        QFETCH(QString, waitingFor);
+        QFETCH(bool, hook);
+        QFETCH(int, sends);
+        QVERIFY(OpenIdle());
+        QVERIFY(SetSonnet().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        if (hook) {
+            Backend_.Send(
+                "claude.chat.dialog",
+                QJsonObject{{"session_id", SID1},
+                            {"hook_event_name", "PermissionRequest"},
+                            {"tool_name", "Bash"},
+                            {"tool_input", QJsonObject{{"command", "ls"}}}});
+            QVERIFY(Backend_.Run("claude.chat.loaded", QJsonObject{})
+                        .contains("result"));
+        }
+        Agents({Waiting(waitingFor)});
+        QVERIFY(Listings());
+        QCOMPARE(Backend_.Sends.size(), sends);
+        if (sends == 2) {
+            QCOMPARE(Backend_.Sends.at(1), EnterAlone());
+        }
+        const auto reopened = [this] {
+            return Backend_.Open()
+                .value("result")
+                .toObject()
+                .value("status")
+                .toObject()
+                .value("switching")
+                .toObject();
+        };
+        QCOMPARE(reopened().value("state").toString(),
+                 sends == 2 ? "pending" : "waiting");
+        QVERIFY(Backend_.Close().contains("result"));
+        // The answer of Claude Code is read with the chat closed.
+        Agents({Idle()});
+        AppendTo(Transcript(Dir_->path(), SID1), SetModel());
+        QVERIFY(Listings());
+        QVERIFY(reopened().isEmpty());
+        QCOMPARE(Backend_.Sends.size(), sends);
+    }
+
+    // The close comes before the listing of the send has ended.
+    void ACloseBeforeTheCommandIsWrittenDoesNotDropIt() {
+        QVERIFY(OpenIdle());
+        const qint64 id =
+            Backend_.Send("claude.chat.setModel",
+                          QJsonObject{{"session", "s1"}, {"model", "sonnet"}});
+        QVERIFY(Backend_.Close().contains("result"));
+        QVERIFY(Backend_.Await(id).contains("result"));
+        QCOMPARE(Backend_.Sends.size(), 1);
+        Agents({Waiting("dialog open")});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 2, TIMEOUT_MS);
+        QCOMPARE(Backend_.Sends.at(1), EnterAlone());
+    }
+
+    // A session that ends takes its switch with it.
+    void ASwitchOfAnEndedSessionIsForgotten() {
+        QVERIFY(OpenIdle());
+        QVERIFY(SetSonnet().contains("result"));
+        QVERIFY(Backend_.Close().contains("result"));
+        Agents({});
+        QVERIFY(Listings());
+        Agents({Waiting("dialog open")});
+        QVERIFY(Listings());
+        QCOMPARE(Backend_.Sends.size(), 1);
+        QVERIFY(!Backend_.Open()
+                     .value("result")
+                     .toObject()
+                     .value("status")
+                     .toObject()
+                     .contains("switching"));
     }
 
     // Also during a turn; `/effort` asks nothing, so no dialog gets an Enter.
@@ -2349,9 +2543,7 @@ private slots:
                                   "waiting", TIMEOUT_MS);
         QCOMPARE(Switching().value("kind").toString(), "effort");
         QCOMPARE(Backend_.Sends.size(), 1);
-        AppendTo(Transcript(Dir_->path(), SID1),
-                 Reply("Set effort level to medium (saved as your default for "
-                       "new sessions)"));
+        AppendTo(Transcript(Dir_->path(), SID1), SetMedium());
         QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
         QCOMPARE(LastStatusValue("effort").toString(), "medium");
     }

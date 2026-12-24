@@ -102,6 +102,9 @@ qint64 NumberAfter(QByteArrayView text, QByteArrayView marker,
     return ok ? value : fallback;
 }
 
+// Of the output of a command that changed nothing, as much as the chat shows.
+constexpr qsizetype MAX_REPLY_TEXT = 200;
+
 }  // namespace
 
 void QueuedPrompts::Reset() {
@@ -113,6 +116,7 @@ void QueuedPrompts::Reset() {
     Effort_.clear();
     ModelReply_ = {};
     EffortReply_ = {};
+    CommandUuid_.clear();
     SwitchedModel_.clear();
     Usage_.reset();
     WideWindow_ = false;
@@ -321,27 +325,72 @@ void QueuedPrompts::FeedUserSource(QByteArrayView line) {
     }
 }
 
+// Claude Code writes a command and its output as `user` records; the menu of
+// `/model` writes `system` ones.
 void QueuedPrompts::FeedCommandReply(QByteArrayView line) {
     const QJsonObject record =
         QJsonDocument::fromJson(line.toByteArray()).object();
-    if (record.value(Key("type")).toString() != QStringLiteral("system") ||
+    const QString type = record.value(Key("type")).toString();
+    const bool system = type == QStringLiteral("system") &&
+                        record.value(Key("subtype")).toString() ==
+                            QStringLiteral("local_command");
+    if ((!system && type != QStringLiteral("user")) ||
         record.value(Key("isSidechain")).toBool()) {
         return;
     }
-    const QString content = record.value(Key("content")).toString();
-    static const QRegularExpression MODEL(QStringLiteral(
-        "^<local-command-stdout>(Set model to|Kept model as) `([^`]+)`"));
-    static const QRegularExpression EFFORT(
-        QStringLiteral("^<local-command-stdout>Set effort level to ([a-z]+)"));
-    if (const auto model = MODEL.match(content); model.hasMatch()) {
-        const bool kept = model.captured(1).startsWith(u'K');
-        ModelReply_ = {ModelReply_.Count + 1, kept, model.captured(2)};
-        if (!kept) {
-            SwitchedModel_ = ModelReply_.Value;
+    const QString content =
+        (system ? record : record.value(Key("message")).toObject())
+            .value(Key("content"))
+            .toString();
+    const bool effort = content.startsWith(
+        QStringLiteral("<command-name>/effort</command-name>"));
+    if (effort || content.startsWith(
+                      QStringLiteral("<command-name>/model</command-name>"))) {
+        CommandUuid_ = record.value(Key("uuid")).toString();
+        CommandIsEffort_ = effort;
+        return;
+    }
+    static const QString OPEN = QStringLiteral("<local-command-stdout>");
+    if (CommandUuid_.isEmpty() ||
+        record.value(Key("parentUuid")).toString() != CommandUuid_ ||
+        !content.startsWith(OPEN)) {
+        return;
+    }
+    CommandUuid_.clear();
+    QString said = content.sliced(OPEN.size());
+    if (const qsizetype end =
+            said.lastIndexOf(QStringLiteral("</local-command-stdout>"));
+        end >= 0) {
+        said.truncate(end);
+    }
+    static const QRegularExpression ESCAPES(QStringLiteral(
+        "\\x1b(\\[[0-?]*[ -/]*[@-~]|\\][^\\x07\\x1b]*(\\x07|\\x1b\\\\)?|.)"));
+    static const QRegularExpression CONTROLS(
+        QStringLiteral("[\\x00-\\x1f\\x7f-\\x9f]"));
+    said = said.remove(ESCAPES).simplified().remove(CONTROLS);
+
+    static const QRegularExpression MODEL(
+        QStringLiteral("^Set model to `([^`]+)`"));
+    static const QRegularExpression EFFORT(QStringLiteral(
+        "^(?:Set effort level to|Effort level set to) ([a-z]+)"));
+    const auto match = (CommandIsEffort_ ? EFFORT : MODEL).match(said);
+    CommandReply& reply = CommandIsEffort_ ? EffortReply_ : ModelReply_;
+    reply = {reply.Count + 1, !match.hasMatch(), match.captured(1)};
+    if (reply.Failed) {
+        if (said.size() > MAX_REPLY_TEXT) {
+            // Not in the middle of a surrogate pair.
+            qsizetype length = MAX_REPLY_TEXT - 1;
+            if (said.at(length - 1).isHighSurrogate()) {
+                --length;
+            }
+            said = said.first(length) + QChar(0x2026);
         }
-    } else if (const auto effort = EFFORT.match(content); effort.hasMatch()) {
-        EffortReply_ = {EffortReply_.Count + 1, false, effort.captured(1)};
-        Effort_ = EffortReply_.Value;
+        reply.Value = said;
+    } else if (!CommandIsEffort_) {
+        SwitchedModel_ = reply.Value;
+    } else if (reply.Value != QStringLiteral("auto")) {
+        // The level that `auto` gives is in the next answer.
+        Effort_ = reply.Value;
     }
 }
 
@@ -422,7 +471,9 @@ void QueuedPrompts::Feed(QByteArrayView line) {
             }
         }
     }
-    if (line.contains("\"subtype\":\"local_command\"")) {
+    if (line.contains("<command-name>/model<") ||
+        line.contains("<command-name>/effort<") ||
+        (!CommandUuid_.isEmpty() && line.contains("<local-command-stdout>"))) {
         FeedCommandReply(line);
     }
     if (line.contains("\"subtype\":\"compact_boundary\"")) {

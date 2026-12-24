@@ -259,6 +259,8 @@ private:
     void SendWith(const QString& id, const QJsonValue& text,
                   const QJsonValue& images, SendHooks hooks, Reply reply);
     void Switch(const QString& id, bool effort, const QString& to, Reply reply);
+    // The chat of the session, open or warm; none: nullptr.
+    Chat* FindLoaded(const QString& id) const;
     // Other input went to the session: no Enter for a switch that is written.
     void NoteInput(const QString& id);
     // After a listing: confirms the dialog of `/model`, or says that the

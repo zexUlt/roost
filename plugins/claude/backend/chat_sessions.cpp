@@ -287,8 +287,13 @@ struct ChatSessions::Chat {
         bool NoEnter = false;
         bool Entered = false;
     };
+    // Lives until it ends, also when the chat goes warm.
     std::optional<Switching> Change;
     QTimer ChangeLimit;
+    void DropSwitch() {
+        Change.reset();
+        ChangeLimit.stop();
+    }
 
     QString Id;
     int Opens = 0;
@@ -487,6 +492,11 @@ ChatSessions::Chat* ChatSessions::FindOpen(const QString& id) const {
     const auto it = Chats_.find(id);
     return it != Chats_.end() && it->second->Opens > 0 ? it->second.get()
                                                        : nullptr;
+}
+
+ChatSessions::Chat* ChatSessions::FindLoaded(const QString& id) const {
+    const auto it = Chats_.find(id);
+    return it != Chats_.end() ? it->second.get() : nullptr;
 }
 
 QString ChatSessions::ConfigDirectory() const {
@@ -1147,6 +1157,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found,
     if (found == nullptr) {
         chat.Present = false;
         EndDialog(chat);
+        chat.DropSwitch();
         PublishStatus(chat);
         return;
     }
@@ -1187,8 +1198,7 @@ void ChatSessions::ApplyListing(Chat& chat, const Session* found,
         chat.Timer.stop();
         chat.Path.clear();
         chat.Queued = {};
-        chat.Change.reset();
-        chat.ChangeLimit.stop();
+        chat.DropSwitch();
         chat.ListSize = 0;
         chat.HookWindow.reset();
         chat.HookModel.clear();
@@ -1248,6 +1258,18 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
             const Session* found = Find(Listing_, id);
             if (found != nullptr && found->TranscriptId != chat->TranscriptId) {
                 replaced.push_back(id);
+            } else if (chat->Change && found == nullptr) {
+                chat->DropSwitch();
+            } else if (chat->Change) {
+                // A switch goes on to its end: nothing else reads the
+                // transcript of a warm chat or looks at its state.
+                chat->State = found->State;
+                chat->WaitingFor = found->WaitingFor;
+                chat->Status = found->Status;
+                FindTranscript(*chat);
+                chat->Queued.Scan(chat->Path);
+                EndSwitch(*chat);
+                FollowSwitch(*chat, run);
             }
         } else {
             ApplyListing(*chat, Find(Listing_, id), run);
@@ -1544,8 +1566,6 @@ void ChatSessions::MakeWarm(Chat& chat) {
     chat.Dirty = false;
     chat.Line.reset();
     chat.LastStatus = {};
-    chat.Change.reset();
-    chat.ChangeLimit.stop();
     ++chat.WarmEpoch;
     Warm_.push_back(chat.Id);
     chat.Expire.start(Options_.WarmFor);
@@ -1925,7 +1945,7 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
     }
     SendHooks hooks;
     hooks.Refuse = [this, id, effort](const Session& session) {
-        if (FindOpen(id) == nullptr) {
+        if (FindLoaded(id) == nullptr) {
             return QStringLiteral("the chat of the session was closed");
         }
         // The dialog of a terminal is refused by the send itself.
@@ -1936,7 +1956,7 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
         return QString();
     };
     hooks.Writing = [this, id, effort, to] {
-        Chat& chat = *FindOpen(id);
+        Chat& chat = *FindLoaded(id);
         // What the transcript has already is not the answer to this one.
         FindTranscript(chat);
         chat.Queued.Scan(chat.Path);
@@ -1950,8 +1970,10 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
         PublishStatus(chat);
     };
     hooks.Written = [this, id] {
-        Chat* chat = FindOpen(id);
-        if (chat == nullptr || !chat->Change) {
+        Chat* chat = FindLoaded(id);
+        // Its output may be read already.
+        if (chat == nullptr || !chat->Change ||
+            chat->Change->State == Key("failed")) {
             return;
         }
         chat->Change->Run = Started_;
@@ -1961,7 +1983,7 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
     SendWith(id, (effort ? Key("/effort ") : Key("/model ")) + to, {},
              std::move(hooks),
              [this, id, reply = std::move(reply)](jsonrpc::Result result) {
-                 Chat* chat = FindOpen(id);
+                 Chat* chat = FindLoaded(id);
                  if (!result && chat != nullptr && chat->Change &&
                      chat->Change->State != Key("failed")) {
                      // `unconfirmed`: a prompt of the terminal may have taken
@@ -1983,7 +2005,7 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
 }
 
 void ChatSessions::NoteInput(const QString& id) {
-    if (Chat* chat = FindOpen(id);
+    if (Chat* chat = FindLoaded(id);
         chat != nullptr && chat->Change && chat->Change->Run != 0) {
         chat->Change->NoEnter = true;
     }
@@ -2011,9 +2033,10 @@ void ChatSessions::FollowSwitch(Chat& chat, unsigned long long run) {
     }
     // Only the question of `/model`, "Switch model?": a bare Enter approves a
     // permission prompt.
-    const bool question = !change.Effort &&
-                          chat.WaitingFor == Key("dialog open") &&
-                          chat.Dialogs.empty();
+    // A request of the hook is on the card or, with the chat closed, held.
+    const bool question =
+        !change.Effort && chat.WaitingFor == Key("dialog open") &&
+        chat.Dialogs.empty() && !Held_.contains(chat.TranscriptId);
     if (question && change.Entered) {
         return;
     }
@@ -2031,9 +2054,9 @@ void ChatSessions::FollowSwitch(Chat& chat, unsigned long long run) {
                    {Key("keys"), QJsonArray{Key("Enter")}}},
                   [this, id = chat.Id](const QJsonObject& response) {
                       const jsonrpc::Result result = FromResponse(response);
-                      if (Chat* open = FindOpen(id);
-                          open != nullptr && !result) {
-                          FailSwitch(*open, result.error().Message);
+                      if (Chat* loaded = FindLoaded(id);
+                          loaded != nullptr && !result) {
+                          FailSwitch(*loaded, result.error().Message);
                       }
                   });
 }
@@ -2048,11 +2071,10 @@ void ChatSessions::EndSwitch(Chat& chat) {
         return;
     }
     chat.ChangeLimit.stop();
-    if (last.Kept) {
+    if (last.Failed) {
         chat.Change->Replies = last.Count;
         chat.Change->State = Key("failed");
-        chat.Change->Text =
-            QStringLiteral("Claude Code kept the model %1").arg(last.Value);
+        chat.Change->Text = last.Value;
         return;
     }
     chat.Change.reset();

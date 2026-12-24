@@ -33,13 +33,13 @@ struct TokenUsage {
     bool operator==(const TokenUsage&) const = default;
 };
 
-// The answer of Claude Code to `/model` or `/effort`, from its `system`
-// record `local_command`. `Count` grows with each one.
+// The output of `/model` or `/effort`: the record whose parent is the record of
+// the command. `Count` grows with each one.
 struct CommandReply {
     qint64 Count = 0;
-    // `Kept model as`: the person refused the change.
-    bool Kept = false;
-    // The display name of the model, or the effort level.
+    // The output is not the one of a change.
+    bool Failed = false;
+    // The display name of the model or the effort level; failed: the output.
     QString Value;
 };
 
@@ -127,6 +127,9 @@ private:
     QString Effort_;
     CommandReply ModelReply_;
     CommandReply EffortReply_;
+    // The record of the last `/model` or `/effort` that has no output yet.
+    QString CommandUuid_;
+    bool CommandIsEffort_ = false;
     QString SwitchedModel_;
     std::optional<TokenUsage> Usage_;
     bool WideWindow_ = false;
