@@ -788,12 +788,14 @@ void ChatModelTest::TheEffortContextAndLimitsFollowTheStatus() {
         {"fiveHour",
          QVariantMap{{"usedPercentage", 4.0}, {"resetsAt", 1900000000}}}};
     const QVariantMap status{{"state", "idle"},
+                             {"modelName", "Opus 5.6"},
                              {"effort", "high"},
                              {"context", context},
                              {"limits", limits}};
     QVariantMap event = status;
     event.insert("rev", 2);
     model.applyEvent("status", event);
+    QCOMPARE(model.property("modelName").toString(), "Opus 5.6");
     QCOMPARE(model.property("effort").toString(), "high");
     QCOMPARE(model.property("context").toMap(), context);
     QCOMPARE(model.property("limits").toMap(), limits);
@@ -803,6 +805,7 @@ void ChatModelTest::TheEffortContextAndLimitsFollowTheStatus() {
     model.applyEvent("status", event);
     QCOMPARE(changed.count(), 1);
     model.applyEvent("status", {{"rev", 4}, {"state", "idle"}});
+    QCOMPARE(model.property("modelName").toString(), "");
     QCOMPARE(model.property("effort").toString(), "");
     QVERIFY(model.property("context").toMap().isEmpty());
     QVERIFY(model.property("limits").toMap().isEmpty());

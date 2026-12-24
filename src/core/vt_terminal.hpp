@@ -126,6 +126,11 @@ public:
         // DECCKM: the arrows are sent as SS3 (ESC O A), not CSI (ESC [ A).
         bool CursorKeysApplication = false;
     };
+    // Whether a row of the active area (not the history) contains the text.
+    // Any run of blank cells and spaces counts as one space, in both, and the
+    // ends are trimmed. Wrapped rows are not joined. False too when the
+    // library cannot say.
+    bool ScreenShows(const QString& text) const;
     // Fails when the library cannot read one of the modes; the error names
     // which ("cannot read the mouse mode: <reason>").
     std::expected<WheelModes, QString> ReadWheelModes() const;

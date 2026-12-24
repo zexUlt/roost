@@ -350,8 +350,8 @@ private:
     QJsonArray Rows_;
 };
 
-// `claude-opus-5-5-20260101` is `Opus 5.5`; an id of another shape is its own
-// name.
+}  // namespace
+
 QString DisplayName(const QString& id) {
     static const QRegularExpression SHAPE(QStringLiteral(
         R"(\Aclaude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?\z)"));
@@ -367,8 +367,6 @@ QString DisplayName(const QString& id) {
     }
     return family + u' ' + version;
 }
-
-}  // namespace
 
 qint64 ContextWindowTokens(const QString& modelId, bool seenOver200k) {
     // The transcript's `message.model` has no `[1m]`, Claude Code's own id has.
