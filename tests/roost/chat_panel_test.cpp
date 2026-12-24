@@ -6196,6 +6196,49 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
     }
 
+    // Two chats in one window: the bar of the first one leaves alone the button
+    // of the second one that is hidden with the keyboard on it.
+    void AHiddenWorkButtonKeepsTheKeyboardInItsOwnChat() {
+        QJsonObject snapshot = BarSnapshot(86, 4, 1);
+        QJsonObject status = snapshot["status"].toObject();
+        status["work"] = BackgroundWork();
+        snapshot["status"] = status;
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Window()->resize(2000, Window()->height());
+        Layout layout = Shell_->CurrentLayout();
+        LayoutNode second;
+        second.Instance = "chat2";
+        second.Panel = CHAT;
+        second.Links.insert(
+            "session", {.From = "list", .Output = "selected", .Problem = {}});
+        layout.Root.Children.push_back(std::move(second));
+        layout.Root.Sizes.push_back(LayoutSize::Rest());
+        Shell_->SetLayout(layout);
+        Open();
+        const auto inSecond = [this](const char* name) {
+            QQuickItem* panel = PanelByInstance("chat2");
+            return panel == nullptr ? nullptr
+                                    : panel->findChild<QQuickItem*>(name);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            inSecond("chatFooterAgents") != nullptr &&
+                inSecond("chatFooterAgents")->isVisible() &&
+                Shown(In("chatFooterAgents")),
+            TIMEOUT_MS);
+        inSecond("chatFooterAgents")->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(inSecond("chatFooterAgents")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        Window()->resize(850, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterWork")) &&
+                                     inSecond("chatFooterWork")->isVisible(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(inSecond("chatFooterWork")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+    }
+
     // The one button of the work warns when a button of a kind would: not
     // while another of its kind runs. The screen reader hears how many failed.
     void TheMergedWorkButtonWarnsAsTheButtonsOfTheKindsDo() {

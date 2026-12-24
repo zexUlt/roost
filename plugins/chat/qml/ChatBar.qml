@@ -83,6 +83,14 @@ RowLayout {
         if (item === null || item.barKind === undefined || item.visible || !root.parent.visible) {
             return;
         }
+        // The button may be of the bar of another chat in the window.
+        let owner = item.parent;
+        while (owner !== null && owner !== root) {
+            owner = owner.parent;
+        }
+        if (owner === null) {
+            return;
+        }
         const next = item.barKind === "work" ? work.shownButton() : null;
         if (next !== null) {
             next.forceActiveFocus(Qt.TabFocusReason);
