@@ -1949,8 +1949,13 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
             QStringLiteral("the chat of the session is not open")));
         return;
     }
+    if (open->Change && open->Change->State == Key("waiting")) {
+        reply(Failed(QStringLiteral(
+            "the last change waits for an answer in the terminal")));
+        return;
+    }
     if (Sending_.contains(id) ||
-        (open->Change && open->Change->State == Key("pending"))) {
+        (open->Change && open->Change->State != Key("failed"))) {
         reply(Failed(QStringLiteral(
             "something is still being sent to this session; try again")));
         return;
@@ -2068,16 +2073,12 @@ void ChatSessions::FollowSwitch(Chat& chat, unsigned long long run) {
                 // again.
                 AwaitPerson(*loaded, Key("dialog open"));
             } else {
-                // A roostd with no `whenShown` refuses the whole request.
-                const bool refused =
-                    result.error().Code ==
-                    static_cast<int>(jsonrpc::EErrorCode::InvalidParams);
+                // The terminal is gone, or a roostd with no `whenShown`
+                // refused the request: the question is still open.
                 FailSwitch(*loaded,
-                           refused ? QStringLiteral(
-                                         "roostd could not confirm the change "
-                                         "(%1); answer in the terminal")
-                                         .arg(result.error().Message)
-                                   : result.error().Message);
+                           QStringLiteral("roostd could not confirm the change "
+                                          "(%1); answer in the terminal")
+                               .arg(result.error().Message));
                 return;
             }
             PublishStatus(*loaded);
