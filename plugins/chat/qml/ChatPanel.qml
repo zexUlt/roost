@@ -492,8 +492,10 @@ FocusScope {
     // The `switching` of the status before, with the value it started from.
     property var lastSwitch: ({})
 
-    // A switch that failed is said where the errors of the chat's actions are;
-    // one that ended with another value is said to the screen reader.
+    // A switch that failed before the eyes of this panel is said where the
+    // errors of the chat's actions are (the backend keeps the refusal, so a
+    // chat opened later has it too); one that ended with another value is said
+    // to the screen reader.
     function followSwitch() {
         const now = chat.switching;
         const before = lastSwitch;
@@ -512,7 +514,7 @@ FocusScope {
             "state": now.state,
             "was": same ? before.was : valueOf(now.kind)
         };
-        if (now.state === "failed" && !(same && before.state === "failed")) {
+        if (now.state === "failed" && same && before.state !== "failed") {
             actionError = (now.kind === "model" ? "Model not changed: " : "Effort not changed: ") + (now.text || "Claude Code refused it");
         }
     }
@@ -3096,7 +3098,6 @@ FocusScope {
             onCallRequested: id => root.showCall(id)
             dialogOpen: root.dialogOpen
             onCompactRequested: root.typeCommand("/compact")
-            onOtherModelRequested: root.typeCommand("/model")
             onTerminalRequested: root.answerInTerminal()
             onFocusReturned: input.forceActiveFocus()
         }

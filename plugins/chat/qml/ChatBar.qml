@@ -64,7 +64,6 @@ RowLayout {
 
     signal callRequested(string id)
     signal compactRequested
-    signal otherModelRequested
     signal terminalRequested
     // What had the keyboard when a card opened is gone.
     signal focusReturned
@@ -81,6 +80,9 @@ RowLayout {
         modelPopup.close()
     onModelLockedChanged: Qt.callLater(modelPopup.keepFocus)
     onEffortLockedChanged: Qt.callLater(modelPopup.keepFocus)
+    onModelsChanged: Qt.callLater(modelPopup.keepFocus)
+    onEffortsChanged: Qt.callLater(modelPopup.keepFocus)
+    onSwitchingChanged: Qt.callLater(modelPopup.keepFocus)
     onContextChanged: if (context === null)
         contextPopup.close()
     onLimitChanged: if (limit === null)
@@ -370,6 +372,8 @@ RowLayout {
         // Where the keyboard goes when the card opens.
         property Item first: null
         property Item opener: null
+        // Read before the card takes the keyboard from the opener.
+        property bool byKeyboard: false
         property real room: 0
         // The card goes up from the left edge of the bar, not the right one.
         property bool leftSide: false
@@ -410,12 +414,13 @@ RowLayout {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onAboutToShow: {
             opener = root.Window.activeFocusItem;
+            byKeyboard = opener !== null && opener.visualFocus === true;
             root.nowMs = root.clock();
             fit();
         }
         onOpened: {
             // The ring shows when the card was opened with the keyboard.
-            (first ?? view).forceActiveFocus(opener !== null && opener.visualFocus === true ? Qt.TabFocusReason : Qt.PopupFocusReason);
+            (first ?? view).forceActiveFocus(byKeyboard ? Qt.TabFocusReason : Qt.PopupFocusReason);
             reveal();
         }
         onClosed: {
@@ -611,7 +616,7 @@ RowLayout {
         property string version: ""
         property bool chosen: false
 
-        objectName: "chatModelChoice" + label.replace("…", "")
+        objectName: "chatModelChoice" + label
         Layout.fillWidth: true
         variant: "quiet"
         focusPolicy: Qt.TabFocus
@@ -800,7 +805,6 @@ RowLayout {
             for (let at = 0; at < modelRows.count; ++at) {
                 found.push(modelRows.itemAt(at));
             }
-            found.push(otherRow);
             return found;
         }
 
@@ -813,8 +817,12 @@ RowLayout {
             return effortTabs.itemAt(0);
         }
 
-        // The row of the current model, else the current level.
+        // The answer to a question of the switch, else the row of the current
+        // model, else the current level.
         function start() {
+            if (root.switching.state === "waiting") {
+                return answerButton;
+            }
             if (!root.modelLocked) {
                 return rows().find(row => row.chosen) ?? rows()[0];
             }
@@ -833,23 +841,19 @@ RowLayout {
         // What had the keyboard is off now.
         function keepFocus() {
             const item = root.Window.activeFocusItem;
-            // Not a row or a level that is on: the card itself has it.
-            if (opened && !(item instanceof AbstractButton && item.enabled)) {
+            // Not a button that is there and on: the card itself has it.
+            if (opened && !(item instanceof AbstractButton && item.enabled && item.visible)) {
                 (start() ?? contentItem).forceActiveFocus(Qt.TabFocusReason);
             }
         }
 
         function chooseModel(alias) {
-            if (alias !== root.modelAlias) {
-                root.chat.setModel(alias);
-            }
+            root.chat.setModel(alias);
             close();
         }
 
         function chooseEffort(level) {
-            if (level !== root.chat.effort) {
-                root.chat.setEffort(level);
-            }
+            root.chat.setEffort(level);
             close();
         }
 
@@ -885,19 +889,6 @@ RowLayout {
                     version: chosen ? root.modelName.slice(root.modelAlias.length + 1) : ""
                     enabled: !root.modelLocked
                     onClicked: modelPopup.chooseModel(modelData)
-                }
-            }
-
-            Choice {
-                id: otherRow
-
-                label: "Other…"
-                enabled: !root.modelLocked
-                onClicked: {
-                    // The input takes the keyboard, not the button of the card.
-                    modelPopup.opener = null;
-                    modelPopup.close();
-                    root.otherModelRequested();
                 }
             }
         }
@@ -961,12 +952,21 @@ RowLayout {
                             Accessible.checkable: true
                             Accessible.checked: current
                             onClicked: modelPopup.chooseEffort(modelData)
-                            Keys.onReturnPressed: click()
-                            Keys.onEnterPressed: click()
+                            // A held key clicks once, as in RoostButton.
+                            Keys.onReturnPressed: event => {
+                                if (!event.isAutoRepeat) {
+                                    click();
+                                }
+                            }
+                            Keys.onEnterPressed: event => {
+                                if (!event.isAutoRepeat) {
+                                    click();
+                                }
+                            }
                             Keys.onLeftPressed: go(-1)
                             Keys.onRightPressed: go(1)
                             Keys.onUpPressed: if (!root.modelLocked)
-                                otherRow.forceActiveFocus(Qt.TabFocusReason)
+                                modelRows.itemAt(modelRows.count - 1).forceActiveFocus(Qt.TabFocusReason)
                             // Nothing below: the card is not scrolled away.
                             Keys.onDownPressed: event => event.accepted = true
                         }
@@ -983,6 +983,8 @@ RowLayout {
         }
 
         RoostButton {
+            id: answerButton
+
             objectName: "chatModelAnswer"
             visible: root.switching.state === "waiting"
             text: "Answer in terminal"
