@@ -238,6 +238,7 @@
 | полоса | `space` под полем и до края панели (снизу вместо `panelPadding`): кольцо кнопки не касается поля; кнопки `RoostButton` `quiet`, высота `iconButtonSize`, ширина не меньше 24, отступы `space` (узко — `spaceSmall`), между элементами `spaceSmall`; `metaFont` с табличными цифрами; значок 14 × `fontScale` |
 | кольцо-шкала | два `Icon` 14 × `fontScale`, обводка 4: дорожка `line` (пустое кольцо — `controlBorder`), дуга цветом текста кнопки |
 | шкала в карточке | высота 8, радиус 4, дорожка `pressedBackground`, заливка `accent`, от 80% `warning`, от 95% `error`; число рядом всегда |
+| карточка модели | строки `RoostButton` `quiet` во всю ширину: значок `check` 14 × `fontScale` цвета `focus` у текущей (у остальных место под него), имя `rowFont` `text` (выключенная — `textMuted`), справа версия `metaFont` `textSecondary`; уровни — `RoostTab` с боковыми отступами `spaceSmall` на плите `canvas`, отступ и промежуток `spaceSmall`, переносятся; выключенный — `textMuted`; линия `line` над «Effort» |
 | карточка | ширина 320 × `fontScale`, не шире полосы; отступ `panelGap`, `surface`, линия `line`, тень как у `chatWorkPopup`; без `scrim` |
 
 ## Терминал

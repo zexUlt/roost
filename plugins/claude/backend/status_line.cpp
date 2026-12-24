@@ -368,6 +368,28 @@ QString DisplayName(const QString& id) {
     return family + u' ' + version;
 }
 
+QStringList EffortLevels(const QString& modelName) {
+    static const QRegularExpression SHAPE(
+        QStringLiteral(R"(\A(Fable|Opus|Sonnet|Haiku) (\d+)(?:\.(\d+))?)"));
+    const QRegularExpressionMatch match = SHAPE.match(modelName);
+    if (!match.hasMatch()) {
+        return {};
+    }
+    const QString family = match.captured(1);
+    const int version =
+        (match.captured(2).toInt() * 100) + match.captured(3).toInt();
+    QStringList levels{QStringLiteral("low"), QStringLiteral("medium"),
+                       QStringLiteral("high")};
+    if (family == u"Fable" || (family == u"Opus" && version >= 407) ||
+        (family == u"Sonnet" && version >= 500) ||
+        (family == u"Haiku" && version >= 505)) {
+        levels << QStringLiteral("xhigh");
+    } else if (version != 406 || family == u"Haiku") {
+        return {};
+    }
+    return levels << QStringLiteral("max") << QStringLiteral("auto");
+}
+
 qint64 ContextWindowTokens(const QString& modelId, bool seenOver200k) {
     // The transcript's `message.model` has no `[1m]`, Claude Code's own id has.
     if (seenOver200k || modelId.endsWith(QStringLiteral("[1m]"))) {

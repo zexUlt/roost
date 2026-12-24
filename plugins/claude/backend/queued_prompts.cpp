@@ -389,8 +389,8 @@ void QueuedPrompts::FeedCommandReply(QByteArrayView line) {
         reply.Value = said;
     } else if (!CommandIsEffort_) {
         SwitchedModel_ = reply.Value;
-    } else if (reply.Value != QStringLiteral("auto")) {
-        // The level that `auto` gives is in the next answer.
+    } else {
+        // `auto` stays until the next answer says which level it gave.
         Effort_ = reply.Value;
     }
 }

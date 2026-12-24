@@ -60,7 +60,7 @@ TabButton {
                 font: control.font
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
-                color: control.current ? Roost.theme.focus : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+                color: !control.enabled ? Roost.theme.textMuted : control.current ? Roost.theme.focus : control.hovered ? Roost.theme.text : Roost.theme.textSecondary
             }
 
             Text {

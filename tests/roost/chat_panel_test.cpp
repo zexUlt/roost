@@ -415,6 +415,9 @@ private:
     // the tabs and take a click aimed at a tab (#1000), and an item that moves
     // gets a click where it was. Waits for frames until the item has the same
     // place in two of them one after another.
+    // The buttons of the bar under the input are such items too: they are
+    // visible before the bar has its place, and move again when it finds how
+    // much text fits.
     void ClickWhenStill(QQuickItem* item) {
         QVERIFY(item != nullptr);
         QPointF place(-1, -1);
@@ -723,6 +726,86 @@ private:
                  {"fiveHour", window(fiveHour, 3 * 3600 + 9 * 60)},
                  {"sevenDay", window(sevenDay, 6 * 86400 + 14 * 3600)}}}};
         return snapshot;
+    }
+
+    // BarSnapshot() of an agent that switches the model and the effort.
+    static QJsonObject ModelStatus(const QString& state = "idle") {
+        QJsonObject status = BarSnapshot()["status"].toObject();
+        status["state"] = state;
+        status["models"] =
+            QJsonArray{"fable", "opus", "sonnet", "haiku", "default"};
+        status["efforts"] =
+            QJsonArray{"low", "medium", "high", "xhigh", "max", "auto"};
+        return status;
+    }
+
+    static QJsonObject ModelSnapshot(const QString& state = "idle") {
+        QJsonObject snapshot = BarSnapshot();
+        snapshot["status"] = ModelStatus(state);
+        return snapshot;
+    }
+
+    static QJsonObject Switching(const QString& kind, const QString& to,
+                                 const QString& state,
+                                 const QString& text = {}) {
+        QJsonObject change{{"kind", kind}, {"to", to}, {"state", state}};
+        if (!text.isEmpty()) {
+            change["text"] = text;
+        }
+        return change;
+    }
+
+    // An item of the model card: a row of a Repeater is no QObject child.
+    QQuickItem* InModelCard(const QString& name) {
+        QObject* card = Panel()->findChild<QObject*>("chatModelPopup");
+        if (card == nullptr) {
+            return nullptr;
+        }
+        const std::function<QQuickItem*(QQuickItem*)> find =
+            [&](QQuickItem* item) -> QQuickItem* {
+            if (item->objectName() == name && item->isVisible()) {
+                return item;
+            }
+            for (QQuickItem* child : item->childItems()) {
+                if (QQuickItem* found = find(child)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+        return find(card->property("contentItem").value<QQuickItem*>());
+    }
+
+    bool HasKeyboard(const QString& inCard) {
+        QQuickItem* item = InModelCard(inCard);
+        return item != nullptr && item->hasActiveFocus();
+    }
+
+    void OpenModelCard() {
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
+        ClickWhenStill(In("chatFooterModel"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatModelPopup"), TIMEOUT_MS);
+        NextFrame();
+    }
+
+    void ClickInModelCard(const QString& name) {
+        QQuickItem* item = InModelCard(name);
+        QVERIFY2(item != nullptr, qPrintable(name));
+        ClickInWindow(item);
+    }
+
+    bool CardEnabled(const QString& name) {
+        QQuickItem* item = InModelCard(name);
+        return item != nullptr && item->isEnabled();
+    }
+
+    // The arguments of the calls of `verb`.
+    QList<QJsonObject> Asked(const QString& verb) const {
+        QList<QJsonObject> asked;
+        for (const QJsonObject& call : Calls(verb)) {
+            asked.append(call.value("args").toObject());
+        }
+        return asked;
     }
 
     // The time the cards count the resets from.
@@ -1147,6 +1230,9 @@ private:
     }
 
     QString InputText() { return In("chatInput")->property("text").toString(); }
+    static QString TextOfItem(const QQuickItem* item) {
+        return item == nullptr ? QString() : item->property("text").toString();
+    }
 
 private slots:
     // The window reads its own config and socket from the environment: the
@@ -6381,8 +6467,7 @@ private slots:
         Open();
         SetBarClock();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterUsage")), TIMEOUT_MS);
-        NextFrame();
-        Click(In("chatFooterUsage"));
+        ClickWhenStill(In("chatFooterUsage"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatUsagePopup"), TIMEOUT_MS);
         QStringList texts = CardTexts("chatUsagePopup");
         for (const char* text :
@@ -6392,7 +6477,7 @@ private slots:
         }
         QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatUsagePopup"), TIMEOUT_MS);
-        Click(In("chatFooterContext"));
+        ClickWhenStill(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         texts = CardTexts("chatContextPopup");
         for (const char* text :
@@ -6423,7 +6508,7 @@ private slots:
         }
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
-        Click(In("chatFooterContext"));
+        ClickWhenStill(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         QObject* card = Panel()->findChild<QObject*>("chatContextPopup");
         QVERIFY(card->setProperty("room", 100));
@@ -6445,6 +6530,619 @@ private slots:
         QTest::keyClick(Window(), Qt::Key_Up);
         QTRY_VERIFY_WITH_TIMEOUT(view->property("contentY").toDouble() < bottom,
                                  TIMEOUT_MS);
+    }
+
+    // The dark theme for a picture; `settings` go to WriteSettings().
+    void UseDarkTheme(std::optional<ScopedEnv>& themeFile,
+                      QJsonObject& settings) {
+        QFile theme(Dir_->filePath("dark-theme.json"));
+        QVERIFY(theme.open(QIODevice::WriteOnly));
+        theme.write(DARK_THEME);
+        theme.close();
+        themeFile.emplace("ROOST_TEST_THEME_FILE",
+                          Dir_->filePath("dark-theme.json").toUtf8());
+        settings["theme"] = "test";
+    }
+
+    void TheStatesOfTheModelCardAreSeenInTheDark_data() {
+        QTest::addColumn<QString>("state");
+        for (const char* state : {"working", "pending", "waiting"}) {
+            QTest::addRow("%s", state) << QString(state);
+        }
+    }
+
+    // Pictures only, for a person: ROOST_TEST_SNAPSHOTS.
+    void TheStatesOfTheModelCardAreSeenInTheDark() {
+        QFETCH(QString, state);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        UseDarkTheme(themeFile, settings);
+        QVERIFY(WriteSettings(settings));
+        QJsonObject snapshot =
+            ModelSnapshot(state == "waiting" ? "blocked" : "working");
+        if (state != "working") {
+            QJsonObject status = snapshot["status"].toObject();
+            status["switching"] = Switching(
+                "model", "sonnet", state,
+                state == "waiting" ? "A dialog is open in the terminal"
+                                   : QString());
+            snapshot["status"] = status;
+        }
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (state == "pending") {
+            QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                      QString("Switching to Sonnet…"),
+                                      TIMEOUT_MS);
+            NextFrame();
+        } else {
+            OpenModelCard();
+        }
+        QVERIFY(testing::SaveSnapshot(Window(), state));
+    }
+
+    // The card of the model: every choice goes to the command of the agent,
+    // also the value that is marked.
+    void TheModelCardSwitchesTheModelAndTheEffort() {
+        Boot({{"open", Result(ModelSnapshot())},
+              {"setModel", Result(QJsonValue())},
+              {"setEffort", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QQuickItem* input = In("chatInput");
+        input->forceActiveFocus();
+        OpenModelCard();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!Panel()
+                     ->findChild<QObject*>("chatModelPopup")
+                     ->property("dim")
+                     .toBool());
+        const QStringList texts = CardTexts("chatModelPopup");
+        for (const char* text :
+             {"Fable", "Opus", "5.6", "Sonnet", "Haiku", "Default", "Effort",
+              "New sessions will use your choice too, except Max. "
+              "After a model change the next reply re-reads the "
+              "whole conversation."}) {
+            QVERIFY2(texts.contains(text), qPrintable(texts.join(" | ")));
+        }
+        QVERIFY(
+            InModelCard("chatModelChoiceOpus")->property("chosen").toBool());
+        QVERIFY(InModelCard("chatEffort_high")->property("current").toBool());
+        ClickInModelCard("chatModelChoiceSonnet");
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatModelPopup"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(input->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setModel").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Asked("setModel").first(),
+                 (QJsonObject{{"session", ONE}, {"model", "sonnet"}}));
+        // What is shown may be behind: `auto` was chosen since the answer, or
+        // "Opus" is an older Opus than the alias gives.
+        OpenModelCard();
+        ClickInModelCard("chatModelChoiceOpus");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setModel").size(), 2, TIMEOUT_MS);
+        QCOMPARE(Asked("setModel").last().value("model").toString(),
+                 QString("opus"));
+        OpenModelCard();
+        ClickInModelCard("chatEffort_high");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setEffort").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Asked("setEffort").first(),
+                 (QJsonObject{{"session", ONE}, {"effort", "high"}}));
+        QVERIFY(Calls("send").isEmpty());
+    }
+
+    // While Claude works the model stays and the effort can change; with a
+    // dialog in the terminal neither can.
+    void AWorkingSessionKeepsItsModel() {
+        Boot({{"open", Result(ModelSnapshot("working"))},
+              {"setEffort", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        OpenModelCard();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const char* row : {"Fable", "Sonnet", "Default"}) {
+            QVERIFY2(!CardEnabled(QStringLiteral("chatModelChoice") + row),
+                     row);
+        }
+        QStringList texts = CardTexts("chatModelPopup");
+        QVERIFY2(texts.contains("The model can change when Claude is done."),
+                 qPrintable(texts.join(" | ")));
+        QVERIFY(TextOfItem(InModelCard("chatModelNote"))
+                    .startsWith("Effort changes from your next message. "));
+        ClickInModelCard("chatModelChoiceSonnet");
+        Barrier();
+        QVERIFY(CardOpen("chatModelPopup"));
+        QVERIFY(Calls("setModel").isEmpty());
+        QVERIFY(testing::SaveSnapshot(Window(), "working"));
+        ClickInModelCard("chatEffort_max");
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setEffort").size(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatModelPopup"), TIMEOUT_MS);
+        QJsonObject status = ModelStatus("blocked");
+        status["detail"] = "permission prompt";
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        OpenModelCard();
+        QTRY_VERIFY_WITH_TIMEOUT(!CardEnabled("chatEffort_low"), TIMEOUT_MS);
+        QVERIFY(!CardEnabled("chatModelChoiceSonnet"));
+        texts = CardTexts("chatModelPopup");
+        QVERIFY2(texts.contains("Answer the dialog first."),
+                 qPrintable(texts.join(" | ")));
+    }
+
+    // `switching` of the status: the button says it, nothing else can be
+    // chosen, a question waits in the terminal, a refusal is an error of the
+    // chat, a change is said to the screen reader.
+    void TheSwitchShowsInTheBarAndTheCard() {
+        const testing::Announcements announcements;
+        Boot({{"open", Result(ModelSnapshot())},
+              {"setModel", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QSignalSpy activated(PanelByInstance("list"), SIGNAL(activated()));
+        const auto publish = [this](int rev, const QJsonObject& change,
+                                    const QString& state = "idle",
+                                    const QString& model = "Opus 5.6") {
+            QJsonObject status = ModelStatus(state);
+            status["rev"] = rev;
+            status["modelName"] = model;
+            if (!change.isEmpty()) {
+                status["switching"] = change;
+            }
+            Publish(ONE + ".status", status);
+        };
+        publish(2, Switching("model", "sonnet", "pending"));
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                  QString("Switching to Sonnet…"), TIMEOUT_MS);
+        QCOMPARE(NameOf("chatFooterModel"),
+                 QString("Model Opus 5.6, effort High, Switching to Sonnet…"));
+        QVERIFY(testing::SaveSnapshot(Window(), "pending"));
+        OpenModelCard();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QVERIFY(!CardEnabled("chatModelChoiceHaiku"));
+        QVERIFY(!CardEnabled("chatEffort_low"));
+        ClickInModelCard("chatEffort_low");
+        Barrier();
+        QVERIFY(Calls("setEffort").isEmpty());
+        const QString question = "A dialog is open in the terminal";
+        publish(3, Switching("model", "sonnet", "waiting", question),
+                "blocked");
+        QTRY_VERIFY_WITH_TIMEOUT(InModelCard("chatModelAnswer") != nullptr,
+                                 TIMEOUT_MS);
+        QCOMPARE(TextOfItem(InModelCard("chatModelWaiting")), question);
+        QCOMPARE(TextOf("chatFooterModelText"), QString("Waiting in terminal"));
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(Window(), "waiting"));
+        ClickInModelCard("chatModelAnswer");
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatModelPopup"), TIMEOUT_MS);
+        publish(4, Switching("model", "sonnet", "failed", "No such model"));
+        const QString refused = "Model not changed: No such model";
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatActionError"), refused,
+                                  TIMEOUT_MS);
+        QCOMPARE(announcements.PolitenessOf(refused),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(announcements.CountOf(refused), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                  QString("Opus 5.6 · High"), TIMEOUT_MS);
+        publish(5, Switching("model", "sonnet", "pending"));
+        publish(6, {}, "idle", "Sonnet 5.6");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            announcements.Texts().contains("Model changed to Sonnet 5.6"),
+            TIMEOUT_MS);
+    }
+
+    // The command itself fails: the reason is where the errors of the chat are.
+    void ASwitchThatTheBackendRefusesSaysWhy() {
+        Boot({{"open", Result(ModelSnapshot())},
+              {"setModel", Failure("Claude is working")}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        OpenModelCard();
+        ClickInModelCard("chatModelChoiceHaiku");
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(
+            TextOf("chatActionError"),
+            QString("Model not changed: Claude is working"), TIMEOUT_MS);
+    }
+
+    // The answer came while the person was at another session: it is said to
+    // them when they are back, once.
+    void ARefusalOfAChoiceIsSaidAfterAVisitToAnotherSession() {
+        Boot({{"open", Result(ModelSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // The chat of the session before may still be the one that is loaded.
+        const auto visit = [this](const QString& id) {
+            const qsizetype before = Calls("open").size();
+            Select(id);
+            QTRY_COMPARE_WITH_TIMEOUT(Calls("open").size(), before + 1,
+                                      TIMEOUT_MS);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                Model() != nullptr && Model()->property("loaded").toBool(),
+                TIMEOUT_MS);
+        };
+        Open();
+        OpenModelCard();
+        ClickInModelCard("chatModelChoiceSonnet");
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setModel").size(), 1, TIMEOUT_MS);
+        visit(TWO);
+        QJsonObject snapshot = ModelSnapshot();
+        QJsonObject status = ModelStatus();
+        status["switching"] =
+            Switching("model", "sonnet", "failed", "No such model");
+        snapshot["status"] = status;
+        Answers({{"open", Result(snapshot)}});
+        visit(ONE);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatActionError"),
+                                  QString("Model not changed: No such model"),
+                                  TIMEOUT_MS);
+        visit(TWO);
+        QCOMPARE(In("chatActionError")->property("text").toString(), QString());
+        visit(ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
+        QCOMPARE(In("chatActionError")->property("text").toString(), QString());
+    }
+
+    // The backend keeps a refused switch: a chat that is opened afterwards
+    // did not see it go and says nothing of it.
+    void ARefusalOfBeforeTheChatWasOpenedIsNotSaid() {
+        const testing::Announcements announcements;
+        const QJsonObject refused =
+            Switching("model", "sonnet", "failed", "No such model");
+        QJsonObject snapshot = ModelSnapshot();
+        QJsonObject status = ModelStatus();
+        status["switching"] = refused;
+        snapshot["status"] = status;
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        // The barrier: the next status, with the same refusal, is shown.
+        status["effort"] = "low";
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
+                                  QString("Opus 5.6 · Low"), TIMEOUT_MS);
+        QCOMPARE(In("chatActionError")->property("text").toString(), QString());
+        QCOMPARE(announcements.CountOf("Model not changed: No such model"), 0);
+    }
+
+    // A status that changes something else leaves the keyboard where it is.
+    void AStatusLeavesTheKeyboardOnTheChoice_data() {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<Qt::Key>("key");
+        QTest::addColumn<QString>("choice");
+        QTest::newRow("a model")
+            << "idle" << Qt::Key_Down << "chatModelChoiceSonnet";
+        QTest::newRow("a level")
+            << "working" << Qt::Key_Left << "chatEffort_medium";
+    }
+    void AStatusLeavesTheKeyboardOnTheChoice() {
+        QFETCH(QString, state);
+        QFETCH(Qt::Key, key);
+        QFETCH(QString, choice);
+        Boot({{"open", Result(ModelSnapshot(state))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        TabTo("chatFooterModel");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            HasKeyboard(state == "idle" ? "chatModelChoiceOpus"
+                                        : "chatEffort_high"),
+            TIMEOUT_MS);
+        QTest::keyClick(Window(), key);
+        QVERIFY(HasKeyboard(choice));
+        QJsonObject status = ModelStatus(state);
+        QJsonObject context = status["context"].toObject();
+        context["usedPercentage"] = 71;
+        status["context"] = context;
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterContextText"),
+                                  QString("71%"), TIMEOUT_MS);
+        // What the status put off is done by the next frame.
+        NextFrame();
+        QVERIFY(HasKeyboard(choice));
+    }
+
+    // The choices under the keyboard go with another model or another list:
+    // the keyboard stays in the card.
+    void TheKeyboardStaysInTheCardWhenTheChoicesGo() {
+        Boot({{"open", Result(ModelSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        TabTo("chatFooterModel");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatModelChoiceOpus"),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QVERIFY(HasKeyboard("chatModelChoiceSonnet"));
+        // Only the list of models changes.
+        QJsonObject status = ModelStatus();
+        status["models"] = QJsonArray{"opus", "haiku"};
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatModelChoiceOpus"),
+                                 TIMEOUT_MS);
+        for (int press = 0; press < 8 && !HasKeyboard("chatEffort_high");
+             ++press) {
+            QTest::keyClick(Window(), Qt::Key_Down);
+        }
+        QVERIFY(HasKeyboard("chatEffort_high"));
+        // A model with no effort: the levels go.
+        status["modelName"] = "Haiku 4.5";
+        status.remove("efforts");
+        status.remove("effort");
+        status["rev"] = 3;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatModelChoiceHaiku"),
+                                 TIMEOUT_MS);
+    }
+
+    void AQuestionOfTheSwitchHasTheKeyboard_data() {
+        QTest::addColumn<bool>("open");
+        QTest::addRow("the card is open") << true;
+        QTest::addRow("the card opens") << false;
+    }
+
+    void AQuestionOfTheSwitchHasTheKeyboard() {
+        QFETCH(bool, open);
+        QJsonObject status = ModelStatus("blocked");
+        status["switching"] =
+            Switching("model", "sonnet", open ? "pending" : "waiting");
+        QJsonObject snapshot = ModelSnapshot();
+        snapshot["status"] = status;
+        Boot({{"open", Result(snapshot)}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QSignalSpy activated(PanelByInstance("list"), SIGNAL(activated()));
+        TabTo("chatFooterModel");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatModelPopup"), TIMEOUT_MS);
+        if (open) {
+            status["switching"] = Switching("model", "sonnet", "waiting");
+            status["rev"] = 2;
+            Publish(ONE + ".status", status);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatModelAnswer"), TIMEOUT_MS);
+        QVERIFY(
+            InModelCard("chatModelAnswer")->property("visualFocus").toBool());
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, TIMEOUT_MS);
+    }
+
+    // A working session opens the card on the effort: the repeats of the
+    // Enter that opened it choose nothing.
+    void AHeldEnterLeavesTheCardOpen() {
+        Boot({{"open", Result(ModelSnapshot("working"))},
+              {"setEffort", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        TabTo("chatFooterModel");
+        QTest::keyPress(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatEffort_high"), TIMEOUT_MS);
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter}) {
+            QKeyEvent repeat(QEvent::KeyPress, key, Qt::NoModifier, QString(),
+                             true);
+            QCoreApplication::sendEvent(Window(), &repeat);
+        }
+        QTest::keyRelease(Window(), Qt::Key_Return);
+        Barrier();
+        QVERIFY(CardOpen("chatModelPopup"));
+        QVERIFY(Calls("setEffort").isEmpty());
+        // A press of its own chooses.
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setEffort").size(), 1, TIMEOUT_MS);
+    }
+
+    void TheModelCardIsDrivenByTheKeyboard() {
+        Boot({{"open", Result(ModelSnapshot())},
+              {"setModel", Result(QJsonValue())},
+              {"setEffort", Result(QJsonValue())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        TabTo("chatFooterModel");
+        const auto press = [this](Qt::Key key) {
+            QTest::keyClick(Window(), key);
+        };
+        const auto open = [&] {
+            QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterModel")->hasActiveFocus(),
+                                     TIMEOUT_MS);
+            press(Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatModelChoiceOpus"),
+                                     TIMEOUT_MS);
+        };
+        open();
+        press(Qt::Key_Up);
+        QVERIFY(HasKeyboard("chatModelChoiceFable"));
+        press(Qt::Key_Down);
+        press(Qt::Key_Down);
+        QVERIFY(HasKeyboard("chatModelChoiceSonnet"));
+        press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatModelPopup"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setModel").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Asked("setModel").first().value("model").toString(),
+                 QString("sonnet"));
+        open();
+        // Opus, Sonnet, Haiku, Default, the level of now.
+        for (int step = 0; step < 4; ++step) {
+            press(Qt::Key_Down);
+        }
+        QVERIFY(HasKeyboard("chatEffort_high"));
+        press(Qt::Key_Right);
+        QVERIFY(HasKeyboard("chatEffort_xhigh"));
+        press(Qt::Key_Left);
+        press(Qt::Key_Left);
+        QVERIFY(HasKeyboard("chatEffort_medium"));
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(Window(), "effort_focus"));
+        press(Qt::Key_Up);
+        QVERIFY(HasKeyboard("chatModelChoiceDefault"));
+        press(Qt::Key_Down);
+        press(Qt::Key_Left);
+        press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatModelPopup"), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("setEffort").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Asked("setEffort").first().value("effort").toString(),
+                 QString("medium"));
+        open();
+        press(Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatModelPopup"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterModel")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        // Work that starts takes the rows away: the keyboard goes to the
+        // levels.
+        open();
+        QJsonObject status = ModelStatus("working");
+        status["rev"] = 2;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatEffort_high"), TIMEOUT_MS);
+        // The button goes: so does the card, and the input takes the keyboard.
+        status.remove("modelName");
+        status["rev"] = 3;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatModelPopup"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+    }
+
+    // An agent that lists no models: the model is text, not a button.
+    void AnAgentWithNoModelsShowsTheModelAsText() {
+        Boot({{"open", Result(BarSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
+        NextFrame();
+        QCOMPARE(TextOf("chatFooterModelText"), QString("Opus 5.6 · High"));
+        // The buttons are placed by the words they have now: none lies on
+        // another or beyond the bar.
+        const auto right = [this](const char* name) {
+            return In(name)->x() + In(name)->width();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            right("chatFooterContext") <= In("chatFooterUsage")->x() &&
+                right("chatFooterUsage") <= In("chatFooter")->width() + 0.5,
+            TIMEOUT_MS);
+        QCOMPARE(In("chatFooterModel")->property("focusPolicy").toInt(),
+                 static_cast<int>(Qt::NoFocus));
+        ClickWhenStill(In("chatFooterModel"));
+        Barrier();
+        QVERIFY(!Panel()
+                     ->findChild<QObject*>("chatModelPopup")
+                     ->property("visible")
+                     .toBool());
+    }
+
+    // In a narrow panel the card is no wider than the bar and the levels wrap;
+    // with a large font it scrolls to what has the keyboard. Pictures:
+    // ROOST_TEST_SNAPSHOTS.
+    void TheModelCardFitsThePanel_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const bool dark : {false, true}) {
+            for (const char* scene : {"wide", "narrow", "bigfont"}) {
+                QTest::addRow("%s %s", dark ? "dark" : "light", scene)
+                    << dark << QString(scene);
+            }
+        }
+    }
+
+    void TheModelCardFitsThePanel() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            UseDarkTheme(themeFile, settings);
+        }
+        if (scene == "bigfont") {
+            settings["uiFontSize"] = 26;
+        }
+        QVERIFY(WriteSettings(settings));
+        Boot({{"open", Result(ModelSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        if (scene == "narrow") {
+            Window()->resize(585, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
+        } else if (scene == "bigfont") {
+            Window()->resize(1400, 800);
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > 700, TIMEOUT_MS);
+        }
+        TabTo("chatFooterModel");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chatModelChoiceOpus"),
+                                 TIMEOUT_MS);
+        QObject* card = Panel()->findChild<QObject*>("chatModelPopup");
+        auto* view = card->property("contentItem").value<QQuickItem*>();
+        QVERIFY(card->property("width").toDouble() <=
+                In("chatFooter")->width() + 0.5);
+        const auto inView = [&](const QString& name) {
+            QQuickItem* item = InModelCard(name);
+            return item != nullptr &&
+                   item->mapToItem(view, QPointF()).y() >= 0 &&
+                   item->mapToItem(view, QPointF(0, item->height())).y() <=
+                       view->height() + 0.5 &&
+                   item->mapToItem(view, QPointF(item->width(), 0)).x() <=
+                       view->width() + 0.5;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(inView("chatModelChoiceOpus"), TIMEOUT_MS);
+        NextFrame();
+        const QString step =
+            QStringLiteral("%1-%2").arg(dark ? "dark" : "light", scene);
+        QVERIFY(testing::SaveSnapshot(Window(), step));
+        for (int press = 0; press < 4; ++press) {
+            QTest::keyClick(Window(), Qt::Key_Down);
+        }
+        QVERIFY(HasKeyboard("chatEffort_high"));
+        QTRY_VERIFY_WITH_TIMEOUT(inView("chatEffort_high"), TIMEOUT_MS);
+        for (const char* level : {"low", "auto"}) {
+            QQuickItem* item =
+                InModelCard(QStringLiteral("chatEffort_") + level);
+            QVERIFY(item->mapToItem(view, QPointF()).x() >= 0);
+            QVERIFY(item->mapToItem(view, QPointF(item->width(), 0)).x() <=
+                    view->width() + 0.5);
+        }
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(Window(), step + "-effort"));
     }
 
     // The status line of Claude Code is off by default: not shown, and the

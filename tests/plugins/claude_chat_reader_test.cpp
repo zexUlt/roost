@@ -2598,8 +2598,31 @@ private slots:
         QVERIFY(LastStatusValue("effort").isUndefined());
     }
 
-    // `auto` names no level: the one of the last answer or command stays.
-    void AnAutoEffortKeepsTheLevel() {
+    // A choice of what the session has already.
+    void KeptAsAskedIsNoFailure_data() {
+        QTest::addColumn<QString>("to");
+        QTest::addColumn<bool>("failed");
+        QTest::newRow("the model asked for") << "opus" << false;
+        QTest::newRow("another model") << "sonnet" << true;
+        // A part of a word is not the name.
+        QTest::newRow("a part of the name") << "pus" << true;
+    }
+    void KeptAsAskedIsNoFailure() {
+        QFETCH(QString, to);
+        QFETCH(bool, failed);
+        QVERIFY(OpenIdle());
+        QVERIFY(Backend_
+                    .Run("claude.chat.setModel",
+                         QJsonObject{{"session", "s1"}, {"model", to}})
+                    .contains("result"));
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 MenuReply("Kept model as `Opus 5.5`"));
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  failed ? "failed" : "", TIMEOUT_MS);
+    }
+
+    // `auto` is shown until an answer says which level it gave.
+    void AnAutoEffortIsShownUntilAnAnswerNamesALevel() {
         QVERIFY(OpenIdle());
         const auto set = [this](const QString& effort) {
             return Backend_
@@ -2616,7 +2639,11 @@ private slots:
         AppendTo(Transcript(Dir_->path(), SID1),
                  Reply("Effort level set to auto", "effort"));
         QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
-        QCOMPARE(LastStatusValue("effort").toString(), "medium");
+        QCOMPARE(LastStatusValue("effort").toString(), "auto");
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 Answer(",\"effort\":\"high\"").toUtf8());
+        QTRY_COMPARE_WITH_TIMEOUT(LastStatusValue("effort").toString(), "high",
+                                  TIMEOUT_MS);
     }
 
     // The chat goes warm with the question not answered: the switch goes on.
