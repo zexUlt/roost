@@ -415,6 +415,9 @@ private:
     // the tabs and take a click aimed at a tab (#1000), and an item that moves
     // gets a click where it was. Waits for frames until the item has the same
     // place in two of them one after another.
+    // The buttons of the bar under the input are such items too: they are
+    // visible before the bar has its place, and move again when it finds how
+    // much text fits.
     void ClickWhenStill(QQuickItem* item) {
         QVERIFY(item != nullptr);
         QPointF place(-1, -1);
@@ -780,8 +783,7 @@ private:
 
     void OpenModelCard() {
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        NextFrame();
-        Click(In("chatFooterModel"));
+        ClickWhenStill(In("chatFooterModel"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatModelPopup"), TIMEOUT_MS);
         NextFrame();
     }
@@ -6465,8 +6467,7 @@ private slots:
         Open();
         SetBarClock();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterUsage")), TIMEOUT_MS);
-        NextFrame();
-        Click(In("chatFooterUsage"));
+        ClickWhenStill(In("chatFooterUsage"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatUsagePopup"), TIMEOUT_MS);
         QStringList texts = CardTexts("chatUsagePopup");
         for (const char* text :
@@ -6476,7 +6477,7 @@ private slots:
         }
         QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatUsagePopup"), TIMEOUT_MS);
-        Click(In("chatFooterContext"));
+        ClickWhenStill(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         texts = CardTexts("chatContextPopup");
         for (const char* text :
@@ -6507,7 +6508,7 @@ private slots:
         }
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
-        Click(In("chatFooterContext"));
+        ClickWhenStill(In("chatFooterContext"));
         QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
         QObject* card = Panel()->findChild<QObject*>("chatContextPopup");
         QVERIFY(card->setProperty("room", 100));
@@ -7060,7 +7061,7 @@ private slots:
             TIMEOUT_MS);
         QCOMPARE(In("chatFooterModel")->property("focusPolicy").toInt(),
                  static_cast<int>(Qt::NoFocus));
-        Click(In("chatFooterModel"));
+        ClickWhenStill(In("chatFooterModel"));
         Barrier();
         QVERIFY(!Panel()
                      ->findChild<QObject*>("chatModelPopup")
