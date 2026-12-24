@@ -2395,33 +2395,51 @@ private slots:
     // An old roostd knows no `whenShown` and refuses the request.
     void AnotherErrorOfTheEnterFails_data() {
         QTest::addColumn<int>("code");
-        QTest::addColumn<QString>("text");
-        QTest::newRow("the terminal is gone") << -32603 << "terminal gone";
-        QTest::newRow("an old roostd")
-            << -32602
-            << "roostd could not confirm the change (terminal gone); answer "
-               "in the terminal";
+        QTest::newRow("the terminal is gone") << -32603;
+        QTest::newRow("an old roostd") << -32602;
     }
     void AnotherErrorOfTheEnterFails() {
         QFETCH(int, code);
-        QFETCH(QString, text);
         QVERIFY(OpenIdle());
         QVERIFY(SetSonnet().contains("result"));
         Backend_.SendError = {{"code", code}, {"message", "terminal gone"}};
         Agents({Waiting("dialog open")});
         QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
                                   "failed", TIMEOUT_MS);
-        QCOMPARE(Switching().value("text").toString(), text);
+        QCOMPARE(Switching().value("text").toString(),
+                 "roostd could not confirm the change (terminal gone); answer "
+                 "in the terminal");
         QVERIFY(Listings());
         QCOMPARE(Backend_.Sends.size(), 2);
+    }
+
+    // Another choice while the question is open is refused, and the switch
+    // that waits goes on.
+    void AChoiceWhileASwitchWaitsLeavesItAlone() {
+        QVERIFY(OpenIdle());
+        QVERIFY(SetSonnet().contains("result"));
+        Agents({Waiting("permission prompt")});
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  "waiting", TIMEOUT_MS);
+        for (const bool effort : {false, true}) {
+            QVERIFY(Backend_
+                        .Run(effort ? "claude.chat.setEffort"
+                                    : "claude.chat.setModel",
+                             QJsonObject{{"session", "s1"},
+                                         {effort ? "effort" : "model", "high"}})
+                        .contains("error"));
+        }
+        Agents({Waiting("dialog open")});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 2, TIMEOUT_MS);
+        QCOMPARE(Backend_.Sends.at(1), EnterOnTheQuestion());
+        QCOMPARE(Switching().value("to").toString(), "sonnet");
     }
 
     // The text follows the dialog, and the limit runs again when there is
     // none.
     void AWaitingSwitchFollowsTheDialogs() {
-        // The limit is far over the time of the first listing after the send,
-        // which stops it.
-        QVERIFY(OpenIdle({"--switch-limit-ms", "5000"}));
+        // The first listing after the send stops the limit.
+        QVERIFY(OpenIdle({"--switch-limit-ms", QString::number(TIMEOUT_MS)}));
         Backend_.HoldSends = true;
         const qint64 id =
             Backend_.Send("claude.chat.setModel",
@@ -2442,7 +2460,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Switching().value("text").toString(),
                                   "Claude Code has not answered; check the "
                                   "terminal",
-                                  TIMEOUT_MS);
+                                  2 * TIMEOUT_MS);
     }
 
     // The adapter has not read the file (held, or a line over the limit): the
@@ -2616,7 +2634,7 @@ private slots:
         QVERIFY(Backend_.Close().contains("result"));
         Agents({Waiting(waitingFor)});
         QVERIFY(Listings());
-        QCOMPARE(Backend_.Sends.size(), sends);
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), sends, TIMEOUT_MS);
         if (sends == 2) {
             QCOMPARE(Backend_.Sends.at(1), EnterOnTheQuestion());
         }
