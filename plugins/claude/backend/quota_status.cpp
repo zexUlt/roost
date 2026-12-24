@@ -278,13 +278,13 @@ void QuotaWatcher::Failed(const QString& reason) {
 void QuotaWatcher::Reset(bool unexpected) {
     LoggedNoWindows_ = false;
     LoggedFailed_ = false;
-    Empties_ = 0;
     PollTimer_.stop();
     RequestTimer_.stop();
     RestartTimer_.stop();
     Request_ = 0;
     Session_.clear();
     if (!Releasing_) {
+        Empties_ = 0;
         UsageAnswered_ = false;
         SetLimits({});
     }

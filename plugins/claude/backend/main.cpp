@@ -109,6 +109,11 @@ int main(int argc, char** argv) {
     const QCommandLineOption quotaRequestTimeoutMs(
         "quota-request-timeout-ms",
         "Milliseconds a request of the limits may take.", "ms");
+    const QCommandLineOption quotaLingerMs(
+        "quota-linger-ms",
+        "Milliseconds the adapter of the limits stays after the last open chat "
+        "closed.",
+        "ms");
     const QCommandLineOption quotaClockFile(
         "quota-clock-file",
         "For tests: a file with the Unix second that is now for the limits.",
@@ -117,6 +122,7 @@ int main(int argc, char** argv) {
                        quotaClockFile,
                        quotaPollMs,
                        quotaBackoffMaxMs,
+                       quotaLingerMs,
                        dialogHook,
                        appImage,
                        marketplace,
@@ -233,6 +239,8 @@ int main(int argc, char** argv) {
     options.Reading.QuotaRequestTimeout =
         roost::plugin::Milliseconds(parser.value(quotaRequestTimeoutMs),
                                     options.Reading.QuotaRequestTimeout);
+    options.Reading.QuotaLinger = roost::plugin::Milliseconds(
+        parser.value(quotaLingerMs), options.Reading.QuotaLinger);
     if (parser.isSet(quotaClockFile)) {
         // A file that is not there for a moment (it is replaced) keeps the
         // last second read.
