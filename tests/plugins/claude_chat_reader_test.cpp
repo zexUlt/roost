@@ -587,6 +587,11 @@ private:
     QJsonObject LimitsOnStdin() const {
         return StatusStdin().value("rate_limits").toObject();
     }
+    QJsonObject LastStatusObject() const {
+        const QList<QJsonObject> events = Backend_.Of("claude.chat.s1.status");
+        return events.isEmpty() ? QJsonObject() : events.last();
+    }
+
     double FiveHourOnStdin() const {
         return LimitsOnStdin()
             .value("five_hour")
@@ -2767,6 +2772,112 @@ private slots:
         QCOMPARE(later.value("model").toString(), "claude-opus-5-5");
     }
 
+    // An assistant record in the shape of Claude Code 2.1.x
+    // (tests/fixtures/claude_acp/reply_real.jsonl, ids cut): `effort` and
+    // `perTurnEffort` are top-level fields after `message`.
+    static QString Answer(const QString& top, const QString& content = {},
+                          bool sidechain = false) {
+        return QStringLiteral(
+                   "{\"parentUuid\":null,\"isSidechain\":%1,\"message\":{"
+                   "\"model\":\"claude-opus-5-5\",\"id\":\"m\",\"type\":"
+                   "\"message\",\"role\":\"assistant\",\"content\":[%2],"
+                   "\"usage\":{\"input_tokens\":6,"
+                   "\"cache_creation_input_tokens\":1000,"
+                   "\"cache_read_input_tokens\":19000,\"output_tokens\":7}},"
+                   "\"type\":\"assistant\",\"uuid\":\"u\"%3}\n")
+            .arg(sidechain ? "true" : "false", content, top);
+    }
+
+    // `effort` and `context` of the status are of the last answer of the
+    // session; the window is the hook's when it has reported one.
+    void TheStatusCarriesTheEffortAndTheContextOfTheLastAnswer() {
+        Touch(SID1,
+              "{\"type\":\"permission-mode\",\"permissionMode\":"
+              "\"plan\"}\n");
+        QVERIFY(StartBackend());
+        const QJsonObject empty = Backend_.Open()
+                                      .value("result")
+                                      .toObject()
+                                      .value("status")
+                                      .toObject();
+        QVERIFY(!empty.contains("effort"));
+        QVERIFY(!empty.contains("context"));
+
+        Touch(SID1, Answer(",\"effort\":\"high\",\"perTurnEffort\":\"low\"") +
+                        Answer(",\"effort\":\"xhigh\"", {}, true));
+        QTRY_COMPARE_WITH_TIMEOUT(LastStatusObject().value("effort"), "high",
+                                  TIMEOUT_MS);
+        // 20006 of the 400k auto-compact window of a 1M model.
+        QJsonObject context{{"tokens", 20006},
+                            {"cacheRead", 19000},
+                            {"window", 1000000},
+                            {"compactWindow", 400000},
+                            {"usedPercentage", 5}};
+        QCOMPARE(LastStatusObject().value("context").toObject(), context);
+
+        QVERIFY(Backend_
+                    .Run("claude.chat.window",
+                         QJsonObject{{"session_id", SID1},
+                                     {"model", "claude-opus-5-5"},
+                                     {"context_window_size", 200000}})
+                    .contains("result"));
+        context.insert("window", 200000);
+        context.insert("compactWindow", 200000);
+        context.insert("usedPercentage", 10);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            LastStatusObject().value("context").toObject(), context,
+            TIMEOUT_MS);
+
+        // The key in the input of a tool is not the effort of the record.
+        const QString tool =
+            "{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"mcp__x\","
+            "\"input\":{\"effort\":\"max\"}}";
+        Touch(SID1, Answer(",\"effort\":\"low\"", tool));
+        QTRY_COMPARE_WITH_TIMEOUT(LastStatusObject().value("effort"), "low",
+                                  TIMEOUT_MS);
+
+        // No field of its own: no key, whatever the input of a tool says.
+        Touch(SID1, Answer({}, tool));
+        QTRY_VERIFY_WITH_TIMEOUT(!LastStatusObject().contains("effort"),
+                                 TIMEOUT_MS);
+    }
+
+    // The numbers of the answer before a compaction are not of the context
+    // that is there after it.
+    void NoContextBetweenACompactionAndTheNextAnswer() {
+        QVERIFY(StartBackend());
+        QVERIFY(Backend_.Open().contains("result"));
+        Touch(SID1, Answer({}));
+        QTRY_VERIFY_WITH_TIMEOUT(LastStatusObject().contains("context"),
+                                 TIMEOUT_MS);
+        // A record of Claude Code 2.1.x, cut to what the scan reads.
+        Touch(SID1,
+              "{\"parentUuid\":null,\"isSidechain\":false,\"type\":"
+              "\"system\",\"subtype\":\"compact_boundary\",\"content\":"
+              "\"Conversation compacted\",\"uuid\":\"c\"}\n");
+        QTRY_VERIFY_WITH_TIMEOUT(!LastStatusObject().contains("context"),
+                                 TIMEOUT_MS);
+        Touch(SID1, Answer({}));
+        QTRY_VERIFY_WITH_TIMEOUT(LastStatusObject().contains("context"),
+                                 TIMEOUT_MS);
+    }
+
+    // A window whose time has come leaves `status.limits`, with no wait for
+    // the poll (an hour away).
+    void AWindowThatExpiresLeavesTheStatus() {
+        // five_hour resets 1 s after the clock, seven_day 10 s.
+        Quota(QJsonArray{Step(Pools(23.5, 41.2, 1))});
+        QVERIFY(StartBackend({"--quota-poll-ms", "3600000"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            LastStatusObject().value("limits").toObject().contains("fiveHour"),
+            TIMEOUT_MS);
+        SetClock(CLOCK + 1);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            LastStatusObject().value("limits").toObject().keys(),
+            QStringList{"sevenDay"}, TIMEOUT_MS);
+    }
+
     // The status carries the background work of the transcript, in the open
     // and as an event when a write starts or ends one: a running subagent and
     // shell, then the shell exits with an error and the subagent is done.
@@ -3755,45 +3866,75 @@ private slots:
         QCOMPARE(QuotaStarts().size(), 1);
     }
 
-    // No status line configured: no adapter of the limits, and so no `claude`.
-    void WithNoStatusLineTheAdapterOfTheLimitsIsNotStarted() {
+    // The bar under the input shows the limits: they are asked with no
+    // `statusLine` setting too, and are `status.limits` of the chat.
+    void TheLimitsAreInTheStatusWithNoStatusLine() {
         Quota(QJsonArray{Step(Pools(23.5, 41.2))});
-        QVERIFY(StartBackend({"--quota-poll-ms", "50"}));
-        QVERIFY(Backend_.Open().contains("result"));
-        // The barrier is weak: the decision is made when the reader answers,
-        // but the spawn is asynchronous, so this case can pass without the
-        // check of the setting. TheAdapterOfTheLimitsEndsWhenNoStatusLineIsLeft
-        // fails without it.
-        QTRY_VERIFY_WITH_TIMEOUT(!AcpRequests("initialize").isEmpty(),
-                                 TIMEOUT_MS);
-        QVERIFY(Backend_.Close().contains("result"));
-        QCOMPARE(QuotaStarts().size(), 0);
-    }
-
-    // The setting that goes (no status line in any chat) ends the adapter of
-    // the limits while the reader goes on.
-    void TheAdapterOfTheLimitsEndsWhenNoStatusLineIsLeft() {
-        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
-        WriteStatusScript("limits.sh", "echo ok");
-        WriteStatusSetting("config/settings.json", Path("limits.sh"));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
-        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(LastStatusObject().contains("limits"),
+                                 TIMEOUT_MS);
+        const QJsonObject limits =
+            LastStatusObject().value("limits").toObject();
+        QCOMPARE(
+            limits,
+            (QJsonObject{{"fiveHour", QJsonObject{{"usedPercentage", 23.5},
+                                                  {"resetsAt", CLOCK + 7200}}},
+                         {"sevenDay", limits.value("sevenDay")}}));
+        QCOMPARE(limits.value("sevenDay").toObject().value("usedPercentage"),
+                 41.2);
+        QVERIFY(Alive(QuotaStarts().first().value("pid").toInteger()));
+    }
+
+    // A switch of the chat is a close and an open: the adapter of the limits
+    // stays for it, and so does its `claude`.
+    void ACloseAndAnOpenInARowKeepTheAdapterOfTheLimits() {
+        Quota(QJsonArray{Step(Pools(23.5, 41.2))});
+        QVERIFY(StartBackend({"--quota-poll-ms", "100"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_VERIFY_WITH_TIMEOUT(!QuotaRequests("quota/status").isEmpty(),
+                                 TIMEOUT_MS);
         const qint64 pid = QuotaStarts().first().value("pid").toInteger();
-        WriteFile(Path("config/settings.json"), "{}");
+        QVERIFY(Backend_.Close().contains("result"));
+        QVERIFY(Backend_.Open().contains("result"));
+        // Two more questions after the reopen: a second process would have
+        // logged its start by then.
+        const qsizetype asked = QuotaRequests("quota/status").size();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QuotaRequests("quota/status").size() >= asked + 2, TIMEOUT_MS);
+        QCOMPARE(QuotaStarts().size(), 1);
+        QVERIFY(Alive(pid));
+    }
+
+    // The wait after empty answers goes on in the process that comes after
+    // the release.
+    void TheBackoffOfEmptyAnswersOutlivesTheRelease() {
+        Quota(QJsonArray{QJsonObject{{"empty", true}}});
+        QVERIFY(StartBackend(
+            {"--quota-poll-ms", "600000", "--quota-linger-ms", "1"}));
+        QVERIFY(Backend_.Open().contains("result"));
+        const QByteArray waits = "next question after an empty answer in ";
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.LinesWith(waits).size(), 1,
+                                  TIMEOUT_MS);
+        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
+        QVERIFY(Backend_.Close().contains("result"));
         QVERIFY(QTest::qWaitFor([&] { return !Alive(pid); }, TIMEOUT_MS));
-        QVERIFY(Alive(Starts().first().value("pid").toInteger()));
+        QVERIFY(Backend_.Open().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.LinesWith(waits).size(), 2,
+                                  TIMEOUT_MS);
+        QVERIFY(Backend_.LinesWith(waits).at(1).endsWith("in 1200000 ms"));
     }
 
     // With no open chat no limits are asked: the adapter of the limits goes
-    // with the last close, and the next open shows what it said last.
+    // a delay after the last close, and the next open shows what it said last.
     void TheAdapterOfTheLimitsGoesWithTheLastOpenChat() {
         // The adapter that comes after the reopen is never answered: what the
         // status line gets then is what was kept.
         Quota(QJsonArray{Step(Pools(23.5, 41.2)), QJsonObject{{"hang", true}}});
         WriteStatusScript("limits.sh", "echo ok");
         WriteStatusSetting("config/settings.json", Path("limits.sh"));
-        QVERIFY(StartBackend({"--quota-poll-ms", "100"}));
+        QVERIFY(
+            StartBackend({"--quota-poll-ms", "100", "--quota-linger-ms", "1"}));
         QVERIFY(Backend_.Open().contains("result"));
         QTRY_COMPARE_WITH_TIMEOUT(FiveHourOnStdin(), 23.5, TIMEOUT_MS);
         const qint64 pid = QuotaStarts().first().value("pid").toInteger();
@@ -3996,9 +4137,8 @@ private slots:
         Touch(SID1, QString::fromUtf8(SkillListings(0, 1)));
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
-        // The adapter of the commands of Claude Code starts with this first
-        // ask, so its answer has the skills and the hidden ones only.
-        QCOMPARE(CommandNames(), skills + hidden);
+        // The adapter starts with the open: its commands come before the first
+        // ask or after it.
         const QStringList all = skills + QStringList{"compact", "mcp"} + hidden;
         QTRY_COMPARE_WITH_TIMEOUT(CommandNames(), all, TIMEOUT_MS);
         QCOMPARE(QuotaRequests("session/new").size(), 1);
@@ -4094,29 +4234,9 @@ private slots:
         QCOMPARE(QuotaRequests("session/new").size(), 0);
     }
 
-    // Run for the commands only, the second adapter polls no quota and ends
-    // once the list is here; the list stays for the next ask.
-    void TheAdapterOfCommandsOnlyEndsWhenTheListHasArrived() {
-        QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
-        QVERIFY(Backend_.Open().contains("result"));
-        CommandNames();
-        QTRY_VERIFY_WITH_TIMEOUT(CommandNames().contains("compact"),
-                                 TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(QuotaStarts().size(), 1, TIMEOUT_MS);
-        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
-        QTRY_VERIFY_WITH_TIMEOUT(::kill(static_cast<pid_t>(pid), 0) != 0,
-                                 TIMEOUT_MS);
-        QCOMPARE(QuotaRequests("quota/status").size(), 0);
-        // Still here with the process gone, and no new process for the ask.
-        QVERIFY(CommandNames().contains("compact"));
-        QVERIFY(CommandNames().contains("clear"));
-        QCOMPARE(QuotaStarts().size(), 1);
-    }
-
-    // With a status line the process stays, and the quota is polled.
-    void TheAdapterStaysForAStatusLine() {
-        WriteStatusScript("line.sh", "echo line");
-        WriteStatusSetting("config/settings.json", Path("line.sh"));
+    // One second adapter gives both the commands and the limits: it stays
+    // while the chat is open, with no `statusLine` setting.
+    void TheAdapterOfTheCommandsStaysForTheLimits() {
         QVERIFY(StartBackend({"--quota-poll-ms", "600000"}));
         QVERIFY(Backend_.Open().contains("result"));
         CommandNames();
@@ -4124,8 +4244,8 @@ private slots:
                                  TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(QuotaRequests("quota/status").size(), 1,
                                   TIMEOUT_MS);
-        const qint64 pid = QuotaStarts().first().value("pid").toInteger();
-        QVERIFY(::kill(static_cast<pid_t>(pid), 0) == 0);
+        QCOMPARE(QuotaStarts().size(), 1);
+        QVERIFY(Alive(QuotaStarts().first().value("pid").toInteger()));
     }
 
     // The record names its skills: a line of a description that starts with

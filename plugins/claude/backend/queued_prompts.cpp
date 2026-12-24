@@ -109,8 +109,10 @@ void QueuedPrompts::Reset() {
     Absorbed_.clear();
     Model_.clear();
     Mode_.clear();
+    Effort_.clear();
     Usage_.reset();
     WideWindow_ = false;
+    Compacted_ = false;
     Turns_ = 0;
     Received_ = 0;
     Compactions_ = 0;
@@ -365,10 +367,18 @@ void QueuedPrompts::Feed(QByteArrayView line) {
             !model.isEmpty() && model != QStringLiteral("<synthetic>")) {
             Model_ = model;
             ++Turns_;
+            // The field comes after `message`, and so after the last
+            // `"type":"assistant"`; the input of a tool, which is before it,
+            // may have a key of the same name. A parse of each record would
+            // make the read of a big transcript a third slower.
+            const qsizetype type = line.lastIndexOf("\"type\":\"assistant\"");
+            Effort_ = type < 0 ? QString()
+                               : After(line.sliced(type), "\"effort\":\"");
             // shortcut: the keys are found after `"usage":{` by name, as
             // Claude Code writes them; a line with another shape gives none.
             if (const qsizetype at = line.indexOf("\"usage\":{"); at >= 0) {
                 const QByteArrayView usage = line.sliced(at);
+                Compacted_ = false;
                 Usage_ = TokenUsage{
                     .Input = NumberAfter(usage, "\"input_tokens\":"),
                     .Output = NumberAfter(usage, "\"output_tokens\":"),
@@ -385,6 +395,7 @@ void QueuedPrompts::Feed(QByteArrayView line) {
     }
     if (line.contains("\"subtype\":\"compact_boundary\"")) {
         ++Compactions_;
+        Compacted_ = true;
     }
     if (line.contains("\"type\":\"skill_listing\"")) {
         FeedSkillListing(line);

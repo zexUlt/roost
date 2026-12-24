@@ -343,11 +343,6 @@ struct ChatSessions::Chat {
     unsigned long long AnsweredRun = 0;
     // The status line of Claude Code; made with the first open.
     std::unique_ptr<StatusLine> Line;
-    // The status line has a setting (it is kept while a warm chat has no line).
-    bool LineConfigured = false;
-    // The chat was asked for its commands: the adapter of Claude Code's own
-    // commands runs for it, as for a status line.
-    bool CommandsAsked = false;
     int Columns = 80;
     // The window of the last Stop hook of the roost plugin and the model of
     // the transcript when it came (a `/model` switch makes it stale); lost with
@@ -411,11 +406,16 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
                             .TurnLimitsPath = options.TurnLimitsPath,
                             .TurnLimitsDebounce = options.StatusLineDebounce,
                             .Now = [this] { return Now(); }}) {
-    // The limits changed: every status line runs again, as for a new turn.
+    QuotaLinger_.setSingleShot(true);
+    connect(&QuotaLinger_, &QTimer::timeout, this,
+            [this] { Quota_.Release(); });
+    // The limits changed: they are in every status, and every status line runs
+    // again, as for a new turn.
     connect(&Quota_, &QuotaWatcher::Changed, this, [this] {
         for (auto& [id, chat] : Chats_) {
             if (chat->Loaded) {
                 FeedStatusLine(*chat);
+                PublishStatus(*chat);
             }
         }
     });
@@ -597,6 +597,39 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     if (!chat.Queued.Mode().isEmpty()) {
         status.insert(Key("mode"), chat.Queued.Mode());
     }
+    if (!chat.Queued.Effort().isEmpty()) {
+        status.insert(Key("effort"), chat.Queued.Effort());
+    }
+    // After a compaction the usage of the last answer is of a context that is
+    // gone.
+    if (const auto& usage = chat.Queued.Usage();
+        usage && !chat.Queued.Compacted()) {
+        const ContextUsage context =
+            ContextOf(*usage, chat.Queued.Model(), chat.Queued.WideWindow(),
+                      HookWindowOf(chat));
+        status.insert(
+            Key("context"),
+            QJsonObject{{Key("tokens"), context.Tokens},
+                        {Key("cacheRead"), usage->CacheRead},
+                        {Key("window"), context.Window},
+                        {Key("compactWindow"), context.CompactWindow},
+                        {Key("usedPercentage"), context.UsedPercentage}});
+    }
+    if (const RateLimits limits = Quota_.Limits().Live(Now());
+        !limits.Empty()) {
+        QJsonObject windows;
+        for (const auto& [key, window] :
+             {std::pair{Key("fiveHour"), limits.FiveHour},
+              std::pair{Key("sevenDay"), limits.SevenDay}}) {
+            if (window) {
+                windows.insert(
+                    key,
+                    QJsonObject{{Key("usedPercentage"), window->UsedPercentage},
+                                {Key("resetsAt"), window->ResetsAt}});
+            }
+        }
+        status.insert(Key("limits"), windows);
+    }
     if (chat.Line) {
         if (const QJsonObject line = chat.Line->Output(); !line.isEmpty()) {
             status.insert(Key("statusLine"), line);
@@ -673,6 +706,11 @@ void ChatSessions::PublishStatus(Chat& chat) {
     PublishEvent(chat, Key("status"), status);
 }
 
+std::optional<qint64> ChatSessions::HookWindowOf(const Chat& chat) {
+    return chat.HookModel == chat.Queued.Model() ? chat.HookWindow
+                                                 : std::nullopt;
+}
+
 void ChatSessions::FeedStatusLine(Chat& chat) {
     if (!chat.Line) {
         return;
@@ -687,9 +725,7 @@ void ChatSessions::FeedStatusLine(Chat& chat) {
     session.Mode = chat.Queued.Mode();
     session.Usage = chat.Queued.Usage();
     session.WideWindow = chat.Queued.WideWindow();
-    if (chat.HookModel == session.ModelId) {
-        session.HookWindow = chat.HookWindow;
-    }
+    session.HookWindow = HookWindowOf(chat);
     session.Turns = chat.Queued.Turns();
     session.Compactions = chat.Queued.Compactions();
     session.Columns = chat.Columns;
@@ -705,11 +741,6 @@ jsonrpc::Result ChatSessions::Commands(const QJsonObject& args) {
             QStringLiteral("the chat of the session is not open"));
     }
     Chat& chat = *open;
-    // The first ask starts the adapter of the commands of Claude Code; the
-    // answer to it has none of them yet.
-    if (!std::exchange(chat.CommandsAsked, true)) {
-        SyncQuota();
-    }
     // No listing in the transcript before the first turn: the one that another
     // session of the same folder had is the best guess.
     static const std::vector<SlashCommand> NONE;
@@ -1352,9 +1383,6 @@ void ChatSessions::Open(const QString& id, Reply reply) {
             warm.CatchUp = warm.Reading ? 2 : 1;
         }
         ++warm.Opens;
-        // The limits stopped with the last close; the status line was fed
-        // before the count.
-        SyncQuota();
         SyncWatcher();
         ScheduleRead(warm, true);
     } else {
@@ -1368,6 +1396,8 @@ void ChatSessions::Open(const QString& id, Reply reply) {
         }
     }
     Chat& chat = *slot;
+    // The limits may have stopped after the last close.
+    SyncQuota();
     AdoptHeld(chat);
     if (!Ready() || (chat.Loaded && chat.CatchUp == 0) ||
         !IsTranscriptId(chat.TranscriptId)) {
@@ -1391,34 +1421,25 @@ void ChatSessions::MakeStatusLine(Chat& chat) {
                         .ManagedSettings = Options_.ManagedSettings},
         Options_.StatusLineDebounce, Options_.StatusLineTimeout);
     Chat* self = &chat;
-    connect(chat.Line.get(), &StatusLine::Changed, this, [this, self] {
-        self->LineConfigured = self->Line->Configured();
-        PublishStatus(*self);
-        SyncQuota();
-    });
+    connect(chat.Line.get(), &StatusLine::Changed, this,
+            [this, self] { PublishStatus(*self); });
 }
 
-// The second adapter runs only for a status line or for the commands of a chat,
-// and only while a chat is open: else no second adapter and no `claude` of its
+// The second adapter (the limits and the commands) runs while a chat is open
+// and QuotaLinger after that: else no second adapter and no `claude` of its
 // own.
 void ChatSessions::SyncQuota() {
-    bool open = false;
-    bool wanted = false;
-    bool line = false;
-    for (const auto& [id, chat] : Chats_) {
-        open = open || chat->Opens > 0;
-        line = line || chat->LineConfigured;
-        wanted = wanted || chat->LineConfigured || chat->CommandsAsked;
-    }
+    const bool open = std::ranges::any_of(
+        Chats_, [](const auto& entry) { return entry.second->Opens > 0; });
     if (!open) {
-        Quota_.Release();
+        // Not started again: the delay counts from the last close.
+        if (!QuotaLinger_.isActive()) {
+            QuotaLinger_.start(Options_.QuotaLinger);
+        }
         return;
     }
-    Quota_.SetStatusWanted(line);
-    if (!wanted) {
-        QuotaReader_.Stop();
-        Quota_.Stop();
-    } else if (Reader_.Initialized()) {
+    QuotaLinger_.stop();
+    if (Reader_.Initialized()) {
         Quota_.Begin();
     }
 }
@@ -1612,6 +1633,7 @@ jsonrpc::Result ChatSessions::SetHookWindow(const QJsonObject& args) {
             chat->HookModel = chat->Queued.Model();
             if (chat->Loaded) {
                 FeedStatusLine(*chat);
+                PublishStatus(*chat);
             }
         }
     }

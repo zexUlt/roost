@@ -674,6 +674,23 @@ std::optional<RateLimits> ParseStatusLineLimits(const QJsonObject& input,
                       .SevenDay = window("seven_day")};
 }
 
+ContextUsage ContextOf(const TokenUsage& usage, const QString& modelId,
+                       bool wideWindow, std::optional<qint64> hookWindow) {
+    const qint64 input = usage.Input + usage.CacheCreation + usage.CacheRead;
+    const qint64 window = hookWindow.value_or(ContextWindowTokens(
+        modelId, wideWindow || input > DEFAULT_WINDOW_TOKENS));
+    // Since Claude Code v2.1.336 `used_percentage` is of the auto-compact
+    // window (https://code.claude.com/docs/en/statusline, "Context window
+    // fields"), `auto` capped at the model window. The settings
+    // `autoCompactWindow` and `modelSettings` are not read here.
+    const qint64 compact =
+        window == WIDE_WINDOW_TOKENS ? WIDE_AUTO_COMPACT_TOKENS : window;
+    return {.Tokens = input,
+            .Window = window,
+            .CompactWindow = compact,
+            .UsedPercentage = input * 100 / compact};
+}
+
 QByteArray StatusLineJson(const StatusLineSession& session) {
     QJsonObject root{
         {Key("session_id"), session.SessionId},
@@ -692,18 +709,8 @@ QByteArray StatusLineJson(const StatusLineSession& session) {
     }
     if (session.Usage) {
         const TokenUsage& usage = *session.Usage;
-        const qint64 input =
-            usage.Input + usage.CacheCreation + usage.CacheRead;
-        const qint64 window = session.HookWindow.value_or(ContextWindowTokens(
-            session.ModelId,
-            session.WideWindow || input > DEFAULT_WINDOW_TOKENS));
-        // Since Claude Code v2.1.336 `used_percentage` is of the auto-compact
-        // window (https://code.claude.com/docs/en/statusline, "Context window
-        // fields"), `auto` capped at the model window. The settings
-        // `autoCompactWindow` and `modelSettings` are not read here.
-        const qint64 compact =
-            window == WIDE_WINDOW_TOKENS ? WIDE_AUTO_COMPACT_TOKENS : window;
-        const qint64 used = input * 100 / compact;
+        const auto [input, window, compact, used] = ContextOf(
+            usage, session.ModelId, session.WideWindow, session.HookWindow);
         root.insert(
             Key("context_window"),
             QJsonObject{

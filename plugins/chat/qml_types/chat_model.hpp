@@ -60,6 +60,13 @@ class ChatModel : public QAbstractListModel {
     // event has none.
     Q_PROPERTY(QString mode READ mode NOTIFY statusChanged)
     Q_PROPERTY(QString modeName READ modeName NOTIFY statusChanged)
+    // The effort of the last answer, the context after it ({tokens, cacheRead,
+    // window, compactWindow, usedPercentage}) and the plan limits ({fiveHour?,
+    // sevenDay?}, each {usedPercentage, resetsAt}) from `status`; empty when
+    // the event has none.
+    Q_PROPERTY(QString effort READ effort NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap context READ context NOTIFY statusChanged)
+    Q_PROPERTY(QVariantMap limits READ limits NOTIFY statusChanged)
     // The background work of the session from `status`: the running subagents,
     // shells and monitors and those that ended a moment ago, each a map as the
     // backend sends it (07-agent-adapters.md, "Фоновая работа"); empty when the
@@ -102,6 +109,9 @@ public:
     QString problem() const { return Problem_; }
     QString mode() const { return Mode_; }
     QString modeName() const;
+    QString effort() const { return Effort_; }
+    QVariantMap context() const { return Context_; }
+    QVariantMap limits() const { return Limits_; }
     QVariantList work() const { return Work_; }
     QVariantList queued() const { return Queued_; }
     QVariantMap dialog() const { return Dialog_; }
@@ -199,6 +209,9 @@ private:
     QString Detail_;
     QString Problem_;
     QString Mode_;
+    QString Effort_;
+    QVariantMap Context_;
+    QVariantMap Limits_;
     QVariantList Work_;
     QVariantList Queued_;
     QVariantMap Dialog_;

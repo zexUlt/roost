@@ -138,6 +138,7 @@ private slots:
     void StatusAndRuntimeReplaceThePreviousOnes();
     void TheDialogOfAStatusIsACardUntilTheNextStatusDropsIt();
     void TheStatusLineFollowsTheStatus();
+    void TheEffortContextAndLimitsFollowTheStatus();
     void AwaitSnapshotStartsOverWithANewRev();
     void ASnapshotWithoutRevIsIgnored();
     // The diffs
@@ -769,6 +770,41 @@ void ChatModelTest::TheStatusLineFollowsTheStatus() {
     QCOMPARE(changed.count(), 1);
     model.applyEvent("status", {{"rev", 4}, {"state", "idle"}});
     QVERIFY(model.statusLine().isEmpty());
+    QCOMPARE(changed.count(), 2);
+}
+
+void ChatModelTest::TheEffortContextAndLimitsFollowTheStatus() {
+    ChatModel model;
+    model.applySnapshot(Snapshot(1, {}));
+    QSignalSpy changed(&model, &ChatModel::statusChanged);
+    // The shape of `status` (07-agent-adapters.md).
+    const QVariantMap context{{"tokens", 264000},
+                              {"cacheRead", 263000},
+                              {"window", 1000000},
+                              {"compactWindow", 400000},
+                              {"usedPercentage", 66}};
+    const QVariantMap limits{
+        {"fiveHour",
+         QVariantMap{{"usedPercentage", 4.0}, {"resetsAt", 1900000000}}}};
+    const QVariantMap status{{"state", "idle"},
+                             {"effort", "high"},
+                             {"context", context},
+                             {"limits", limits}};
+    QVariantMap event = status;
+    event.insert("rev", 2);
+    model.applyEvent("status", event);
+    QCOMPARE(model.property("effort").toString(), "high");
+    QCOMPARE(model.property("context").toMap(), context);
+    QCOMPARE(model.property("limits").toMap(), limits);
+    QCOMPARE(changed.count(), 1);
+    // The same again: no change.
+    event.insert("rev", 3);
+    model.applyEvent("status", event);
+    QCOMPARE(changed.count(), 1);
+    model.applyEvent("status", {{"rev", 4}, {"state", "idle"}});
+    QCOMPARE(model.property("effort").toString(), "");
+    QVERIFY(model.property("context").toMap().isEmpty());
+    QVERIFY(model.property("limits").toMap().isEmpty());
     QCOMPARE(changed.count(), 2);
 }
 

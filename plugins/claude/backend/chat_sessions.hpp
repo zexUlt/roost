@@ -73,6 +73,9 @@ struct ChatOptions {
     std::chrono::milliseconds QuotaPoll{90'000};
     std::chrono::milliseconds QuotaBackoffMax{30 * 60'000};
     std::chrono::milliseconds QuotaRequestTimeout{60'000};
+    // How long the adapter of the limits stays after the last open chat
+    // closed: a switch of the chat is a close and an open.
+    std::chrono::milliseconds QuotaLinger{60'000};
     // The file with the last input of Claude Code's own status line, which
     // has the plan windows (TurnLimitsFile). Empty: not read.
     QString TurnLimitsPath;
@@ -187,8 +190,8 @@ private:
     Chat* FindOpen(const QString& id) const;
     // A closed chat is kept loaded; it is read and published by nobody.
     void MakeWarm(Chat& chat);
-    // Starts or stops the adapter of the limits by whether a chat has a
-    // status line to feed.
+    // Starts the adapter of the limits while a chat is open, else has it
+    // released in QuotaLinger.
     void SyncQuota();
     // The warm chat goes, and the adapter with the last chat.
     // With `epoch`, only the warm chat of that close.
@@ -257,6 +260,8 @@ private:
     QJsonObject OpenResult(const Chat& chat) const;
     QJsonObject StatusOf(const Chat& chat) const;
     void PublishStatus(Chat& chat);
+    // The window of the Stop hook, while the model is the one it came with.
+    static std::optional<qint64> HookWindowOf(const Chat& chat);
     // Gives the status line what the chat knows of its session.
     void FeedStatusLine(Chat& chat);
     // Publishes an event of the session with the next `rev`.
@@ -270,6 +275,7 @@ private:
     AcpReader Reader_;
     AcpReader QuotaReader_;
     QuotaWatcher Quota_;
+    QTimer QuotaLinger_;
     QFileSystemWatcher Watcher_;
     std::vector<Session> Listing_;
     bool Listed_ = false;
