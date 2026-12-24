@@ -4353,9 +4353,16 @@ private slots:
         QVERIFY(columns(0));
         QTRY_VERIFY_WITH_TIMEOUT(StatusRows().isEmpty(), TIMEOUT_MS);
         const QStringList runs = StatusRuns();
-        AnAssistantMessage();
-        QVERIFY(columns(0));
-        QCOMPARE(StatusRuns(), runs);
+        // A turn of s1 after the switch off, seen in its status; then a turn
+        // of s2: its line runs after the debounce, so a run for s1 would have
+        // been started before it.
+        AnAssistantMessageOf(SID1, "claude-sonnet-5");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Backend_.Of("claude.chat.s1.status").last().value("model"),
+            QJsonValue("claude-sonnet-5"), TIMEOUT_MS);
+        AnAssistantMessageOf(SID2, "claude-sonnet-5");
+        QTRY_VERIFY_WITH_TIMEOUT(StatusRuns().size() > runs.size(), TIMEOUT_MS);
+        QCOMPARE(StatusRuns(), runs + QStringList{"80"});
     }
 
     // While the session is blocked, a write to its transcript asks for a

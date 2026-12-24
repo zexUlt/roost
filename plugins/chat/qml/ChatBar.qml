@@ -74,6 +74,23 @@ RowLayout {
             })[level] ?? level;
     }
 
+    // A button of the bar that is hidden with the keyboard on it gives it to
+    // the button of the work that took its place, or to the input. Called
+    // later: by then the replacement is shown.
+    function keepKeyboard() {
+        const item = root.Window.activeFocusItem;
+        // Not when the whole panel is hidden: its keyboard is not to be moved.
+        if (item === null || item.barKind === undefined || item.visible || !root.parent.visible) {
+            return;
+        }
+        const next = item.barKind === "work" ? work.shownButton() : null;
+        if (next !== null) {
+            next.forceActiveFocus(Qt.TabFocusReason);
+        } else {
+            root.focusReturned();
+        }
+    }
+
     function tokens(count) {
         return count >= 1000000 ? Math.round(count / 100000) / 10 + "M" : count >= 1000 ? Math.round(count / 1000) + "k" : String(count);
     }
@@ -162,7 +179,7 @@ RowLayout {
             if (shells + monitors > 0) {
                 sum += group(shells > 0 ? word(work.shells, "shell") : word(work.monitors, "monitor"));
                 if (shells > 0 && monitors > 0) {
-                    sum += iconSize + text(word(work.monitors, "monitor")) + text("·") + 2 * Roost.theme.spaceSmall;
+                    sum += iconSize + text(word(work.monitors, "monitor")) + text("·") + 3 * Roost.theme.spaceSmall;
                 }
             }
         }
@@ -240,7 +257,11 @@ RowLayout {
         property string words: ""
         property string wordsName: ""
         property color ink: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        readonly property string barKind: "card"
 
+        onVisibleChanged: Qt.callLater(root.keepKeyboard)
+        // A card that closes may give the keyboard to a button already hidden.
+        onActiveFocusChanged: Qt.callLater(root.keepKeyboard)
         variant: "quiet"
         minHeight: Roost.theme.iconButtonSize
         minWidth: 24
@@ -609,6 +630,7 @@ RowLayout {
         spacing: 0
         Layout.fillWidth: true
         onCallRequested: id => root.callRequested(id)
+        onButtonChanged: Qt.callLater(root.keepKeyboard)
     }
 
     BarButton {

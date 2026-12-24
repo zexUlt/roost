@@ -33,6 +33,8 @@ RowLayout {
 
     // The panel shows the call of the entry `id` in the feed.
     signal callRequested(string id)
+    // A button was shown or hidden, or got or lost the keyboard.
+    signal buttonChanged
 
     readonly property int keepFinishedMs: 30000
     readonly property int rowHeight: 48
@@ -56,6 +58,9 @@ RowLayout {
     readonly property int monitorsEnded: count("monitor", true)
     readonly property bool shellsFailed: shown.some(entry => entry.kind === "shell" && entry.failed === true)
     readonly property bool monitorsFailed: shown.some(entry => entry.kind === "monitor" && entry.failed === true)
+    // The failures the one button tells: those of a kind of which nothing
+    // runs, as the buttons of the kinds do.
+    readonly property int toldFailed: shown.filter(entry => entry.failed === true && (entry.kind === "shell" && shells === 0 || entry.kind === "monitor" && monitors === 0)).length
     readonly property bool hasEnded: shown.some(entry => entry.endedAt !== undefined)
 
     // The entries of a kind that run, or that have ended.
@@ -75,6 +80,11 @@ RowLayout {
         const stopped = ended.filter(entry => entry.failed !== true && entry.outcome === "stopped").length;
         const parts = [[failed, "failed"], [stopped, "stopped"], [ended.length - failed - stopped, "done"]].filter(part => part[0] > 0);
         return parts.length === 1 ? plural(ended.length, noun) + " " + parts[0][1] : plural(ended.length, noun) + ": " + parts.map(part => part[0] + " " + part[1]).join(", ");
+    }
+
+    // The first button in sight, or null.
+    function shownButton() {
+        return [workButton, agentsButton, tasksButton].find(button => button.visible) ?? null;
     }
 
     function plural(number, word) {
@@ -139,6 +149,9 @@ RowLayout {
         property real contentMinimum: 18
         // The kinds of entries its list shows.
         property var listKinds: []
+        readonly property string barKind: "work"
+        onVisibleChanged: root.buttonChanged()
+        onActiveFocusChanged: root.buttonChanged()
         // Shrinks in a narrow panel, its texts elide.
         Layout.fillWidth: true
         Layout.maximumWidth: implicitWidth
@@ -207,6 +220,8 @@ RowLayout {
     }
 
     FooterButton {
+        id: agentsButton
+
         objectName: "chatFooterAgents"
         listKinds: ["agent"]
         visible: !root.merged && root.agents > 0
@@ -224,10 +239,12 @@ RowLayout {
     }
 
     FooterButton {
+        id: tasksButton
+
         objectName: "chatFooterTasks"
         listKinds: ["shell", "monitor"]
         visible: !root.merged && root.shells + root.shellsEnded + root.monitors + root.monitorsEnded > 0
-        contentMinimum: (root.shells + root.shellsEnded > 0 ? groupShells.compactWidth : 0) + (root.monitors + root.monitorsEnded > 0 ? groupMonitors.compactWidth : 0) + (root.shells + root.shellsEnded > 0 && root.monitors + root.monitorsEnded > 0 ? dot.implicitWidth + 8 : 0)
+        contentMinimum: (root.shells + root.shellsEnded > 0 ? groupShells.compactWidth : 0) + (root.monitors + root.monitorsEnded > 0 ? groupMonitors.compactWidth : 0) + (root.shells + root.shellsEnded > 0 && root.monitors + root.monitorsEnded > 0 ? dot.implicitWidth + 12 : 0)
         Accessible.name: [root.shells + root.shellsEnded > 0 ? groupShells.words : "", root.monitors + root.monitorsEnded > 0 ? groupMonitors.words : ""].filter(part => part !== "").join(", ") + ", show the list"
         ToolTip.visible: hovered
         ToolTip.delay: 600
@@ -250,6 +267,9 @@ RowLayout {
             Text {
                 id: dot
 
+                // The icon after it has room of its own inside; the count
+                // before it has none.
+                Layout.leftMargin: Roost.theme.spaceSmall
                 visible: root.shells + root.shellsEnded > 0 && root.monitors + root.monitorsEnded > 0
                 text: "·"
                 font: Roost.theme.metaFont
@@ -270,10 +290,12 @@ RowLayout {
     }
 
     FooterButton {
+        id: workButton
+
         objectName: "chatFooterWork"
         listKinds: ["agent", "shell", "monitor"]
         visible: root.merged && root.shown.length > 0
-        Accessible.name: root.plural(root.shown.length, "background task") + (root.shellsFailed || root.monitorsFailed ? ", one failed" : "") + ", show the list"
+        Accessible.name: root.plural(root.shown.length, "background task") + (root.toldFailed > 0 ? ", " + root.toldFailed + " failed" : "") + ", show the list"
         ToolTip.visible: hovered
         ToolTip.delay: 600
         ToolTip.text: "Background work"
@@ -281,10 +303,10 @@ RowLayout {
         contentItem: Group {
             wordsName: "chatFooterWorkText"
             words: String(root.shown.length)
-            tint: root.shellsFailed || root.monitorsFailed ? Roost.theme.error : Roost.theme.textSecondary
+            tint: root.toldFailed > 0 ? Roost.theme.error : Roost.theme.textSecondary
             // Tabler Icons, icons/outline/alert-triangle.svg: a failure is not
             // told by the colour alone.
-            paths: root.shellsFailed || root.monitorsFailed ? '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/>' : popup.iconPaths(root.shown.length > 0 ? root.shown[0].kind : "agent")
+            paths: root.toldFailed > 0 ? '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/>' : popup.iconPaths(root.shown.length > 0 ? root.shown[0].kind : "agent")
         }
     }
 
