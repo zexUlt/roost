@@ -2497,9 +2497,11 @@ private slots:
             Backend_.Send("claude.chat.setModel",
                           QJsonObject{{"session", "s1"}, {"model", "sonnet"}});
         QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        // A listing goes and is held, and so is any other.
+        WriteFile(Path("agents.hold.once"), "");
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Path("agents.held")),
+                                 TIMEOUT_MS);
         WriteFile(Path("agents.hold"), "");
-        const qsizetype runs = AgentsRuns();
-        QTRY_VERIFY_WITH_TIMEOUT(AgentsRuns() > runs, TIMEOUT_MS);
         AppendTo(Transcript(Dir_->path(), SID1), SetModel());
         Backend_.HoldSends = false;
         Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
@@ -2507,6 +2509,7 @@ private slots:
                                   "Sonnet 5.6", TIMEOUT_MS);
         QVERIFY(Switching().isEmpty());
         QVERIFY(QFile::remove(Path("agents.hold")));
+        QVERIFY(QFile::remove(Path("agents.held")));
         QVERIFY(Backend_.Await(id).contains("result"));
     }
 
@@ -3054,10 +3057,13 @@ private slots:
             QCOMPARE(error.value("data").toObject(),
                      (QJsonObject{{"unconfirmed", true}}));
         }
-        // One listing before the write, one after it. While a late record is
-        // awaited, the change of the transcript brings more.
+        // One listing before the write, one after it, and at most one for the
+        // change of the transcript, which may come before the answer. While a
+        // late record is awaited, there are more.
         if (!late) {
-            QCOMPARE(AgentsRuns(), runs + 2);
+            const qsizetype listings = AgentsRuns() - runs;
+            QVERIFY2(listings == 2 || listings == 3,
+                     qPrintable(QString::number(listings)));
         }
     }
 

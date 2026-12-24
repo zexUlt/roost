@@ -818,7 +818,7 @@ private:
     void ClickInModelCard(const QString& name) {
         QQuickItem* item = InModelCard(name);
         QVERIFY2(item != nullptr, qPrintable(name));
-        ClickInWindow(item);
+        ClickWhenStill(item);
     }
 
     bool CardEnabled(const QString& name) {
@@ -6497,7 +6497,7 @@ private slots:
         QQuickItem* input = In("chatInput");
         input->forceActiveFocus();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
-        NextFrame();
+        WaitForBar();
         for (const auto& [button, card] :
              {std::pair{"chatFooterContext", "chatContextPopup"},
               std::pair{"chatFooterUsage", "chatUsagePopup"}}) {
@@ -6658,7 +6658,7 @@ private:
         Open();
         SetBarClock();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
-        NextFrame();
+        WaitForBar();
     }
 
     void OpenContextCard() {
@@ -6690,7 +6690,7 @@ private slots:
                                   .replace(QString("/"), QString("/\u2060"))));
         Barrier();
         QVERIFY(Calls("readContext").isEmpty());
-        ClickInWindow(button);
+        ClickWhenStill(button);
         QTRY_COMPARE_WITH_TIMEOUT(Calls("readContext").size(), 1, TIMEOUT_MS);
         QCOMPARE(Calls("readContext").first().value("args").toObject(),
                  (QJsonObject{{"session", ONE}}));
@@ -6698,7 +6698,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(ButtonText(), QString("Reading Categories…"),
                                   TIMEOUT_MS);
         NextFrame();
-        ClickInWindow(button);
+        ClickWhenStill(button);
         Barrier();
         QCOMPARE(Calls("readContext").size(), 1);
         QVERIFY(CardOpen("chatContextPopup"));
@@ -6717,7 +6717,7 @@ private slots:
         }
         QVERIFY(announcements.Texts().contains("Categories updated"));
         NextFrame();
-        ClickInWindow(button);
+        ClickWhenStill(button);
         QTRY_COMPARE_WITH_TIMEOUT(Calls("readContext").size(), 2, TIMEOUT_MS);
         PublishCategories(CategoriesOf("pending", true));
         QTRY_COMPARE_WITH_TIMEOUT(ButtonText(), QString("Reading Categories…"),
@@ -6771,7 +6771,7 @@ private slots:
         QCOMPARE(TextOf("chatContextCategoriesNote"),
                  QString("Claude is working. Read the categories when it is "
                          "done."));
-        ClickInWindow(button);
+        ClickWhenStill(button);
         Barrier();
         QCOMPARE(Calls("readContext").size(), 1);
     }
@@ -6819,7 +6819,7 @@ private slots:
             NextFrame();
         }
         OpenContextCard();
-        ClickInWindow(In("chatContextCategories"));
+        ClickWhenStill(In("chatContextCategories"));
         const QString refusal = "Categories not read: Claude is working";
         QQuickItem* note = In("chatContextCategoriesRefusal");
         QVERIFY(note != nullptr);
@@ -6832,7 +6832,7 @@ private slots:
         // A new try takes it away before its own answer says it again.
         QSignalSpy changes(Panel(), SIGNAL(categoriesRefusalChanged()));
         NextFrame();
-        ClickInWindow(In("chatContextCategories"));
+        ClickWhenStill(In("chatContextCategories"));
         QTRY_COMPARE_WITH_TIMEOUT(changes.count(), 2, TIMEOUT_MS);
         QCOMPARE(announcements.Texts().count(refusal), 2);
         // The card of another session does not have it.
@@ -6860,7 +6860,7 @@ private slots:
         }
         OpenContextCard();
         const auto refused = [&] {
-            ClickInWindow(In("chatContextCategories"));
+            ClickWhenStill(In("chatContextCategories"));
             QTRY_VERIFY_WITH_TIMEOUT(
                 In("chatContextCategoriesRefusal")->isVisible(), TIMEOUT_MS);
             NextFrame();
@@ -7090,7 +7090,7 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!In("chatContextCategories")->isEnabled(),
                                      TIMEOUT_MS);
         } else if (scene == "refusal") {
-            ClickInWindow(In("chatContextCategories"));
+            ClickWhenStill(In("chatContextCategories"));
             QTRY_VERIFY_WITH_TIMEOUT(
                 In("chatContextCategoriesRefusal")->isVisible(), TIMEOUT_MS);
         } else if (scene != "before" && scene != "models") {
@@ -8019,7 +8019,7 @@ private slots:
         }
         Open();
         QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterModel")), TIMEOUT_MS);
-        NextFrame();
+        WaitForBar();
         QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatFooterModelText"),
                                   QString("Opus 5.6 · High"), TIMEOUT_MS);
         // The buttons are placed by the words they have now: none lies on
