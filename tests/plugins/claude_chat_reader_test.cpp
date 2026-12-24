@@ -2142,6 +2142,260 @@ private slots:
         }
     }
 
+    // The `system` record of Claude Code with the answer to `/model` or
+    // `/effort`. Written by hand: the text is that of a probe with claude
+    // 2.1.355, the envelope has only the keys that the backend reads.
+    static QByteArray Reply(const QString& said) {
+        return QJsonDocument(
+                   QJsonObject{{"type", "system"},
+                               {"subtype", "local_command"},
+                               {"content", "<local-command-stdout>" + said}})
+                   .toJson(QJsonDocument::Compact) +
+               '\n';
+    }
+    static QByteArray SetModel() {
+        return Reply(
+            "Set model to `Sonnet 5.6` and saved as your default for new "
+            "sessions");
+    }
+
+    // The `switching` of the last status of s1.
+    QJsonObject Switching() const {
+        const QList<QJsonObject> events = Backend_.Of("claude.chat.s1.status");
+        return events.isEmpty() ? QJsonObject{}
+                                : events.last().value("switching").toObject();
+    }
+    QJsonValue LastStatusValue(const QString& key) const {
+        const QList<QJsonObject> events = Backend_.Of("claude.chat.s1.status");
+        return events.isEmpty() ? QJsonValue() : events.last().value(key);
+    }
+
+    static QJsonObject Idle() {
+        return Entry("s1", "working", SID1, "/work/p1", {}, "idle");
+    }
+    static QJsonObject Waiting(const QString& waitingFor) {
+        return Entry("s1", "working", SID1, "/work/p1", waitingFor, "waiting");
+    }
+    static QJsonObject EnterAlone() {
+        return {{"agent", "claude"},
+                {"session", "s1"},
+                {"keys", QJsonArray{"Enter"}}};
+    }
+    QJsonObject SetSonnet() {
+        return Backend_.Run(
+            "claude.chat.setModel",
+            QJsonObject{{"session", "s1"}, {"model", "sonnet"}});
+    }
+    // An idle session with its chat open.
+    bool OpenIdle(const QStringList& flags = {}) {
+        Agents({Idle()});
+        return StartBackend(flags) && Backend_.Open().contains("result");
+    }
+    // Some listings that began from now are applied.
+    bool Listings() {
+        const qsizetype runs = AgentsRuns();
+        return QTest::qWaitFor([&] { return AgentsRuns() >= runs + 3; },
+                               TIMEOUT_MS);
+    }
+
+    void AModelChangesWithNoQuestion() {
+        QVERIFY(OpenIdle());
+        const QJsonObject set = SetSonnet();
+        QVERIFY2(set.contains("result"),
+                 QJsonDocument(set).toJson().constData());
+        QCOMPARE(Backend_.Sends.size(), 1);
+        QCOMPARE(Backend_.Sends.at(0),
+                 (QJsonObject{{"agent", "claude"},
+                              {"session", "s1"},
+                              {"paste", "/model sonnet"},
+                              {"keys", QJsonArray{"Enter"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            Switching(),
+            (QJsonObject{
+                {"kind", "model"}, {"to", "sonnet"}, {"state", "pending"}}),
+            TIMEOUT_MS);
+        AppendTo(Transcript(Dir_->path(), SID1), SetModel());
+        QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(LastStatusValue("modelName").toString(), "Sonnet 5.6");
+        // The record has no id of the model.
+        QVERIFY(LastStatusValue("model").isUndefined());
+        QCOMPARE(Backend_.Sends.size(), 1);
+    }
+
+    void TheQuestionOfAModelChangeGetsOneEnter() {
+        QVERIFY(OpenIdle());
+        QVERIFY(SetSonnet().contains("result"));
+        Agents({Waiting("dialog open")});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 2, TIMEOUT_MS);
+        QCOMPARE(Backend_.Sends.at(1), EnterAlone());
+        // Listings that still show the question bring no second one; the
+        // status of the idle session is after all of them.
+        QVERIFY(Listings());
+        QCOMPARE(Switching().value("state").toString(), "pending");
+        Agents({Idle()});
+        QTRY_VERIFY_WITH_TIMEOUT(LastStatusValue("detail").isUndefined(),
+                                 TIMEOUT_MS);
+        QCOMPARE(Backend_.Sends.size(), 2);
+        AppendTo(Transcript(Dir_->path(), SID1), SetModel());
+        QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
+    }
+
+    void AnotherPromptGetsNoEnter_data() {
+        QTest::addColumn<QString>("waitingFor");
+        QTest::newRow("permission prompt") << "permission prompt";
+        QTest::newRow("input needed") << "input needed";
+        QTest::newRow("another dialog") << "sandbox request";
+        QTest::newRow("no name") << "";
+    }
+    void AnotherPromptGetsNoEnter() {
+        QFETCH(QString, waitingFor);
+        QVERIFY(OpenIdle());
+        Backend_.HoldSends = true;
+        const qint64 id =
+            Backend_.Send("claude.chat.setModel",
+                          QJsonObject{{"session", "s1"}, {"model", "sonnet"}});
+        QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        Agents({Waiting(waitingFor)});
+        Backend_.HoldSends = false;
+        Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
+        QVERIFY(!Backend_.Await(id).contains("timeout"));
+        // The barrier: an Enter would have gone before this status.
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  "waiting", TIMEOUT_MS);
+        QVERIFY(Listings());
+        Agents({Idle()});
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  "pending", TIMEOUT_MS);
+        QCOMPARE(Backend_.Sends.size(), 1);
+    }
+
+    // What goes to the session or starts in it after `/model` makes a later
+    // dialog someone else's.
+    void NoEnterAfterOtherInputOrWork_data() {
+        QTest::addColumn<bool>("work");
+        QTest::newRow("a message from roost") << false;
+        QTest::newRow("a turn started") << true;
+    }
+    void NoEnterAfterOtherInputOrWork() {
+        QFETCH(bool, work);
+        QVERIFY(OpenIdle());
+        QVERIFY(SetSonnet().contains("result"));
+        if (work) {
+            Agents({Entry("s1", "working", SID1, "/work/p1", {}, "busy")});
+            QTRY_COMPARE_WITH_TIMEOUT(Backend_.LastStatus(), "working",
+                                      TIMEOUT_MS);
+        } else {
+            QVERIFY(Backend_
+                        .Run("claude.chat.send",
+                             QJsonObject{{"session", "s1"}, {"text", "hi"}})
+                        .contains("result"));
+        }
+        const qsizetype sends = Backend_.Sends.size();
+        Agents({Waiting("dialog open")});
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  "waiting", TIMEOUT_MS);
+        QCOMPARE(Backend_.Sends.size(), sends);
+    }
+
+    void AModelIsNotChangedWhileTheSessionWorksOrAsks_data() {
+        QTest::addColumn<QString>("waitingFor");
+        QTest::newRow("working") << "";
+        QTest::newRow("dialog open") << "dialog open";
+        QTest::newRow("permission prompt") << "permission prompt";
+    }
+    void AModelIsNotChangedWhileTheSessionWorksOrAsks() {
+        QFETCH(QString, waitingFor);
+        QVERIFY(OpenIdle());
+        Agents({waitingFor.isEmpty()
+                    ? Entry("s1", "working", SID1, "/work/p1", {}, "busy")
+                    : Waiting(waitingFor)});
+        const QJsonObject refused = SetSonnet();
+        QVERIFY2(!refused.value("error")
+                      .toObject()
+                      .value("message")
+                      .toString()
+                      .isEmpty(),
+                 QJsonDocument(refused).toJson().constData());
+        QVERIFY(Backend_.Sends.isEmpty());
+        QVERIFY(Switching().isEmpty());
+    }
+
+    void ARefusedModelChangeKeepsTheModel() {
+        QVERIFY(OpenIdle());
+        QVERIFY(SetSonnet().contains("result"));
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 Reply("Kept model as `Haiku 5.5`"));
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  "failed", TIMEOUT_MS);
+        QCOMPARE(Switching().value("text").toString(),
+                 "Claude Code kept the model Haiku 5.5");
+        QVERIFY(LastStatusValue("modelName").isUndefined());
+    }
+
+    // Also during a turn; `/effort` asks nothing, so no dialog gets an Enter.
+    void AnEffortChanges() {
+        QVERIFY(OpenIdle());
+        Agents({Entry("s1", "working", SID1, "/work/p1", {}, "busy")});
+        const QJsonObject set =
+            Backend_.Run("claude.chat.setEffort",
+                         QJsonObject{{"session", "s1"}, {"effort", "medium"}});
+        QVERIFY2(set.contains("result"),
+                 QJsonDocument(set).toJson().constData());
+        QCOMPARE(Backend_.Sends.size(), 1);
+        QCOMPARE(Backend_.Sends.at(0).value("paste").toString(),
+                 "/effort medium");
+        Agents({Waiting("dialog open")});
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  "waiting", TIMEOUT_MS);
+        QCOMPARE(Switching().value("kind").toString(), "effort");
+        QCOMPARE(Backend_.Sends.size(), 1);
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 Reply("Set effort level to medium (saved as your default for "
+                       "new sessions)"));
+        QTRY_VERIFY_WITH_TIMEOUT(Switching().isEmpty(), TIMEOUT_MS);
+        QCOMPARE(LastStatusValue("effort").toString(), "medium");
+    }
+
+    void AChangeWithNoAnswerFailsAtTheLimit() {
+        QVERIFY(OpenIdle({"--switch-limit-ms", "1"}));
+        QVERIFY(SetSonnet().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  "failed", TIMEOUT_MS);
+        QCOMPARE(Switching().value("text").toString(),
+                 "Claude Code has not answered; check the terminal");
+        // Nor an Enter for a question that shows after it.
+        Agents({Waiting("dialog open")});
+        QTRY_COMPARE_WITH_TIMEOUT(LastStatusValue("detail").toString(),
+                                  "dialog open", TIMEOUT_MS);
+        QCOMPARE(Backend_.Sends.size(), 1);
+    }
+
+    void AValueThatIsNotOneIsRefused() {
+        QVERIFY(OpenIdle());
+        const QList<QPair<QString, QJsonValue>> bad{
+            {"model", ""},
+            {"model", "a b"},
+            {"model", "sonnet\n"},
+            {"model", QString("a") + QChar(0x1b)},
+            {"model", QString(129, u'x')},
+            {"model", 5},
+            {"effort", ""},
+            {"effort", "extreme"},
+            {"effort", "High"}};
+        for (const auto& [key, value] : bad) {
+            const QString command = key == "model" ? "claude.chat.setModel"
+                                                   : "claude.chat.setEffort";
+            const QJsonObject refused = Backend_.Run(
+                command, QJsonObject{{"session", "s1"}, {key, value}});
+            QCOMPARE(refused.value("error").toObject().value("code").toInt(),
+                     -32602);
+        }
+        QVERIFY(Backend_.Close().contains("result"));
+        QCOMPARE(SetSonnet().value("error").toObject().value("code").toInt(),
+                 -32602);
+        QVERIFY(Backend_.Sends.isEmpty());
+    }
+
     void SendAndInterruptGoThroughSessionSend() {
         // The second Esc is in the pause whatever the speed of the machine.
         QVERIFY(StartBackend({"--interrupt-gap-ms", "600000"}));

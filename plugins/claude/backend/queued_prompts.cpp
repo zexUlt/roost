@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -110,6 +111,9 @@ void QueuedPrompts::Reset() {
     Model_.clear();
     Mode_.clear();
     Effort_.clear();
+    ModelReply_ = {};
+    EffortReply_ = {};
+    SwitchedModel_.clear();
     Usage_.reset();
     WideWindow_ = false;
     Compacted_ = false;
@@ -317,6 +321,30 @@ void QueuedPrompts::FeedUserSource(QByteArrayView line) {
     }
 }
 
+void QueuedPrompts::FeedCommandReply(QByteArrayView line) {
+    const QJsonObject record =
+        QJsonDocument::fromJson(line.toByteArray()).object();
+    if (record.value(Key("type")).toString() != QStringLiteral("system") ||
+        record.value(Key("isSidechain")).toBool()) {
+        return;
+    }
+    const QString content = record.value(Key("content")).toString();
+    static const QRegularExpression MODEL(QStringLiteral(
+        "^<local-command-stdout>(Set model to|Kept model as) `([^`]+)`"));
+    static const QRegularExpression EFFORT(
+        QStringLiteral("^<local-command-stdout>Set effort level to ([a-z]+)"));
+    if (const auto model = MODEL.match(content); model.hasMatch()) {
+        const bool kept = model.captured(1).startsWith(u'K');
+        ModelReply_ = {ModelReply_.Count + 1, kept, model.captured(2)};
+        if (!kept) {
+            SwitchedModel_ = ModelReply_.Value;
+        }
+    } else if (const auto effort = EFFORT.match(content); effort.hasMatch()) {
+        EffortReply_ = {EffortReply_.Count + 1, false, effort.captured(1)};
+        Effort_ = EffortReply_.Value;
+    }
+}
+
 void QueuedPrompts::Feed(QByteArrayView line) {
     NoteKinds(line);
     Work_.Feed(line);
@@ -366,6 +394,7 @@ void QueuedPrompts::Feed(QByteArrayView line) {
         if (const QString model = After(line, "\"message\":{\"model\":\"");
             !model.isEmpty() && model != QStringLiteral("<synthetic>")) {
             Model_ = model;
+            SwitchedModel_.clear();
             ++Turns_;
             // The field comes after `message`, and so after the last
             // `"type":"assistant"`; the input of a tool, which is before it,
@@ -392,6 +421,9 @@ void QueuedPrompts::Feed(QByteArrayView line) {
                         200'000;
             }
         }
+    }
+    if (line.contains("\"subtype\":\"local_command\"")) {
+        FeedCommandReply(line);
     }
     if (line.contains("\"subtype\":\"compact_boundary\"")) {
         ++Compactions_;

@@ -33,6 +33,16 @@ struct TokenUsage {
     bool operator==(const TokenUsage&) const = default;
 };
 
+// The answer of Claude Code to `/model` or `/effort`, from its `system`
+// record `local_command`. `Count` grows with each one.
+struct CommandReply {
+    qint64 Count = 0;
+    // `Kept model as`: the person refused the change.
+    bool Kept = false;
+    // The display name of the model, or the effort level.
+    QString Value;
+};
+
 class QueuedPrompts {
 public:
     // Reads what was added to the file since the last call, up to its last
@@ -70,6 +80,11 @@ public:
     // The top-level `effort` of the last assistant message; empty when that
     // record has none.
     const QString& Effort() const { return Effort_; }
+    const CommandReply& ModelReply() const { return ModelReply_; }
+    const CommandReply& EffortReply() const { return EffortReply_; }
+    // The display name of the model that `/model` set, until a message of the
+    // assistant; the record has no id of the model.
+    const QString& SwitchedModel() const { return SwitchedModel_; }
     // The usage of the last assistant message that has one; none yet: nullopt.
     const std::optional<TokenUsage>& Usage() const { return Usage_; }
     // A `compact_boundary` came after the answer that Usage() is of.
@@ -96,6 +111,7 @@ private:
     void NoteKinds(QByteArrayView line);
     void FeedQueueOperation(QByteArrayView line);
     void FeedSkillListing(QByteArrayView line);
+    void FeedCommandReply(QByteArrayView line);
     void FeedUserSource(QByteArrayView line);
     // Takes the waiting prompt with this text, else the oldest.
     void DropWaiting(const QString& text, bool anyIfNone);
@@ -109,6 +125,9 @@ private:
     QString Model_;
     QString Mode_;
     QString Effort_;
+    CommandReply ModelReply_;
+    CommandReply EffortReply_;
+    QString SwitchedModel_;
     std::optional<TokenUsage> Usage_;
     bool WideWindow_ = false;
     bool Compacted_ = false;

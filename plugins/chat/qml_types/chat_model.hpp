@@ -75,6 +75,10 @@ class ChatModel : public QAbstractListModel {
     // The prompts that wait in the queue of Claude Code, from `status`: a map
     // {text} each, oldest first; empty when the event has none.
     Q_PROPERTY(QVariantList queued READ queued NOTIFY statusChanged)
+    // The change of the model or effort that goes on, from `status`:
+    // {kind: model|effort, to, state: pending|waiting|failed, text?}; empty
+    // when there is none.
+    Q_PROPERTY(QVariantMap switching READ switching NOTIFY statusChanged)
     // The card of the dialog that waits for the person, {} when none.
     Q_PROPERTY(QVariantMap dialog READ dialog NOTIFY statusChanged)
     // The status line of Claude Code from `status`: {rows, padding}, rows of
@@ -114,6 +118,7 @@ public:
     QVariantMap limits() const { return Limits_; }
     QVariantList work() const { return Work_; }
     QVariantList queued() const { return Queued_; }
+    QVariantMap switching() const { return Switching_; }
     QVariantMap dialog() const { return Dialog_; }
     QVariantMap statusLine() const { return StatusLine_; }
     QString runtimeState() const { return RuntimeState_; }
@@ -148,6 +153,11 @@ public:
     // when the list has none: it may be in history that is not loaded.
     Q_INVOKABLE int rowOfItem(const QString& id) const;
 
+    // Ask the panel for `setModel {model}` or `setEffort {effort}`: emit
+    // modelRequested() or effortRequested(). The answer comes as `switching`.
+    Q_INVOKABLE void setModel(const QString& model);
+    Q_INVOKABLE void setEffort(const QString& effort);
+
     // Asks for the page before the first item: emits historyRequested(before)
     // for the panel to run `history {before}`. False, and nothing emitted, when
     // there is nothing older, the snapshot is not in or a page is on its way.
@@ -177,6 +187,9 @@ signals:
     // The panel runs `history {before, limit: 200}` and answers with
     // applyHistory() or historyFailed().
     void historyRequested(qlonglong before);
+    // The panel runs `setModel {model}` and `setEffort {effort}`.
+    void modelRequested(const QString& model);
+    void effortRequested(const QString& effort);
 
 private:
     using Items = std::vector<QVariantMap>;
@@ -215,6 +228,7 @@ private:
     QVariantList Work_;
     QVariantList Queued_;
     QVariantMap Dialog_;
+    QVariantMap Switching_;
     QVariantMap StatusLine_;
     QString RuntimeState_;
     QString RuntimeProblem_;
