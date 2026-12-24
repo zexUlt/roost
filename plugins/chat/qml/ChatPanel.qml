@@ -800,6 +800,7 @@ FocusScope {
     // The text of the input changed: a new `/` at its start asks the backend.
     function slashEdited() {
         slashClosed = false;
+        slashPopup.currentIndex = -1;
         const begins = input.text.startsWith("/");
         if (begins && !slashBegun) {
             askCommands();
@@ -3034,6 +3035,9 @@ FocusScope {
                     textRole: "name"
                     detailRole: "description"
                     namePrefix: "/"
+                    // The answer of the agent comes when the commands of the
+                    // cards are already shown.
+                    keepsChosen: true
                     visible: root.slashShown
                     onPicked: name => {
                         input.text = "/" + name + " ";
