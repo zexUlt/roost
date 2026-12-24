@@ -575,12 +575,66 @@ FocusScope {
         });
     }
 
+    // The commands that open a card of the bar instead of going to the agent,
+    // when typed with no argument.
+    readonly property var cardCommands: ({
+            "model": {
+                "card": "model",
+                "description": "Change the model"
+            },
+            "effort": {
+                "card": "effort",
+                "description": "Change the effort"
+            },
+            "context": {
+                "card": "context",
+                "description": "Show the context"
+            },
+            "usage": {
+                "card": "usage",
+                "description": "Show the plan usage"
+            },
+            "cost": {
+                "card": "usage",
+                "description": "Show the plan usage"
+            }
+        })
+    // Those whose card is there now, by name. A string: a new status of the
+    // same cards does not reset the list of suggestions.
+    readonly property string cardNames: Object.keys(cardCommands).filter(name => bar.canOpen(cardCommands[name].card)).join(" ")
+
+    // For the commands of the window (roost/LayoutView.qml): opens a card of
+    // the bar, or says why it cannot.
+    function openCard(card) {
+        if (bar.openCard(card)) {
+            return "";
+        }
+        return ({
+                "model": "this chat has no model to change",
+                "effort": "this chat has no effort to change",
+                "context": "this chat has no context to show yet",
+                "usage": "this chat has no plan limits to show yet"
+            })[card];
+    }
+
     function send() {
         const text = input.text;
         if (!canSend) {
             return;
         }
         actionError = "";
+        // With pictures it is a message, and a card that is not there leaves
+        // the command to the agent.
+        const typed = text.trim();
+        const name = typed.slice(1);
+        if (images.length === 0 && typed.startsWith("/") && cardCommands.hasOwnProperty(name) && bar.canOpen(cardCommands[name].card)) {
+            // First: the Send button, off with the field empty, would take
+            // the keyboard back from the card.
+            input.forceActiveFocus();
+            input.clear();
+            bar.openCard(cardCommands[name].card);
+            return;
+        }
         const ref = openedRef;
         const sentImages = images;
         const args = {
@@ -667,7 +721,13 @@ FocusScope {
         }
         const begins = [];
         const holds = [];
-        for (const command of slashCommands) {
+        // The commands of the cards are offered also when the agent did not
+        // name them.
+        const added = cardNames.split(" ").filter(name => name !== "" && !slashCommands.some(command => command.name === name)).map(name => ({
+                    "name": name,
+                    "description": cardCommands[name].description
+                }));
+        for (const command of slashCommands.concat(added)) {
             const name = command.name.toLowerCase();
             if (name.startsWith(query)) {
                 begins.push(command);

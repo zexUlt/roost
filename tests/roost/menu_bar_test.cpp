@@ -533,9 +533,10 @@ private slots:
             layouts.value("View"),
             QStringList({"shell.palette", "-", "chat.open", "chat.toggleView",
                          "logs.togglePanel", "layout.toggleLists",
-                         "terminal.toggleShell", "-", "terminal.fontBigger",
-                         "terminal.fontSmaller", "terminal.fontDefault", "-",
-                         "fullScreenMenuItem"}));
+                         "terminal.toggleShell", "-", "chat.model",
+                         "chat.effort", "chat.context", "chat.usage", "-",
+                         "terminal.fontBigger", "terminal.fontSmaller",
+                         "terminal.fontDefault", "-", "fullScreenMenuItem"}));
         QCOMPARE(layouts.value("Session"),
                  QStringList({"claude.newSession",
                               "sessions.newSession",

@@ -610,6 +610,21 @@ Item {
         }
     }
 
+    // The commands chat.model, chat.effort, chat.context and chat.usage: a
+    // card of the chat with the keyboard, else of the chat of its session, else
+    // of one that is shown. The refusal is a thrown error, as above.
+    function openChatCard(card) {
+        const own = view.targetInstance();
+        const slot = [view.slotOf(own), view.sessionSlotOf(own)].concat(Object.values(view.slots)).find(one => one !== null && one.visible && one.shownType === "chat.view" && one.shownPanel !== null);
+        if (slot === undefined) {
+            throw new Error("no chat is shown");
+        }
+        const why = slot.shownPanel.openCard(card);
+        if (why !== "") {
+            throw new Error(why);
+        }
+    }
+
     // "Answer in terminal" of the chat panel `instance`: the terminal slots
     // that show the chat of its session show the terminal instead.
     function showTerminalOf(instance) {
@@ -1092,6 +1107,9 @@ Item {
         // chat.toggleView, the same plugin: the window runs it, as the layout
         // commands, because the slot it acts on is the window's.
         Roost.commands.registerCommand("chat.toggleView", view.guarded(() => view.toggleChatView()));
+        for (const card of ["model", "effort", "context", "usage"]) {
+            Roost.commands.registerCommand("chat." + card, view.guarded(() => view.openChatCard(card)));
+        }
         // The search of the sessions is the palette of the window: it opens on
         // the sessions of the list the keyboard is in.
         Roost.commands.registerCommand("sessions.search", () => view.searchSessions());
