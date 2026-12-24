@@ -2598,6 +2598,29 @@ private slots:
         QVERIFY(LastStatusValue("effort").isUndefined());
     }
 
+    // A choice of what the session has already.
+    void KeptAsAskedIsNoFailure_data() {
+        QTest::addColumn<QString>("to");
+        QTest::addColumn<bool>("failed");
+        QTest::newRow("the model asked for") << "opus" << false;
+        QTest::newRow("another model") << "sonnet" << true;
+        // A part of a word is not the name.
+        QTest::newRow("a part of the name") << "pus" << true;
+    }
+    void KeptAsAskedIsNoFailure() {
+        QFETCH(QString, to);
+        QFETCH(bool, failed);
+        QVERIFY(OpenIdle());
+        QVERIFY(Backend_
+                    .Run("claude.chat.setModel",
+                         QJsonObject{{"session", "s1"}, {"model", to}})
+                    .contains("result"));
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 MenuReply("Kept model as `Opus 5.5`"));
+        QTRY_COMPARE_WITH_TIMEOUT(Switching().value("state").toString(),
+                                  failed ? "failed" : "", TIMEOUT_MS);
+    }
+
     // `auto` is shown until an answer says which level it gave.
     void AnAutoEffortIsShownUntilAnAnswerNamesALevel() {
         QVERIFY(OpenIdle());

@@ -2135,7 +2135,13 @@ void ChatSessions::EndSwitch(Chat& chat) {
         return;
     }
     chat.ChangeLimit.stop();
-    if (last.Failed) {
+    // The session had what was asked for: `Kept model as Opus 5.6` to `opus`.
+    const bool had = last.Value.startsWith(QStringLiteral("Kept ")) &&
+                     last.Value.contains(QRegularExpression(
+                         QStringLiteral("\\b%1\\b")
+                             .arg(QRegularExpression::escape(chat.Change->To)),
+                         QRegularExpression::CaseInsensitiveOption));
+    if (last.Failed && !had) {
         chat.Change->Replies = last.Count;
         chat.Change->State = Key("failed");
         chat.Change->Text = last.Value;
