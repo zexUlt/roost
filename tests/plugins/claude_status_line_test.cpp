@@ -120,6 +120,23 @@ private:
     }
 
 private slots:
+    // The table of https://code.claude.com/docs/en/model-config, "Effort
+    // levels by model"; `auto` is of every model that has levels.
+    void TheEffortLevelsFollowTheModel() {
+        const QStringList all{"low", "medium", "high", "xhigh", "max", "auto"};
+        const QStringList noXhigh{"low", "medium", "high", "max", "auto"};
+        for (const char* model :
+             {"Fable 5", "Opus 4.7", "Opus 5.6", "Sonnet 5", "Haiku 5.5"}) {
+            QCOMPARE(EffortLevels(model), all);
+        }
+        QCOMPARE(EffortLevels("Opus 4.6"), noXhigh);
+        QCOMPARE(EffortLevels("Sonnet 4.6"), noXhigh);
+        for (const char* model :
+             {"Haiku 4.5", "Haiku 4.6", "Sonnet 4.5", "claude-unknown", ""}) {
+            QVERIFY2(EffortLevels(model).isEmpty(), model);
+        }
+    }
+
     void init() {
         Dir_ = std::make_unique<QTemporaryDir>();
         QVERIFY(Dir_->isValid());

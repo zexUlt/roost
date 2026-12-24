@@ -392,6 +392,13 @@ FocusScope {
         following = true;
         readSettings();
         model.historyRequested.connect(before => requestHistory(model, ref, before));
+        model.modelRequested.connect(value => requestSwitch(model, ref, "setModel", {
+                "model": value
+            }));
+        model.effortRequested.connect(value => requestSwitch(model, ref, "setEffort", {
+                "effort": value
+            }));
+        lastSwitch = {};
         const prefix = ref.agent + ".chat.";
         try {
             // Subscribed before `open`: what comes before the snapshot is kept.
@@ -468,6 +475,64 @@ FocusScope {
         } else {
             staleRef = ref;
         }
+    }
+
+    function requestSwitch(model, ref, verb, args) {
+        actionError = "";
+        args.session = ref.id;
+        Roost.commands.run(ref.agent + ".chat." + verb, args, error => {
+            if (chat === model && error) {
+                // `unconfirmed`: the command may have gone, as a message of send.
+                const prefix = verb === "setModel" ? "Model not changed: " : "Effort not changed: ";
+                actionError = (error.data && error.data.unconfirmed === true ? "" : prefix) + errorText(error);
+            }
+        });
+    }
+
+    // The `switching` of the status before, with the value it started from.
+    property var lastSwitch: ({})
+
+    // A switch that failed is said where the errors of the chat's actions are;
+    // one that ended with another value is said to the screen reader.
+    function followSwitch() {
+        const now = chat.switching;
+        const before = lastSwitch;
+        const valueOf = kind => kind === "model" ? chat.modelName : chat.effort;
+        if (now.kind === undefined) {
+            lastSwitch = {};
+            if (before.was !== undefined && before.state !== "failed" && valueOf(before.kind) !== before.was) {
+                Accessible.announce(before.kind === "model" ? "Model changed to " + chat.modelName : "Effort changed to " + bar.effortLabel(chat.effort));
+            }
+            return;
+        }
+        const same = before.kind === now.kind && before.to === now.to;
+        lastSwitch = {
+            "kind": now.kind,
+            "to": now.to,
+            "state": now.state,
+            "was": same ? before.was : valueOf(now.kind)
+        };
+        if (now.state === "failed" && !(same && before.state === "failed")) {
+            actionError = (now.kind === "model" ? "Model not changed: " : "Effort not changed: ") + (now.text || "Claude Code refused it");
+        }
+    }
+
+    Connections {
+        target: root.chat
+
+        function onStatusChanged() {
+            root.followSwitch();
+        }
+    }
+
+    // A command whose argument is typed by the person: it goes before the
+    // draft, which stays.
+    function typeCommand(command) {
+        input.forceActiveFocus();
+        if (!input.text.startsWith(command)) {
+            input.insert(0, command + " ");
+        }
+        input.cursorPosition = input.length;
     }
 
     // The page of history before `before`; the answer or the failure goes to
@@ -3029,14 +3094,10 @@ FocusScope {
             Layout.topMargin: -Roost.theme.spaceSmall
             Layout.alignment: Qt.AlignHCenter
             onCallRequested: id => root.showCall(id)
-            onCompactRequested: {
-                input.forceActiveFocus();
-                // A draft stays, as the instructions of the compaction.
-                if (!input.text.startsWith("/compact")) {
-                    input.insert(0, "/compact ");
-                }
-                input.cursorPosition = input.length;
-            }
+            dialogOpen: root.dialogOpen
+            onCompactRequested: root.typeCommand("/compact")
+            onOtherModelRequested: root.typeCommand("/model")
+            onTerminalRequested: root.answerInTerminal()
             onFocusReturned: input.forceActiveFocus()
         }
 

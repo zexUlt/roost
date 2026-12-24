@@ -53,7 +53,7 @@ inline bool WriteChatAgent(const QString& directory, const QString& agent,
          {"chat.open", "chat.close", "chat.history", "chat.send",
           "chat.interrupt", "chat.setup", "chat.runtime", "chat.dialogPlugin",
           "chat.limitsRelay", "chat.answer", "chat.columns", "chat.commands",
-          "files.open", "files.close"}) {
+          "chat.setModel", "chat.setEffort", "files.open", "files.close"}) {
         if (!chat) {
             break;
         }

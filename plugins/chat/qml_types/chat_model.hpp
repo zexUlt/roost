@@ -67,6 +67,10 @@ class ChatModel : public QAbstractListModel {
     // sevenDay?}, each {usedPercentage, resetsAt}) from `status`; empty when
     // the event has none.
     Q_PROPERTY(QString effort READ effort NOTIFY statusChanged)
+    // What setModel() and setEffort() take for this session, from `status`;
+    // empty for an agent that cannot switch, or a model with no effort.
+    Q_PROPERTY(QStringList models READ models NOTIFY statusChanged)
+    Q_PROPERTY(QStringList efforts READ efforts NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap context READ context NOTIFY statusChanged)
     Q_PROPERTY(QVariantMap limits READ limits NOTIFY statusChanged)
     // The background work of the session from `status`: the running subagents,
@@ -117,6 +121,8 @@ public:
     QString modeName() const;
     QString modelName() const { return ModelName_; }
     QString effort() const { return Effort_; }
+    QStringList models() const { return Models_; }
+    QStringList efforts() const { return Efforts_; }
     QVariantMap context() const { return Context_; }
     QVariantMap limits() const { return Limits_; }
     QVariantList work() const { return Work_; }
@@ -227,6 +233,8 @@ private:
     QString Mode_;
     QString ModelName_;
     QString Effort_;
+    QStringList Models_;
+    QStringList Efforts_;
     QVariantMap Context_;
     QVariantMap Limits_;
     QVariantList Work_;

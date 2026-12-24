@@ -833,6 +833,15 @@ void ChatModelTest::TheModelAndEffortAreAskedAndTheSwitchFollowsTheStatus() {
     model.applyEvent("status", {{"rev", 3}, {"state", "idle"}});
     QVERIFY(model.property("switching").toMap().isEmpty());
     QCOMPARE(changed.count(), 2);
+
+    const QStringList aliases{"opus", "sonnet"};
+    const QStringList levels{"low", "high"};
+    model.applyEvent("status", {{"rev", 4},
+                                {"state", "idle"},
+                                {"models", aliases},
+                                {"efforts", levels}});
+    QCOMPARE(model.property("models").toStringList(), aliases);
+    QCOMPARE(model.property("efforts").toStringList(), levels);
 }
 
 void ChatModelTest::StatusAndRuntimeReplaceThePreviousOnes() {

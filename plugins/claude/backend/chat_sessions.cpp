@@ -638,6 +638,16 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
     if (!chat.Queued.SwitchedModel().isEmpty()) {
         status.insert(Key("modelName"), chat.Queued.SwitchedModel());
     }
+    // What the chat offers to switch to: the aliases of `/model`, and the
+    // levels the model of now takes.
+    status.insert(Key("models"),
+                  QJsonArray{Key("fable"), Key("opus"), Key("sonnet"),
+                             Key("haiku"), Key("default")});
+    if (const QStringList levels =
+            EffortLevels(status.value(Key("modelName")).toString());
+        !levels.isEmpty()) {
+        status.insert(Key("efforts"), QJsonArray::fromStringList(levels));
+    }
     if (chat.Change) {
         QJsonObject change{
             {Key("kind"), chat.Change->Effort ? Key("effort") : Key("model")},

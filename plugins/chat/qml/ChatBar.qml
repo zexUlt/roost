@@ -4,10 +4,11 @@ import QtQuick.Layouts
 import Roost.Api
 
 // The bar of the session under the input of the chat (ChatPanel.qml,
-// 18-style.md): the permission mode and the model with its effort (shown
-// only), the running work (ChatWork), the context and the plan limits, each of
-// the last two a button that opens its card. What `status` does not say has no
-// item.
+// 18-style.md): the permission mode (shown only), the model with its effort,
+// the running work (ChatWork), the context and the plan limits; the model, the
+// context and the limits are buttons that open their cards. What `status` does
+// not say has no item: an agent that lists no `models` has its model shown as
+// text.
 //
 // A card goes up from the bar, does not dim the chat, and closes by Escape or a
 // press outside; the keyboard goes back to where it was when the card opened,
@@ -40,6 +41,19 @@ RowLayout {
         const near = limits.filter(one => one.used >= root.nearPercent).sort((a, b) => b.used - a.used);
         return near.length > 0 ? near[0] : limits.length > 0 ? limits[0] : null;
     }
+    // What the model card offers, and what keeps it from being chosen now.
+    readonly property var models: chat !== null ? chat.models : []
+    readonly property var efforts: chat !== null ? chat.efforts : []
+    readonly property bool choosable: models.length > 0
+    readonly property var switching: chat !== null ? chat.switching : ({})
+    property bool dialogOpen: false
+    readonly property bool switchGoes: switching.state === "pending" || switching.state === "waiting"
+    readonly property bool effortLocked: switchGoes || dialogOpen
+    // The backend refuses a model to a session that works.
+    readonly property bool working: chat !== null && chat.state === "working"
+    readonly property bool modelLocked: effortLocked || working
+    // "Opus 5.6" is the alias "opus" and the version "5.6".
+    readonly property string modelAlias: modelName.split(" ")[0].toLowerCase()
     readonly property bool shownAny: modeName !== "" || modelName !== "" || work.shown.length > 0 || context !== null || limit !== null
     // From here the context and a limit are said to be near their end.
     readonly property int nearPercent: 80
@@ -50,14 +64,23 @@ RowLayout {
 
     signal callRequested(string id)
     signal compactRequested
+    signal otherModelRequested
+    signal terminalRequested
     // What had the keyboard when a card opened is gone.
     signal focusReturned
 
     spacing: gap(level)
     onVisibleChanged: if (!visible) {
+        modelPopup.close();
         contextPopup.close();
         usagePopup.close();
     }
+    onChoosableChanged: if (!choosable)
+        modelPopup.close()
+    onModelNameChanged: if (modelName === "")
+        modelPopup.close()
+    onModelLockedChanged: Qt.callLater(modelPopup.keepFocus)
+    onEffortLockedChanged: Qt.callLater(modelPopup.keepFocus)
     onContextChanged: if (context === null)
         contextPopup.close()
     onLimitChanged: if (limit === null)
@@ -122,13 +145,22 @@ RowLayout {
     // paddings, 5 the number of the context (kept near its end) and a button
     // for each kind of work. The name of the model is not cut while anything
     // else can go.
-    readonly property int level: {
+    readonly property int fitting: {
         for (let step = 0; step < 5; ++step) {
             if (widthAt(step) <= width) {
                 return step;
             }
         }
         return 5;
+    }
+    // Taken after the layout: a step taken while it arranges changes the words
+    // of the buttons, and the layout does not place them anew.
+    property int level: 0
+    onFittingChanged: Qt.callLater(root.takeStep)
+    Component.onCompleted: takeStep()
+
+    function takeStep() {
+        level = fitting;
     }
 
     function pad(step) {
@@ -147,7 +179,17 @@ RowLayout {
         return step < 4 ? Roost.theme.spaceSmall : 0;
     }
 
+    function aliasName(alias) {
+        return alias.charAt(0).toUpperCase() + alias.slice(1);
+    }
+
     function modelText(step) {
+        if (switching.state === "pending") {
+            return "Switching to " + (switching.kind === "effort" ? effortLabel(switching.to) : aliasName(switching.to)) + "…";
+        }
+        if (switching.state === "waiting") {
+            return "Waiting in terminal";
+        }
         return step < 2 && effortName !== "" ? modelName + " · " + effortName : modelName;
     }
 
@@ -171,7 +213,9 @@ RowLayout {
             sum += iconSize + 2 * margin(step) + (step < 1 ? text(modeName) : 0) + gap(step);
         }
         if (modelName !== "") {
-            sum += (step < 4 ? iconSize : -Roost.theme.spaceSmall) + text(modelText(step)) + Roost.theme.spaceSmall + margin(step) + gap(step);
+            const icon = step < 4 ? iconSize : -Roost.theme.spaceSmall;
+            const sides = choosable ? 2 * pad(step) + iconSize + Roost.theme.spaceSmall : Roost.theme.spaceSmall + margin(step);
+            sum += icon + text(modelText(step)) + sides + gap(step);
         }
         // The work, a RowLayout with a spacer before its buttons.
         const group = words => 2 * Roost.theme.space + iconSize + text(words);
@@ -265,6 +309,9 @@ RowLayout {
         property string words: ""
         property string wordsName: ""
         property color ink: control.hovered ? Roost.theme.text : Roost.theme.textSecondary
+        // The words may be cut; a chevron says that a card of choices opens.
+        property bool cuts: false
+        property bool chevron: false
         readonly property string barKind: "card"
 
         onVisibleChanged: Qt.callLater(root.keepKeyboard)
@@ -298,10 +345,20 @@ RowLayout {
                 objectName: control.wordsName
                 visible: control.words !== ""
                 Layout.fillWidth: true
+                Layout.minimumWidth: control.cuts ? 0 : implicitWidth
                 text: control.words
                 textFormat: Text.PlainText
+                elide: control.cuts ? Text.ElideRight : Text.ElideNone
                 font: control.font
                 color: control.ink
+            }
+
+            Icon {
+                visible: control.chevron
+                size: root.iconSize
+                color: control.ink
+                // Tabler Icons: chevron-down.
+                paths: '<path d="M6 9l6 6l6 -6"/>'
             }
         }
     }
@@ -314,6 +371,8 @@ RowLayout {
         property Item first: null
         property Item opener: null
         property real room: 0
+        // The card goes up from the left edge of the bar, not the right one.
+        property bool leftSide: false
         default property alias content: body.data
         // Room for the ring of a focused button inside the clipped view.
         readonly property real ringRoom: 2 + Roost.theme.cursorRingWidth
@@ -322,19 +381,25 @@ RowLayout {
             room = root.mapToItem(null, 0, 0).y - Roost.theme.spaceSmall - Roost.theme.space;
         }
 
-        // The button that has the keyboard is not left under the edge of a card
-        // that was cut.
+        // The control that has the keyboard is not left beyond the edge of a
+        // card that was cut.
         function reveal() {
-            if (first !== null) {
-                const bottom = first.mapToItem(view.contentItem, 0, first.height).y + ringRoom;
-                view.contentY = Math.max(view.contentY, bottom - view.height);
+            let item = root.Window.activeFocusItem;
+            while (item !== null && item !== body) {
+                item = item.parent;
+            }
+            const target = item !== null ? root.Window.activeFocusItem : first;
+            if (target !== null) {
+                const top = target.mapToItem(view.contentItem, 0, 0).y - ringRoom;
+                const bottom = top + target.height + 2 * ringRoom;
+                view.contentY = Math.max(Math.min(view.contentY, top), bottom - view.height);
             }
         }
 
         parent: root
         width: Math.min(Math.round(320 * Math.max(1, Roost.theme.fontScale)), root.width)
         height: Math.min(implicitHeight, room)
-        x: root.width - width
+        x: leftSide ? 0 : root.width - width
         y: -height - Roost.theme.spaceSmall
         padding: Roost.theme.panelGap - ringRoom
         focus: true
@@ -349,7 +414,8 @@ RowLayout {
             fit();
         }
         onOpened: {
-            (first ?? view).forceActiveFocus(Qt.PopupFocusReason);
+            // The ring shows when the card was opened with the keyboard.
+            (first ?? view).forceActiveFocus(opener !== null && opener.visualFocus === true ? Qt.TabFocusReason : Qt.PopupFocusReason);
             reveal();
         }
         onClosed: {
@@ -375,6 +441,12 @@ RowLayout {
             function onHeightChanged() {
                 if (card.visible) {
                     Qt.callLater(card.fit);
+                }
+            }
+
+            function onActiveFocusItemChanged() {
+                if (card.opened) {
+                    card.reveal();
                 }
             }
         }
@@ -531,6 +603,61 @@ RowLayout {
         }
     }
 
+    // A row of the model card.
+    component Choice: RoostButton {
+        id: choice
+
+        property string label
+        property string version: ""
+        property bool chosen: false
+
+        objectName: "chatModelChoice" + label.replace("…", "")
+        Layout.fillWidth: true
+        variant: "quiet"
+        focusPolicy: Qt.TabFocus
+        text: label
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: version !== "" ? label + " " + version : label
+        Accessible.checkable: true
+        Accessible.checked: chosen
+        Keys.onUpPressed: modelPopup.step(choice, -1)
+        Keys.onDownPressed: modelPopup.step(choice, 1)
+
+        contentItem: RowLayout {
+            spacing: Roost.theme.space
+
+            Item {
+                implicitWidth: root.iconSize
+                implicitHeight: root.iconSize
+
+                Icon {
+                    visible: choice.chosen
+                    size: root.iconSize
+                    color: Roost.theme.focus
+                    // Tabler Icons: check.
+                    paths: '<path d="M5 12l5 5l10 -10"/>'
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: choice.label
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                font: choice.font
+                color: choice.enabled ? Roost.theme.text : Roost.theme.textMuted
+            }
+
+            Text {
+                visible: choice.version !== ""
+                text: choice.version
+                textFormat: Text.PlainText
+                font: metrics.font
+                color: Roost.theme.textSecondary
+            }
+        }
+    }
+
     // The mode of permissions: shown, not a button.
     RowLayout {
         id: mode
@@ -582,46 +709,39 @@ RowLayout {
         }
     }
 
-    // The model and the effort: shown, not a button.
-    RowLayout {
-        id: modelItem
+    // The model and the effort: a button where the agent can switch them, else
+    // only text.
+    BarButton {
+        id: modelButton
 
-        readonly property string text: root.modelText(root.level)
+        readonly property bool plain: !root.choosable
 
         objectName: "chatFooterModel"
         visible: root.modelName !== ""
-        spacing: Roost.theme.spaceSmall
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.maximumWidth: Math.ceil(implicitWidth)
-        Layout.leftMargin: Roost.theme.spaceSmall
-        Layout.rightMargin: root.margin(root.level)
-        Accessible.role: Accessible.StaticText
-        Accessible.name: "Model " + root.modelName + (root.effortName !== "" ? ", effort " + root.effortName : "")
-        ToolTip.visible: modelHover.hovered
-        ToolTip.delay: 600
-        ToolTip.text: Accessible.name
+        minWidth: 0
+        leftPadding: plain ? Roost.theme.spaceSmall : root.pad(root.level)
+        rightPadding: plain ? root.margin(root.level) : root.pad(root.level)
+        focusPolicy: plain ? Qt.NoFocus : Qt.TabFocus
+        down: plain ? false : pressed
+        paths: root.level >= 4 ? "" : root.switchGoes ? root.clockPaths : root.cpuPaths
+        words: root.modelText(root.level)
+        wordsName: "chatFooterModelText"
+        cuts: true
+        chevron: !plain
+        ink: !plain && hovered ? Roost.theme.text : Roost.theme.textSecondary
+        tip: Accessible.name
+        Accessible.role: plain ? Accessible.StaticText : Accessible.Button
+        Accessible.name: "Model " + root.modelName + (root.effortName !== "" ? ", effort " + root.effortName : "") + (root.switching.state === "pending" ? ", " + root.modelText(0) : root.switching.state === "waiting" ? ", waiting for an answer in the terminal" : "")
+        onClicked: if (!plain)
+            modelPopup.open()
 
-        HoverHandler {
-            id: modelHover
-        }
-
-        Icon {
-            visible: root.level < 4
-            size: root.iconSize
-            color: Roost.theme.textSecondary
-            paths: root.cpuPaths
-        }
-
-        Text {
-            objectName: "chatFooterModelText"
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            text: modelItem.text
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            font: metrics.font
-            color: Roost.theme.textSecondary
+        Binding {
+            target: modelButton.background
+            property: "visible"
+            value: !modelButton.plain
         }
     }
 
@@ -667,6 +787,216 @@ RowLayout {
         tip: "Plan usage"
         Accessible.name: root.limit !== null ? root.limit.name + " " + used + "% used" : "Plan usage"
         onClicked: usagePopup.open()
+    }
+
+    Card {
+        id: modelPopup
+
+        objectName: "chatModelPopup"
+        leftSide: true
+
+        function rows() {
+            const found = [];
+            for (let at = 0; at < modelRows.count; ++at) {
+                found.push(modelRows.itemAt(at));
+            }
+            found.push(otherRow);
+            return found;
+        }
+
+        function currentEffort() {
+            for (let at = 0; at < effortTabs.count; ++at) {
+                if (effortTabs.itemAt(at).current) {
+                    return effortTabs.itemAt(at);
+                }
+            }
+            return effortTabs.itemAt(0);
+        }
+
+        // The row of the current model, else the current level.
+        function start() {
+            if (!root.modelLocked) {
+                return rows().find(row => row.chosen) ?? rows()[0];
+            }
+            return root.effortLocked ? null : currentEffort();
+        }
+
+        // ↑ and ↓ over the rows; below the last one are the levels.
+        function step(row, by) {
+            const all = rows();
+            const next = all[all.indexOf(row) + by] ?? (by > 0 ? currentEffort() : null);
+            if (next !== null) {
+                next.forceActiveFocus(Qt.TabFocusReason);
+            }
+        }
+
+        // What had the keyboard is off now.
+        function keepFocus() {
+            const item = root.Window.activeFocusItem;
+            // Not a row or a level that is on: the card itself has it.
+            if (opened && !(item instanceof AbstractButton && item.enabled)) {
+                (start() ?? contentItem).forceActiveFocus(Qt.TabFocusReason);
+            }
+        }
+
+        function chooseModel(alias) {
+            if (alias !== root.modelAlias) {
+                root.chat.setModel(alias);
+            }
+            close();
+        }
+
+        function chooseEffort(level) {
+            if (level !== root.chat.effort) {
+                root.chat.setEffort(level);
+            }
+            close();
+        }
+
+        onAboutToShow: first = start()
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 0
+
+            Note {
+                objectName: "chatModelBusy"
+                visible: root.working && !root.effortLocked
+                text: "The model can change when Claude is done."
+                Layout.bottomMargin: Roost.theme.spaceSmall
+            }
+
+            Note {
+                visible: root.dialogOpen && !root.switchGoes
+                text: "Answer the dialog first."
+                Layout.bottomMargin: Roost.theme.spaceSmall
+            }
+
+            Repeater {
+                id: modelRows
+
+                model: root.models
+
+                Choice {
+                    required property string modelData
+
+                    label: root.aliasName(modelData)
+                    chosen: modelData === root.modelAlias
+                    version: chosen ? root.modelName.slice(root.modelAlias.length + 1) : ""
+                    enabled: !root.modelLocked
+                    onClicked: modelPopup.chooseModel(modelData)
+                }
+            }
+
+            Choice {
+                id: otherRow
+
+                label: "Other…"
+                enabled: !root.modelLocked
+                onClicked: {
+                    // The input takes the keyboard, not the button of the card.
+                    modelPopup.opener = null;
+                    modelPopup.close();
+                    root.otherModelRequested();
+                }
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: root.efforts.length > 0
+            spacing: Roost.theme.spaceSmall
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Roost.theme.line
+            }
+
+            Note {
+                text: "Effort"
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: effortFlow.implicitHeight + 2 * Roost.theme.spaceSmall
+                radius: Roost.theme.radiusControl
+                color: Roost.theme.canvas
+
+                // Room for the ring of a focused level.
+                Flow {
+                    id: effortFlow
+
+                    x: Roost.theme.spaceSmall
+                    y: Roost.theme.spaceSmall
+                    width: parent.width - 2 * Roost.theme.spaceSmall
+                    spacing: Roost.theme.spaceSmall
+
+                    Repeater {
+                        id: effortTabs
+
+                        model: root.efforts
+
+                        RoostTab {
+                            id: level
+
+                            required property string modelData
+                            required property int index
+
+                            function go(by) {
+                                const next = effortTabs.itemAt(index + by);
+                                if (next !== null) {
+                                    next.forceActiveFocus(Qt.TabFocusReason);
+                                }
+                            }
+
+                            objectName: "chatEffort_" + modelData
+                            label: root.effortLabel(modelData)
+                            current: root.chat !== null && root.chat.effort === modelData
+                            enabled: !root.effortLocked
+                            focusPolicy: Qt.TabFocus
+                            // The six of them in a row of the card.
+                            horizontalPadding: Roost.theme.spaceSmall
+                            Accessible.role: Accessible.RadioButton
+                            Accessible.checkable: true
+                            Accessible.checked: current
+                            onClicked: modelPopup.chooseEffort(modelData)
+                            Keys.onReturnPressed: click()
+                            Keys.onEnterPressed: click()
+                            Keys.onLeftPressed: go(-1)
+                            Keys.onRightPressed: go(1)
+                            Keys.onUpPressed: if (!root.modelLocked)
+                                otherRow.forceActiveFocus(Qt.TabFocusReason)
+                            // Nothing below: the card is not scrolled away.
+                            Keys.onDownPressed: event => event.accepted = true
+                        }
+                    }
+                }
+            }
+        }
+
+        Note {
+            objectName: "chatModelWaiting"
+            visible: root.switching.state === "waiting"
+            color: Roost.theme.attention
+            text: root.switching.text || "A question is waiting in the terminal"
+        }
+
+        RoostButton {
+            objectName: "chatModelAnswer"
+            visible: root.switching.state === "waiting"
+            text: "Answer in terminal"
+            onClicked: {
+                modelPopup.opener = null;
+                modelPopup.close();
+                root.terminalRequested();
+            }
+        }
+
+        Note {
+            objectName: "chatModelNote"
+            text: (root.working ? "Effort changes from your next message. " : "") + "New sessions will use your choice too, except Max. After a model change the next reply re-reads the whole conversation."
+        }
     }
 
     Card {

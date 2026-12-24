@@ -173,6 +173,11 @@ qint64 ContextWindowTokens(const QString& modelId, bool seenOver200k);
 // name.
 QString DisplayName(const QString& id);
 
+// The effort levels of `/effort` that the model of this DisplayName() takes,
+// empty for one with no effort (https://code.claude.com/docs/en/model-config,
+// "Effort levels by model").
+QStringList EffortLevels(const QString& modelName);
+
 // The status line of one chat. It runs the command when the session has a new
 // assistant message, `/compact` ended, the mode or the width changed, the
 // setting changed (at once, no debounce) and every `refreshInterval`; a new
