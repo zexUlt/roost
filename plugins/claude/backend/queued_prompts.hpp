@@ -43,6 +43,24 @@ struct CommandReply {
     QString Value;
 };
 
+// A row of the table of `/context`, both cells as Claude Code wrote them.
+struct ContextCategory {
+    QString Name;
+    QString Tokens;
+};
+
+// The Markdown that `/context` writes for the model, typed in the terminal or
+// sent by the chat. `Count` grows with each one.
+struct ContextReply {
+    qint64 Count = 0;
+    // The last one has no table that is known.
+    bool Failed = false;
+    // What the context is made of, by the last one that was read; none after a
+    // `compact_boundary`. `At`: the time of its record, epoch seconds, or 0.
+    std::vector<ContextCategory> Rows;
+    qint64 At = 0;
+};
+
 class QueuedPrompts {
 public:
     // Reads what was added to the file since the last call, up to its last
@@ -82,6 +100,7 @@ public:
     const QString& Effort() const { return Effort_; }
     const CommandReply& ModelReply() const { return ModelReply_; }
     const CommandReply& EffortReply() const { return EffortReply_; }
+    const ContextReply& Categories() const { return Categories_; }
     // The display name of the model that `/model` set, until a message of the
     // assistant; the record has no id of the model.
     const QString& SwitchedModel() const { return SwitchedModel_; }
@@ -112,6 +131,7 @@ private:
     void FeedQueueOperation(QByteArrayView line);
     void FeedSkillListing(QByteArrayView line);
     void FeedCommandReply(QByteArrayView line);
+    void FeedContextUsage(QByteArrayView line);
     void FeedUserSource(QByteArrayView line);
     // Takes the waiting prompt with this text, else the oldest.
     void DropWaiting(const QString& text, bool anyIfNone);
@@ -127,6 +147,7 @@ private:
     QString Effort_;
     CommandReply ModelReply_;
     CommandReply EffortReply_;
+    ContextReply Categories_;
     // The record of the last `/model` or `/effort` that has no output yet.
     QString CommandUuid_;
     bool CommandIsEffort_ = false;

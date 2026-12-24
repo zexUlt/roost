@@ -389,6 +389,7 @@ FocusScope {
         openError = "";
         noChat = false;
         actionError = "";
+        categoriesRefusal = "";
         following = true;
         readSettings();
         model.historyRequested.connect(before => requestHistory(model, ref, before));
@@ -398,6 +399,7 @@ FocusScope {
         model.effortRequested.connect(value => requestSwitch(model, ref, "setEffort", {
                 "effort": value
             }));
+        model.contextRequested.connect(() => requestContext(model, ref));
         lastSwitch = {};
         const prefix = ref.agent + ".chat.";
         try {
@@ -495,6 +497,37 @@ FocusScope {
                 // `unconfirmed`: the command may have gone, as a message of send.
                 const prefix = verb === "setModel" ? "Model not changed: " : "Effort not changed: ";
                 actionError = (error.data && error.data.unconfirmed === true ? "" : prefix) + errorText(error);
+            }
+        });
+    }
+
+    // Said in the context card, which stays open over the input.
+    property string categoriesRefusal: ""
+    onCategoriesRefusalChanged: if (categoriesRefusal !== "")
+        Accessible.announce(categoriesRefusal, Accessible.Assertive)
+
+    // An answer or its failure is newer than the refusal before it.
+    readonly property string categoriesAnswer: chat === null ? "" : (chat.categories.state === "failed") + " " + chat.categories.count
+    onCategoriesAnswerChanged: categoriesRefusal = ""
+
+    function requestContext(model, ref) {
+        actionError = "";
+        categoriesRefusal = "";
+        const before = categoriesAnswer;
+        Roost.commands.run(ref.agent + ".chat.readContext", {
+            "session": ref.id
+        }, error => {
+            if (chat === model && error) {
+                const unconfirmed = error.data && error.data.unconfirmed === true;
+                if (unconfirmed && categoriesAnswer !== before) {
+                    return;
+                }
+                const text = (unconfirmed ? "" : "Categories not read: ") + errorText(error);
+                if (bar.contextShown) {
+                    categoriesRefusal = text;
+                } else {
+                    actionError = text;
+                }
             }
         });
     }
@@ -3163,6 +3196,7 @@ FocusScope {
             id: bar
 
             chat: root.chat
+            categoriesRefusal: root.categoriesRefusal
             visible: root.chat !== null && root.feedShown && shownAny
             Layout.fillWidth: true
             Layout.minimumWidth: 0

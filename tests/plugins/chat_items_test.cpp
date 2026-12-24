@@ -1288,6 +1288,94 @@ private slots:
         QVERIFY(scanner.TakeWarnings().isEmpty());
     }
 
+    // `/context` leaves records that are no message: the adapter gives
+    // nothing for them, and the scan reads the table of the Markdown one.
+    void TheRecordsOfContextAreNoMessage() {
+        const ChatList list = Parsed("context_real");
+        QCOMPARE(list.Items().size(), 3U);
+        for (const QJsonObject& item : list.Items()) {
+            QVERIFY(!QJsonDocument(item).toJson().contains("Context Usage"));
+        }
+        QueuedPrompts scanner;
+        scanner.Scan(Fixture("claude_acp/context_real.jsonl"));
+        QVERIFY(scanner.Prompts().empty());
+        QVERIFY(scanner.Waiting().isEmpty());
+        QCOMPARE(scanner.Received(), 0);
+        QCOMPARE(scanner.Categories().Count, 1);
+    }
+
+    void TheTableOfContextIsRead_data() {
+        QTest::addColumn<QByteArray>("from");
+        QTest::addColumn<QByteArray>("to");
+        QTest::addColumn<QString>("rows");
+        const QString all =
+            "System prompt=2.7k, System tools=7k, MCP server "
+            "instructions=239, Memory files=14.4k, Skills=6.7k, "
+            "Messages=52.7k";
+        const QByteArray window = "83.7k / 200k (42%)";
+        QTest::newRow("200k") << window << window << all;
+        QTest::newRow("400k")
+            << window << QByteArray("44.8k / 400k (11%)") << all;
+        QTest::newRow("1m") << window << QByteArray("188.4k / 1m (19%)") << all;
+        QTest::newRow("a category that is not known")
+            << QByteArray("| Skills |") << QByteArray("| Something new |")
+            << QString(all).replace("Skills", "Something new");
+        QTest::newRow("another header") << QByteArray("| Category |")
+                                        << QByteArray("| Kind |") << QString();
+        QTest::newRow("another column")
+            << QByteArray("| Percentage |") << QByteArray("| Share | Of |")
+            << QString();
+        QTest::newRow("another table first")
+            << QByteArray("### Estimated")
+            << QByteArray(
+                   "### Estimated\\n\\nnone\\n\\n"
+                   "| Server | Tokens |\\n###")
+            << all;
+        QTest::newRow("no table")
+            << QByteArray("| Category | Tokens | Percentage |")
+            << QByteArray("none") << QString();
+    }
+    void TheTableOfContextIsRead() {
+        QFETCH(QByteArray, from);
+        QFETCH(QByteArray, to);
+        QFETCH(QString, rows);
+        QByteArray records = ReadFile(Fixture("claude_acp/context_real.jsonl"));
+        QVERIFY(records.contains(from));
+        records.replace(from, to);
+        QueuedPrompts scanner;
+        for (const QByteArray& line : records.split('\n')) {
+            scanner.Feed(line);
+        }
+        QCOMPARE(scanner.Categories().Count, 1);
+        QCOMPARE(scanner.Categories().Failed, rows.isEmpty());
+        QStringList read;
+        for (const auto& row : scanner.Categories().Rows) {
+            read.append(row.Name + '=' + row.Tokens);
+        }
+        QCOMPARE(read.join(", "), rows);
+        QCOMPARE(scanner.Categories().At > 0, !rows.isEmpty());
+    }
+
+    // A compaction takes the rows; a file that has the heading in the result
+    // of a tool (written by hand) is not an answer.
+    void ACompactionTakesTheCategories() {
+        QueuedPrompts scanner;
+        for (const QByteArray& line :
+             ReadFile(Fixture("claude_acp/context_real.jsonl")).split('\n')) {
+            scanner.Feed(line);
+        }
+        QVERIFY(!scanner.Categories().Rows.empty());
+        scanner.Feed(
+            R"({"type":"system","subtype":"compact_boundary","uuid":"c"})");
+        QVERIFY(scanner.Categories().Rows.empty());
+        QCOMPARE(scanner.Categories().At, 0);
+        QCOMPARE(scanner.Categories().Count, 1);
+        scanner.Feed(R"({"type":"user","message":{"role":"user","content":[)"
+                     R"({"type":"tool_result","tool_use_id":"t",)"
+                     R"("content":"## Context Usage"}]}})");
+        QCOMPARE(scanner.Categories().Count, 1);
+    }
+
     // Every record type and attachment type of a real session is known.
     void TheKindsOfARealSessionAreNotWarnedAbout() {
         for (const QString& name :

@@ -85,6 +85,10 @@ class ChatModel : public QAbstractListModel {
     // {kind: model|effort, to, state: pending|waiting|failed, text?}; empty
     // when there is none.
     Q_PROPERTY(QVariantMap switching READ switching NOTIFY statusChanged)
+    // What the context is made of, from `status`: {state: idle|pending|failed,
+    // rows?: [{name, tokens}], at?, count?}; empty for an agent that cannot
+    // tell.
+    Q_PROPERTY(QVariantMap categories READ categories NOTIFY statusChanged)
     // The card of the dialog that waits for the person, {} when none.
     Q_PROPERTY(QVariantMap dialog READ dialog NOTIFY statusChanged)
     // The status line of Claude Code from `status`: {rows, padding}, rows of
@@ -128,6 +132,7 @@ public:
     QVariantList work() const { return Work_; }
     QVariantList queued() const { return Queued_; }
     QVariantMap switching() const { return Switching_; }
+    QVariantMap categories() const { return Categories_; }
     QVariantMap dialog() const { return Dialog_; }
     QVariantMap statusLine() const { return StatusLine_; }
     QString runtimeState() const { return RuntimeState_; }
@@ -166,6 +171,8 @@ public:
     // modelRequested() or effortRequested(). The answer comes as `switching`.
     Q_INVOKABLE void setModel(const QString& model);
     Q_INVOKABLE void setEffort(const QString& effort);
+    // Emits contextRequested(); the answer comes as `categories`.
+    Q_INVOKABLE void readContext();
 
     // Asks for the page before the first item: emits historyRequested(before)
     // for the panel to run `history {before}`. False, and nothing emitted, when
@@ -199,6 +206,7 @@ signals:
     // The panel runs `setModel {model}` and `setEffort {effort}`.
     void modelRequested(const QString& model);
     void effortRequested(const QString& effort);
+    void contextRequested();
 
 private:
     using Items = std::vector<QVariantMap>;
@@ -241,6 +249,7 @@ private:
     QVariantList Queued_;
     QVariantMap Dialog_;
     QVariantMap Switching_;
+    QVariantMap Categories_;
     QVariantMap StatusLine_;
     QString RuntimeState_;
     QString RuntimeProblem_;

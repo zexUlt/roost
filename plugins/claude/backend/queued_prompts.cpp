@@ -2,6 +2,7 @@
 
 #include <sys/stat.h>
 
+#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -102,6 +103,9 @@ qint64 NumberAfter(QByteArrayView text, QByteArrayView marker,
     return ok ? value : fallback;
 }
 
+// The table of `/context` has about ten short rows.
+constexpr std::size_t MAX_CATEGORIES = 32;
+constexpr qsizetype MAX_CATEGORY_TEXT = 64;
 // Of the output of a command that changed nothing, as much as the chat shows.
 constexpr qsizetype MAX_REPLY_TEXT = 200;
 
@@ -116,6 +120,7 @@ void QueuedPrompts::Reset() {
     Effort_.clear();
     ModelReply_ = {};
     EffortReply_ = {};
+    Categories_ = {};
     CommandUuid_.clear();
     SwitchedModel_.clear();
     Usage_.reset();
@@ -395,6 +400,56 @@ void QueuedPrompts::FeedCommandReply(QByteArrayView line) {
     }
 }
 
+// The first `| Category | Tokens | Percentage |` table of the record. What is
+// not in the context is left out: the tools that are loaded on demand
+// (`(deferred)`), the free space and the buffer of the compaction.
+void QueuedPrompts::FeedContextUsage(QByteArrayView line) {
+    const QJsonObject record =
+        QJsonDocument::fromJson(line.toByteArray()).object();
+    const QString content = record.value(Key("message"))
+                                .toObject()
+                                .value(Key("content"))
+                                .toString();
+    if (record.value(Key("type")).toString() != QStringLiteral("user") ||
+        !record.value(Key("isMeta")).toBool() ||
+        record.value(Key("isSidechain")).toBool() ||
+        !content.startsWith(QStringLiteral("## Context Usage"))) {
+        return;
+    }
+    ++Categories_.Count;
+    std::vector<ContextCategory> rows;
+    bool inTable = false;
+    for (const QString& text : content.split(u'\n')) {
+        const QStringList cells = text.split(u'|');
+        const bool row = text.startsWith(u'|') && cells.size() == 5;
+        if (!inTable) {
+            inTable = row && cells[1].trimmed() == Key("Category") &&
+                      cells[2].trimmed() == Key("Tokens") &&
+                      cells[3].trimmed() == Key("Percentage");
+            continue;
+        }
+        if (!row || rows.size() >= MAX_CATEGORIES) {
+            break;
+        }
+        const QString name = cells[1].trimmed();
+        const QString tokens = cells[2].trimmed();
+        if (name.startsWith(u'-') || name.isEmpty() || tokens.isEmpty() ||
+            name.endsWith(QStringLiteral("(deferred)")) ||
+            name == Key("Free space") || name == Key("Autocompact buffer")) {
+            continue;
+        }
+        rows.push_back({.Name = name.left(MAX_CATEGORY_TEXT),
+                        .Tokens = tokens.left(MAX_CATEGORY_TEXT)});
+    }
+    Categories_.Failed = rows.empty();
+    if (!Categories_.Failed) {
+        Categories_.Rows = std::move(rows);
+        const QDateTime at = QDateTime::fromString(
+            record.value(Key("timestamp")).toString(), Qt::ISODateWithMs);
+        Categories_.At = at.isValid() ? at.toSecsSinceEpoch() : 0;
+    }
+}
+
 void QueuedPrompts::Feed(QByteArrayView line) {
     NoteKinds(line);
     Work_.Feed(line);
@@ -477,7 +532,13 @@ void QueuedPrompts::Feed(QByteArrayView line) {
         (!CommandUuid_.isEmpty() && line.contains("<local-command-stdout>"))) {
         FeedCommandReply(line);
     }
+    // With bare quotes: not in a string of a tool result.
+    if (line.contains("\"content\":\"## Context Usage")) {
+        FeedContextUsage(line);
+    }
     if (line.contains("\"subtype\":\"compact_boundary\"")) {
+        Categories_.Rows.clear();
+        Categories_.At = 0;
         ++Compactions_;
         Compacted_ = true;
     }

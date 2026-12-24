@@ -48,8 +48,23 @@ RowLayout {
     readonly property bool choosable: models.length > 0
     readonly property var switching: chat !== null ? chat.switching : ({})
     property bool dialogOpen: false
+    // What the context is made of; an agent that cannot tell has no `state`.
+    readonly property var categories: chat !== null ? chat.categories : ({})
+    readonly property bool categoriesKnown: categories.state !== undefined
+    readonly property var categoryRows: categories.rows ?? []
+    readonly property bool readingCategories: categories.state === "pending"
+    // Why the categories cannot be read now; empty when they can.
+    readonly property string categoriesLock: working ? "Claude is working. Read the categories when it is done." : dialogOpen ? "Answer the dialog first." : switchGoes ? "Wait for the change of the model to finish." : ""
+    readonly property string categoriesError: "Could not read the categories. Open the terminal to see /context."
+    // Why the command that reads them was refused; set by the panel.
+    property string categoriesRefusal: ""
+    readonly property bool contextShown: contextPopup.visible
+    // The chat whose read was seen to go: only its end is said.
+    property var readingOf: null
+    // The number of the last answer when that read began.
+    property var readingCount
     readonly property bool switchGoes: switching.state === "pending" || switching.state === "waiting"
-    readonly property bool effortLocked: switchGoes || dialogOpen
+    readonly property bool effortLocked: switchGoes || dialogOpen || readingCategories
     // The backend refuses a model to a session that works.
     readonly property bool working: chat !== null && chat.state === "working"
     readonly property bool modelLocked: effortLocked || working
@@ -86,6 +101,22 @@ RowLayout {
     onSwitchingChanged: Qt.callLater(modelPopup.keepFocus)
     onContextChanged: if (context === null)
         contextPopup.close()
+    onCategoriesLockChanged: Qt.callLater(contextPopup.keepFocus)
+    onCategoriesKnownChanged: Qt.callLater(contextPopup.keepFocus)
+    onCategoriesChanged: {
+        if (readingOf === chat && categories.state === "failed") {
+            Accessible.announce(categoriesError, Accessible.Assertive);
+        } else if (readingOf === chat && categories.state === "idle" && categories.count !== undefined && categories.count !== readingCount) {
+            // Idle with no new answer is a read that was dropped.
+            Accessible.announce("Categories updated");
+        }
+        // The answer may be counted before the read ends.
+        if (readingOf !== chat) {
+            readingCount = categories.count;
+        }
+        // Not readingCategories: its binding may not have run yet.
+        readingOf = categories.state === "pending" ? chat : null;
+    }
     onLimitChanged: if (limit === null)
         usagePopup.close()
 
@@ -275,6 +306,12 @@ RowLayout {
         return sum;
     }
 
+    // The time of `seconds` of the epoch, with the date when it is not today's.
+    function timeOf(seconds) {
+        const when = new Date(seconds * 1000);
+        return Qt.formatDateTime(when, when.toDateString() === new Date(nowMs).toDateString() ? "HH:mm" : "d MMM HH:mm");
+    }
+
     readonly property real iconSize: Math.round(14 * Roost.theme.fontScale)
 
     FontMetrics {
@@ -286,7 +323,7 @@ RowLayout {
     Timer {
         interval: 10000
         repeat: true
-        running: usagePopup.visible
+        running: usagePopup.visible || contextPopup.visible
         onTriggered: root.nowMs = root.clock()
     }
 
@@ -852,10 +889,13 @@ RowLayout {
         }
 
         // The answer to a question of the switch, else the row of the current
-        // model, else the current level.
+        // model, else the current level; the level first after `/effort`.
         function start() {
             if (root.switching.state === "waiting") {
                 return answerButton;
+            }
+            if (toEffort && !root.effortLocked) {
+                return currentEffort();
             }
             if (!root.modelLocked) {
                 return rows().find(row => row.chosen) ?? rows()[0];
@@ -893,7 +933,7 @@ RowLayout {
             close();
         }
 
-        onAboutToShow: first = toEffort && !root.effortLocked ? currentEffort() : start()
+        onAboutToShow: first = start()
         onClosed: toEffort = false
 
         ColumnLayout {
@@ -904,6 +944,13 @@ RowLayout {
                 objectName: "chatModelBusy"
                 visible: root.working && !root.effortLocked
                 text: "The model can change when Claude is done."
+                Layout.bottomMargin: Roost.theme.spaceSmall
+            }
+
+            Note {
+                objectName: "chatModelReading"
+                visible: root.readingCategories && !root.dialogOpen
+                text: "Wait for the categories to be read."
                 Layout.bottomMargin: Roost.theme.spaceSmall
             }
 
@@ -1044,6 +1091,14 @@ RowLayout {
         objectName: "chatContextPopup"
         first: compactButton
 
+        // The button that had the keyboard is off or gone.
+        function keepFocus() {
+            const item = root.Window.activeFocusItem;
+            if (opened && !(item instanceof T.AbstractButton && item.enabled && item.visible)) {
+                compactButton.forceActiveFocus(Qt.TabFocusReason);
+            }
+        }
+
         Title {
             text: "Context"
         }
@@ -1069,16 +1124,87 @@ RowLayout {
             }
         }
 
-        RoostButton {
-            id: compactButton
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: root.categoriesKnown && root.categoryRows.length > 0
+            spacing: Roost.theme.spaceSmall
 
-            objectName: "chatContextCompact"
-            text: "Compact…"
-            onClicked: {
-                // The input takes the keyboard, not the button of the card.
-                contextPopup.opener = null;
-                contextPopup.close();
-                root.compactRequested();
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Roost.theme.line
+            }
+
+            Note {
+                objectName: "chatContextEstimated"
+                text: "By category" + (root.categories.at > 0 ? ", estimated at " + root.timeOf(root.categories.at) : "")
+            }
+
+            Repeater {
+                model: root.categoryRows
+
+                Fact {
+                    required property var modelData
+
+                    name: modelData.name
+                    value: modelData.tokens
+                }
+            }
+        }
+
+        Note {
+            objectName: "chatContextCategoriesError"
+            visible: root.categories.state === "failed" && root.categoriesRefusal === ""
+            color: Roost.theme.error
+            // No line break after the slash of the command.
+            text: root.categoriesError.replace("/", "/\u2060")
+        }
+
+        Note {
+            objectName: "chatContextCategoriesRefusal"
+            visible: root.categoriesRefusal !== ""
+            color: Roost.theme.error
+            text: root.categoriesRefusal
+        }
+
+        Note {
+            objectName: "chatContextCategoriesNote"
+            visible: root.categoriesKnown && !root.readingCategories
+            text: root.categoriesLock !== "" ? root.categoriesLock : "Claude gets the answer of /\u2060context with your next message, about 1k tokens."
+        }
+
+        // Wraps in a narrow card.
+        Flow {
+            Layout.fillWidth: true
+            spacing: Roost.theme.space
+            // The buttons stay at the same place in the row, so it is the row
+            // that says where they are now: the list above it came, or the
+            // layout placed it.
+            onYChanged: contextPopup.reveal()
+
+            RoostButton {
+                id: categoriesButton
+
+                objectName: "chatContextCategories"
+                visible: root.categoriesKnown
+                // On while it reads, so that it keeps the keyboard.
+                enabled: root.readingCategories || root.categoriesLock === ""
+                text: root.readingCategories ? "Reading Categories…" : root.categoryRows.length > 0 ? "Update Categories" : "Show Categories"
+                onClicked: if (!root.readingCategories)
+                    root.chat.readContext()
+            }
+
+            RoostButton {
+                id: compactButton
+
+                objectName: "chatContextCompact"
+                text: "Compact…"
+                onClicked: {
+                    // The input takes the keyboard, not the button of the card.
+                    contextPopup.opener = null;
+                    contextPopup.close();
+                    root.compactRequested();
+                }
             }
         }
     }

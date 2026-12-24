@@ -20,6 +20,7 @@
       { "id": "claude.chat.send", "title": "Send a prompt to a Claude session from its chat", "internal": true },
       { "id": "claude.chat.setModel", "title": "Change the model of a Claude session from its chat", "internal": true },
       { "id": "claude.chat.setEffort", "title": "Change the effort of a Claude session from its chat", "internal": true },
+      { "id": "claude.chat.readContext", "title": "Read what the context of a Claude session is made of", "internal": true },
       { "id": "claude.chat.interrupt", "title": "Interrupt a Claude session from its chat", "internal": true },
       { "id": "claude.chat.dialog", "title": "A dialog of a Claude session, from the hook of the roost plugin", "internal": true },
       { "id": "claude.chat.window", "title": "The context window of a Claude session, from the Stop hook of the roost plugin", "internal": true },

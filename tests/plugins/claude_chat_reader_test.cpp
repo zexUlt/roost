@@ -2497,9 +2497,11 @@ private slots:
             Backend_.Send("claude.chat.setModel",
                           QJsonObject{{"session", "s1"}, {"model", "sonnet"}});
         QTRY_COMPARE_WITH_TIMEOUT(Backend_.Sends.size(), 1, TIMEOUT_MS);
+        // A listing goes and is held, and so is any other.
+        WriteFile(Path("agents.hold.once"), "");
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(Path("agents.held")),
+                                 TIMEOUT_MS);
         WriteFile(Path("agents.hold"), "");
-        const qsizetype runs = AgentsRuns();
-        QTRY_VERIFY_WITH_TIMEOUT(AgentsRuns() > runs, TIMEOUT_MS);
         AppendTo(Transcript(Dir_->path(), SID1), SetModel());
         Backend_.HoldSends = false;
         Backend_.Answer(Backend_.HeldSends.takeFirst(), QJsonValue());
@@ -2507,6 +2509,7 @@ private slots:
                                   "Sonnet 5.6", TIMEOUT_MS);
         QVERIFY(Switching().isEmpty());
         QVERIFY(QFile::remove(Path("agents.hold")));
+        QVERIFY(QFile::remove(Path("agents.held")));
         QVERIFY(Backend_.Await(id).contains("result"));
     }
 
@@ -2753,6 +2756,122 @@ private slots:
         QCOMPARE(Backend_.Sends.size(), 1);
     }
 
+    // The three records of `/context`, from the fixture of the real adapter.
+    static QByteArray ContextRecords() {
+        QFile fixture(QStringLiteral(FIXTURES_DIR) +
+                      "/claude_acp/context_real.jsonl");
+        if (!fixture.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        QByteArray records;
+        const QList<QByteArray> lines = fixture.readAll().split('\n');
+        for (qsizetype at = 2; at < 5 && at < lines.size(); ++at) {
+            records += lines[at] + '\n';
+        }
+        return records;
+    }
+    // The `categories` of the last status of s1.
+    QJsonObject Categories() const {
+        return LastStatusValue("categories").toObject();
+    }
+    QJsonObject ReadContext() {
+        return Backend_.Run("claude.chat.readContext", Backend::Session("s1"));
+    }
+    static QJsonObject StateOnly(const char* state) {
+        return {{"state", state}};
+    }
+
+    void TheCategoriesAreReadOnlyWhenAsked() {
+        QVERIFY(OpenIdle());
+        QVERIFY(Listings());
+        // The listings are the barrier: nothing was typed by itself.
+        QVERIFY(Backend_.Sends.isEmpty());
+        const QJsonObject read = ReadContext();
+        QVERIFY2(read.contains("result"),
+                 QJsonDocument(read).toJson().constData());
+        QCOMPARE(Backend_.Sends.size(), 1);
+        QCOMPARE(Backend_.Sends.at(0),
+                 (QJsonObject{{"agent", "claude"},
+                              {"session", "s1"},
+                              {"paste", "/context"},
+                              {"keys", QJsonArray{"Enter"}}}));
+        QTRY_COMPARE_WITH_TIMEOUT(Categories(), StateOnly("pending"),
+                                  TIMEOUT_MS);
+        QVERIFY(Switching().isEmpty());
+        // A second one while the first waits is refused.
+        QVERIFY(ReadContext().contains("error"));
+        AppendTo(Transcript(Dir_->path(), SID1), ContextRecords());
+        QTRY_COMPARE_WITH_TIMEOUT(Categories().value("state").toString(),
+                                  "idle", TIMEOUT_MS);
+        const QJsonArray rows = Categories().value("rows").toArray();
+        QCOMPARE(rows.size(), 6);
+        QCOMPARE(rows.first().toObject(),
+                 (QJsonObject{{"name", "System prompt"}, {"tokens", "2.7k"}}));
+        QVERIFY(Categories().value("at").toInteger() > 0);
+        QCOMPARE(Categories().value("count").toInt(), 1);
+        QVERIFY(!LastStatusValue("queued").isArray());
+        QCOMPARE(Backend_.Sends.size(), 1);
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 R"({"type":"system","subtype":"compact_boundary"})"
+                 "\n");
+        QTRY_COMPARE_WITH_TIMEOUT(Categories(), StateOnly("idle"), TIMEOUT_MS);
+    }
+
+    // Typed in the terminal by the person: the same records, and no send.
+    void TheCategoriesOfATypedContextShow() {
+        QVERIFY(OpenIdle());
+        AppendTo(Transcript(Dir_->path(), SID1), ContextRecords());
+        QTRY_COMPARE_WITH_TIMEOUT(Categories().value("rows").toArray().size(),
+                                  6, TIMEOUT_MS);
+        QCOMPARE(Categories().value("state").toString(), "idle");
+        QVERIFY(Backend_.Sends.isEmpty());
+        // The same records once more: only the number tells the answers apart.
+        const QJsonObject first = Categories();
+        AppendTo(Transcript(Dir_->path(), SID1), ContextRecords());
+        QTRY_COMPARE_WITH_TIMEOUT(Categories().value("count").toInt(), 2,
+                                  TIMEOUT_MS);
+        QCOMPARE(Categories().value("rows"), first.value("rows"));
+        QCOMPARE(Categories().value("at"), first.value("at"));
+    }
+
+    void TheCategoriesAreNotReadWhileTheSessionWorksOrAsks_data() {
+        QTest::addColumn<QString>("waitingFor");
+        QTest::newRow("working") << QString();
+        QTest::newRow("dialog") << "dialog open";
+        QTest::newRow("permission") << "permission prompt";
+    }
+    void TheCategoriesAreNotReadWhileTheSessionWorksOrAsks() {
+        QFETCH(QString, waitingFor);
+        QVERIFY(OpenIdle());
+        Agents({waitingFor.isEmpty()
+                    ? Entry("s1", "working", SID1, "/work/p1", {}, "busy")
+                    : Waiting(waitingFor)});
+        const QJsonObject refused = ReadContext();
+        QVERIFY2(refused.contains("error"),
+                 QJsonDocument(refused).toJson().constData());
+        QVERIFY(Backend_.Sends.isEmpty());
+    }
+
+    void AContextWithNoTableFails() {
+        QVERIFY(OpenIdle());
+        QVERIFY(ReadContext().contains("result"));
+        AppendTo(Transcript(Dir_->path(), SID1),
+                 ContextRecords().replace("| Category |", "| Kind |"));
+        QTRY_COMPARE_WITH_TIMEOUT(Categories(), StateOnly("failed"),
+                                  TIMEOUT_MS);
+        // One that is read later takes the failure away.
+        AppendTo(Transcript(Dir_->path(), SID1), ContextRecords());
+        QTRY_COMPARE_WITH_TIMEOUT(Categories().value("state").toString(),
+                                  "idle", TIMEOUT_MS);
+    }
+
+    void AContextWithNoAnswerFailsAtTheLimit() {
+        QVERIFY(OpenIdle({"--switch-limit-ms", "1"}));
+        QVERIFY(ReadContext().contains("result"));
+        QTRY_COMPARE_WITH_TIMEOUT(Categories(), StateOnly("failed"),
+                                  TIMEOUT_MS);
+    }
+
     void AValueThatIsNotOneIsRefused() {
         QVERIFY(OpenIdle());
         const QList<QPair<QString, QJsonValue>> bad{
@@ -2938,10 +3057,13 @@ private slots:
             QCOMPARE(error.value("data").toObject(),
                      (QJsonObject{{"unconfirmed", true}}));
         }
-        // One listing before the write, one after it. While a late record is
-        // awaited, the change of the transcript brings more.
+        // One listing before the write, one after it, and at most one for the
+        // change of the transcript, which may come before the answer. While a
+        // late record is awaited, there are more.
         if (!late) {
-            QCOMPARE(AgentsRuns(), runs + 2);
+            const qsizetype listings = AgentsRuns() - runs;
+            QVERIFY2(listings == 2 || listings == 3,
+                     qPrintable(QString::number(listings)));
         }
     }
 

@@ -276,9 +276,10 @@ constexpr QUtf8StringView SWITCH_QUESTION{"❯ 1. Yes, switch to"};
 }  // namespace
 
 struct ChatSessions::Chat {
-    // A `/model` or `/effort` of the chat that Claude Code has not answered.
+    // A `/model`, `/effort` or `/context` of the chat that Claude Code has
+    // not answered.
     struct Switching {
-        bool Effort = false;
+        EChange Kind = EChange::Model;
         QString To;
         // pending, waiting (for the person, in the terminal) or failed.
         QString State;
@@ -648,9 +649,28 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
         !levels.isEmpty()) {
         status.insert(Key("efforts"), QJsonArray::fromStringList(levels));
     }
-    if (chat.Change) {
+    // What the context is made of, and how a read of it goes; a window offers
+    // the read where `categories` is there.
+    const bool reading = chat.Change && chat.Change->Kind == EChange::Context;
+    QJsonObject categories{
+        {Key("state"), reading ? chat.Change->State : Key("idle")}};
+    if (const ContextReply& last = chat.Queued.Categories();
+        !last.Rows.empty()) {
+        QJsonArray rows;
+        for (const ContextCategory& row : last.Rows) {
+            rows.append(QJsonObject{{Key("name"), row.Name},
+                                    {Key("tokens"), row.Tokens}});
+        }
+        categories.insert(Key("rows"), rows);
+        categories.insert(Key("at"), last.At);
+        // Tells a new answer from the last one, also with the same numbers.
+        categories.insert(Key("count"), last.Count);
+    }
+    status.insert(Key("categories"), categories);
+    if (chat.Change && !reading) {
         QJsonObject change{
-            {Key("kind"), chat.Change->Effort ? Key("effort") : Key("model")},
+            {Key("kind"), chat.Change->Kind == EChange::Effort ? Key("effort")
+                                                               : Key("model")},
             {Key("to"), chat.Change->To},
             {Key("state"), chat.Change->State}};
         if (!chat.Change->Text.isEmpty()) {
@@ -1945,7 +1965,7 @@ void ChatSessions::SetModel(const QString& id, const QJsonValue& model,
             "control characters")));
         return;
     }
-    Switch(id, false, name, std::move(reply));
+    Switch(id, EChange::Model, name, std::move(reply));
 }
 
 void ChatSessions::SetEffort(const QString& id, const QJsonValue& effort,
@@ -1957,10 +1977,14 @@ void ChatSessions::SetEffort(const QString& id, const QJsonValue& effort,
             QStringLiteral("effort is low, medium, high, xhigh, max or auto")));
         return;
     }
-    Switch(id, true, effort.toString(), std::move(reply));
+    Switch(id, EChange::Effort, effort.toString(), std::move(reply));
 }
 
-void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
+void ChatSessions::ReadContext(const QString& id, Reply reply) {
+    Switch(id, EChange::Context, {}, std::move(reply));
+}
+
+void ChatSessions::Switch(const QString& id, EChange kind, const QString& to,
                           Reply reply) {
     const Chat* open = FindOpen(id);
     if (open == nullptr) {
@@ -1980,29 +2004,36 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
         return;
     }
     SendHooks hooks;
-    hooks.Refuse = [this, id, effort](const Session& session) {
+    hooks.Refuse = [this, id, kind](const Session& session) {
         if (FindLoaded(id) == nullptr) {
             return QStringLiteral("the chat of the session was closed");
         }
         // The dialog of a terminal is refused by the send itself.
-        if (!effort && session.State == Key("working")) {
-            return QStringLiteral(
-                "Claude is working; change the model when it is done");
+        if (kind != EChange::Effort && session.State == Key("working")) {
+            return kind == EChange::Model
+                       ? QStringLiteral(
+                             "Claude is working; change the model when it is "
+                             "done")
+                       : QStringLiteral(
+                             "Claude is working; read the categories when it "
+                             "is done");
         }
         return QString();
     };
-    hooks.Writing = [this, id, effort, to] {
+    hooks.Writing = [this, id, kind, to] {
         Chat& chat = *FindLoaded(id);
         // What the transcript has already is not the answer to this one.
         FindTranscript(chat);
         chat.Queued.Scan(chat.Path);
-        const CommandReply& last =
-            effort ? chat.Queued.EffortReply() : chat.Queued.ModelReply();
-        chat.Change = Chat::Switching{.Effort = effort,
-                                      .To = to,
-                                      .State = Key("pending"),
-                                      .Text = {},
-                                      .Replies = last.Count};
+        chat.Change = Chat::Switching{
+            .Kind = kind,
+            .To = to,
+            .State = Key("pending"),
+            .Text = {},
+            .Replies = kind == EChange::Context ? chat.Queued.Categories().Count
+                       : kind == EChange::Effort
+                           ? chat.Queued.EffortReply().Count
+                           : chat.Queued.ModelReply().Count};
         PublishStatus(chat);
     };
     hooks.Written = [this, id] {
@@ -2016,8 +2047,11 @@ void ChatSessions::Switch(const QString& id, bool effort, const QString& to,
         chat->ChangeLimit.start(Options_.SwitchLimit);
         Host_.PollSoon();
     };
-    SendWith(id, (effort ? Key("/effort ") : Key("/model ")) + to, {},
-             std::move(hooks),
+    SendWith(id,
+             kind == EChange::Context  ? QString(Key("/context"))
+             : kind == EChange::Effort ? Key("/effort ") + to
+                                       : Key("/model ") + to,
+             {}, std::move(hooks),
              [this, id, reply = std::move(reply)](jsonrpc::Result result) {
                  Chat* chat = FindLoaded(id);
                  // `unconfirmed`: a prompt of the terminal may have taken it,
@@ -2040,14 +2074,16 @@ void ChatSessions::FollowSwitch(Chat& chat, unsigned long long run) {
         return;
     }
     ReadSwitchReply(chat);
-    if (!chat.Change || chat.Change->State == Key("failed") ||
-        chat.Change->Run == 0 || run <= chat.Change->Run) {
+    // `/context` asks nothing: no dialog of the terminal is of it.
+    if (!chat.Change || chat.Change->Kind == EChange::Context ||
+        chat.Change->State == Key("failed") || chat.Change->Run == 0 ||
+        run <= chat.Change->Run) {
         return;
     }
     Chat::Switching& change = *chat.Change;
     const bool dialog = DialogOpen(chat.WaitingFor, chat.Status);
     const bool question =
-        !change.Effort && chat.WaitingFor == Key("dialog open");
+        change.Kind == EChange::Model && chat.WaitingFor == Key("dialog open");
     // The person closed the dialog, or the listing still shows the question
     // that has its Enter: the answer is on the way to the transcript.
     if (!dialog || (question && change.Entered)) {
@@ -2129,8 +2165,23 @@ void ChatSessions::EndSwitch(Chat& chat) {
     if (!chat.Change) {
         return;
     }
-    const CommandReply& last = chat.Change->Effort ? chat.Queued.EffortReply()
-                                                   : chat.Queued.ModelReply();
+    if (chat.Change->Kind == EChange::Context) {
+        const ContextReply& read = chat.Queued.Categories();
+        if (read.Count <= chat.Change->Replies) {
+            return;
+        }
+        chat.ChangeLimit.stop();
+        if (read.Failed) {
+            chat.Change->Replies = read.Count;
+            chat.Change->State = Key("failed");
+        } else {
+            chat.Change.reset();
+        }
+        return;
+    }
+    const CommandReply& last = chat.Change->Kind == EChange::Effort
+                                   ? chat.Queued.EffortReply()
+                                   : chat.Queued.ModelReply();
     if (last.Count <= chat.Change->Replies) {
         return;
     }
