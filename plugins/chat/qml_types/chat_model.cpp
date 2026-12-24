@@ -224,6 +224,8 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
     const QString effort = stringOf(payload, "effort");
     const QVariantMap switching =
         payload.value(QStringLiteral("switching")).toMap();
+    const QVariantMap categories =
+        payload.value(QStringLiteral("categories")).toMap();
     const QStringList models =
         payload.value(QStringLiteral("models")).toStringList();
     const QStringList efforts =
@@ -235,7 +237,9 @@ void ChatModel::applyStatus(const QVariantMap& payload) {
         Mode_ != mode || Work_ != work || Queued_ != queued ||
         Dialog_ != dialog || StatusLine_ != statusLine || Effort_ != effort ||
         Context_ != context || Limits_ != limits || ModelName_ != modelName ||
-        Switching_ != switching || Models_ != models || Efforts_ != efforts) {
+        Switching_ != switching || Models_ != models || Efforts_ != efforts ||
+        Categories_ != categories) {
+        Categories_ = categories;
         Models_ = models;
         Efforts_ = efforts;
         Switching_ = switching;
@@ -260,6 +264,8 @@ void ChatModel::setModel(const QString& model) { emit modelRequested(model); }
 void ChatModel::setEffort(const QString& effort) {
     emit effortRequested(effort);
 }
+
+void ChatModel::readContext() { emit contextRequested(); }
 
 void ChatModel::applyRuntime(const QVariantMap& payload) {
     if (!Loaded_) {

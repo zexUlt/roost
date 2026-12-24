@@ -72,6 +72,8 @@ const QString PREFIX = QStringLiteral("fixchat.chat.");
 // The time of the footer's work (Boot sets the clock), 2026-09-21: past, so
 // a footer on the machine's clock would have dropped every finished entry.
 constexpr qint64 NOW_MS = 1'790'000'000'000;
+// The record time of the context categories of the tests, epoch seconds.
+constexpr qint64 READ_AT = NOW_MS / 1000 - 60;
 
 QJsonArray ItemsOf(const QString& file) {
     return QJsonDocument::fromJson(
@@ -1223,6 +1225,9 @@ private:
     }
 
     // An agent with all the cards, a backend that names only `Review`.
+    // The `rev` of the last status that PublishCategories() sent.
+    int CategoriesRev_ = 1;
+
     void BootCards(const QJsonObject& snapshot = ModelSnapshot()) {
         Boot({{"open", Result(snapshot)},
               {"send", Result(QJsonValue())},
@@ -6564,6 +6569,297 @@ private slots:
         QTest::keyClick(Window(), Qt::Key_Up);
         QTRY_VERIFY_WITH_TIMEOUT(view->property("contentY").toDouble() < bottom,
                                  TIMEOUT_MS);
+    }
+
+private:
+    static QJsonObject CategoriesOf(const QString& state, bool rows = false) {
+        QJsonObject categories{{"state", state}};
+        if (rows) {
+            const auto row = [](const char* name, const char* tokens) {
+                return QJsonObject{{"name", name}, {"tokens", tokens}};
+            };
+            categories["rows"] =
+                QJsonArray{row("System prompt", "2.7k"),
+                           row("System tools", "7k"),
+                           row("MCP server instructions", "239"),
+                           row("Memory files", "14.4k"),
+                           row("Skills", "6.7k"),
+                           row("Messages", "52.7k")};
+            categories["at"] = READ_AT;
+        }
+        return categories;
+    }
+
+    static QJsonObject CategoriesStatus(const QJsonObject& categories,
+                                        const QString& state = "idle") {
+        QJsonObject status = ModelStatus(state);
+        status["categories"] = categories;
+        return status;
+    }
+
+    void PublishCategories(const QJsonObject& categories,
+                           const QString& state = "idle") {
+        QJsonObject status = CategoriesStatus(categories, state);
+        status["rev"] = ++CategoriesRev_;
+        Publish(ONE + ".status", status);
+    }
+
+    void BootCategories(const QJsonObject& readContext = Result(QJsonValue())) {
+        CategoriesRev_ = 1;
+        QJsonObject snapshot = BarSnapshot();
+        snapshot["status"] = CategoriesStatus(CategoriesOf("idle"));
+        Boot({{"open", Result(snapshot)}, {"readContext", readContext}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        SetBarClock();
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterContext")), TIMEOUT_MS);
+        NextFrame();
+    }
+
+    void OpenContextCard() {
+        Click(In("chatFooterContext"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
+        NextFrame();
+    }
+
+    QString ButtonText() {
+        return In("chatContextCategories")->property("text").toString();
+    }
+
+private slots:
+    // Nothing is sent by itself; a click asks once, the rows come with the
+    // time they were read, and a failure leaves the rest of the card.
+    void TheContextCardReadsTheCategoriesWhenAsked() {
+        const testing::Announcements announcements;
+        BootCategories();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenContextCard();
+        QQuickItem* button = In("chatContextCategories");
+        QCOMPARE(ButtonText(), QString("Show Categories"));
+        // U+2060 keeps the command in one line.
+        QVERIFY(CardTexts("chatContextPopup")
+                    .contains(QString("Claude gets the answer of /context with "
+                                      "your next message, about 1k tokens.")
+                                  .replace(QString("/"), QString("/\u2060"))));
+        Barrier();
+        QVERIFY(Calls("readContext").isEmpty());
+        ClickInWindow(button);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("readContext").size(), 1, TIMEOUT_MS);
+        QCOMPARE(Calls("readContext").first().value("args").toObject(),
+                 (QJsonObject{{"session", ONE}}));
+        PublishCategories(CategoriesOf("pending"));
+        QTRY_COMPARE_WITH_TIMEOUT(ButtonText(), QString("Reading Categories…"),
+                                  TIMEOUT_MS);
+        NextFrame();
+        ClickInWindow(button);
+        Barrier();
+        QCOMPARE(Calls("readContext").size(), 1);
+        QVERIFY(CardOpen("chatContextPopup"));
+        PublishCategories(CategoriesOf("idle", true));
+        QTRY_COMPARE_WITH_TIMEOUT(ButtonText(), QString("Update Categories"),
+                                  TIMEOUT_MS);
+        const QString header =
+            "By category, estimated at " +
+            QDateTime::fromSecsSinceEpoch(READ_AT).toString("HH:mm");
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatContextEstimated"), header,
+                                  TIMEOUT_MS);
+        const QStringList texts = CardTexts("chatContextPopup");
+        for (const char* text : {"System prompt", "2.7k",
+                                 "MCP server instructions", "239", "52.7k"}) {
+            QVERIFY2(texts.contains(text), qPrintable(texts.join(" | ")));
+        }
+        QVERIFY(announcements.Texts().contains("Categories updated"));
+        NextFrame();
+        ClickInWindow(button);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("readContext").size(), 2, TIMEOUT_MS);
+        PublishCategories(CategoriesOf("pending", true));
+        QTRY_COMPARE_WITH_TIMEOUT(ButtonText(), QString("Reading Categories…"),
+                                  TIMEOUT_MS);
+        PublishCategories(CategoriesOf("failed"));
+        const QString error =
+            "Could not read the categories. Open the terminal to see "
+            "/context.";
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatContextCategoriesError")->isVisible(),
+                                 TIMEOUT_MS);
+        QCOMPARE(TextOf("chatContextCategoriesError"),
+                 QString(error).replace(QString("/"), QString("/\u2060")));
+        QCOMPARE(announcements.PolitenessOf(error),
+                 QAccessible::AnnouncementPoliteness::Assertive);
+        QCOMPARE(ButtonText(), QString("Show Categories"));
+        QVERIFY(CardTexts("chatContextPopup").contains("Read from cache"));
+        QVERIFY(In("chatContextCompact")->isEnabled());
+    }
+
+    // By the keys: the button keeps the keyboard while it reads and as the
+    // card grows; one that goes off gives it to "Compact…".
+    void TheCategoriesButtonKeepsTheKeyboard() {
+        BootCategories();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        TabTo("chatFooterContext");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
+        QQuickItem* compact = In("chatContextCompact");
+        QQuickItem* button = In("chatContextCategories");
+        QTRY_VERIFY_WITH_TIMEOUT(compact->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(button->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("readContext").size(), 1, TIMEOUT_MS);
+        PublishCategories(CategoriesOf("pending"));
+        QTRY_COMPARE_WITH_TIMEOUT(ButtonText(), QString("Reading Categories…"),
+                                  TIMEOUT_MS);
+        QVERIFY(button->hasActiveFocus());
+        QTest::keyClick(Window(), Qt::Key_Space);
+        Barrier();
+        QCOMPARE(Calls("readContext").size(), 1);
+        PublishCategories(CategoriesOf("idle", true));
+        QTRY_COMPARE_WITH_TIMEOUT(ButtonText(), QString("Update Categories"),
+                                  TIMEOUT_MS);
+        QVERIFY(button->hasActiveFocus());
+        PublishCategories(CategoriesOf("idle", true), "working");
+        QTRY_VERIFY_WITH_TIMEOUT(compact->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(!button->isEnabled());
+        QCOMPARE(TextOf("chatContextCategoriesNote"),
+                 QString("Claude is working. Read the categories when it is "
+                         "done."));
+        ClickInWindow(button);
+        Barrier();
+        QCOMPARE(Calls("readContext").size(), 1);
+    }
+
+    // A dialog of the terminal locks the read too; an agent that does not
+    // tell its categories has no button.
+    void TheCategoriesAreLockedByADialogAndAbsentWithoutData() {
+        BootCategories();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenContextCard();
+        QJsonObject status = CategoriesStatus(CategoriesOf("idle"), "blocked");
+        status["detail"] = "dialog open";
+        status["rev"] = ++CategoriesRev_;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatContextCategories")->isEnabled(),
+                                 TIMEOUT_MS);
+        QCOMPARE(TextOf("chatContextCategoriesNote"),
+                 QString("Answer the dialog first."));
+        status.remove("categories");
+        status["rev"] = ++CategoriesRev_;
+        Publish(ONE + ".status", status);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatContextCategories")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(!In("chatContextCategoriesNote")->isVisible());
+        QVERIFY(In("chatContextCompact")->isVisible());
+    }
+
+    void AReadThatTheBackendRefusesSaysWhy() {
+        BootCategories(Failure("Claude is working"));
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenContextCard();
+        ClickInWindow(In("chatContextCategories"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            TextOf("chatActionError"),
+            QString("Categories not read: Claude is working"), TIMEOUT_MS);
+    }
+
+    // In a card that is cut to its room, the list that comes leaves the
+    // button with the keyboard in view, and the keys reach the top.
+    void TheCategoriesScrollInATightCard() {
+        BootCategories();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        OpenContextCard();
+        QObject* card = Panel()->findChild<QObject*>("chatContextPopup");
+        QVERIFY(card->setProperty("room", 160));
+        auto* view = card->property("contentItem").value<QQuickItem*>();
+        QQuickItem* button = In("chatContextCategories");
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatContextCompact")->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(button->hasActiveFocus(), TIMEOUT_MS);
+        const auto inView = [&] {
+            return button->mapToItem(view, QPointF()).y() >= 0 &&
+                   button->mapToItem(view, QPointF(0, button->height())).y() <=
+                       view->height() + 0.5;
+        };
+        const double before = view->property("contentHeight").toDouble();
+        PublishCategories(CategoriesOf("idle", true));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            view->property("contentHeight").toDouble() > before + 100 &&
+                inView(),
+            TIMEOUT_MS);
+        const double bottom = view->property("contentY").toDouble();
+        QTest::keyClick(Window(), Qt::Key_Up);
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("contentY").toDouble() < bottom,
+                                 TIMEOUT_MS);
+    }
+
+    void TheCategoriesAreSeen_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QString>("scene");
+        for (const bool dark : {false, true}) {
+            for (const char* scene :
+                 {"before", "reading", "list", "error", "narrow", "bigfont"}) {
+                QTest::addRow("%s %s", dark ? "dark" : "light", scene)
+                    << dark << QString(scene);
+            }
+        }
+    }
+
+    // Pictures only, for a person: ROOST_TEST_SNAPSHOTS.
+    void TheCategoriesAreSeen() {
+        QFETCH(bool, dark);
+        QFETCH(QString, scene);
+        std::optional<ScopedEnv> themeFile;
+        QJsonObject settings;
+        if (dark) {
+            UseDarkTheme(themeFile, settings);
+        }
+        if (scene == "bigfont") {
+            settings["uiFontSize"] = 26;
+        }
+        QVERIFY(WriteSettings(settings));
+        BootCategories();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (scene == "narrow") {
+            Window()->resize(585, Window()->height());
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 300, TIMEOUT_MS);
+        } else if (scene == "bigfont") {
+            Window()->resize(1400, 1000);
+            QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() > 700, TIMEOUT_MS);
+        }
+        NextFrame();
+        OpenContextCard();
+        const bool rows =
+            scene == "list" || scene == "narrow" || scene == "bigfont";
+        if (scene != "before") {
+            PublishCategories(CategoriesOf(scene == "reading" ? "pending"
+                                           : scene == "error" ? "failed"
+                                                              : "idle",
+                                           rows));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                scene == "reading" ? ButtonText() == "Reading Categories…"
+                : scene == "error"
+                    ? In("chatContextCategoriesError")->isVisible()
+                    : ButtonText() == "Update Categories",
+                TIMEOUT_MS);
+        }
+        NextFrame();
+        NextFrame();
+        QVERIFY(testing::SaveSnapshot(
+            Window(), QStringLiteral("categories-%1-%2")
+                          .arg(dark ? "dark" : "light", scene)));
     }
 
     // The dark theme for a picture; `settings` go to WriteSettings().

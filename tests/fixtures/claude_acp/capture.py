@@ -535,8 +535,54 @@ def typed_image_real():
     return t, None, {}
 
 
+CONTEXT_MARKDOWN = """## Context Usage
+
+**Model:** claude-opus-5-5  
+**Tokens:** 83.7k / 200k (42%)
+
+### Estimated usage by category
+
+| Category | Tokens | Percentage |
+|----------|--------|------------|
+| System prompt | 2.7k | 1.4% |
+| System tools | 7k | 3.5% |
+| MCP server instructions | 239 | 0.1% |
+| MCP tools (deferred) | 289.3k | 144.6% |
+| System tools (deferred) | 13.7k | 6.8% |
+| Memory files | 14.4k | 7.2% |
+| Skills | 6.7k | 3.4% |
+| Messages | 52.7k | 26.3% |
+| Free space | 83.3k | 41.6% |
+| Autocompact buffer | 33k | 16.5% |
+
+### Other MCP tools, by server
+
+| Server | Tokens |
+|--------|--------|
+| sample | 1.2k |
+"""
+
+
+def context_real():
+    # The records of `/context` (Claude Code 2.1.325): the command and the
+    # picture of the screen as `system` records, then the Markdown of it as a
+    # meta `user` record, which is no message of the person.
+    t = Transcript()
+    t.user("Neutral sample prompt.", origin={"kind": "human"}, promptId="prompt-1")
+    t.text("Neutral sample text.")
+    t.add("system", None, subtype="local_command",
+          content="<command-name>/context</command-name>\n            <command-message>context</command-message>\n"
+                  "            <command-args></command-args>").pop("message")
+    t.add("system", None, subtype="local_command",
+          content="<local-command-stdout> \u001b[1mContext Usage\u001b[22m</local-command-stdout>").pop("message")
+    t.user(CONTEXT_MARKDOWN, isMeta=True, promptId="prompt-2")
+    t.text("Neutral text after the command.")
+    return t, None, {}
+
+
 CASES = [plain_turn, thinking_turn, user_blocks, interrupt, tool_call, edit_call, write_call, tool_pending, tool_error, plan, compact,
-         agent_call, tail, question_rejected, agent_async, queued_real, queued_waiting, notice_real, pasted_text, big_usage, record_zoo, typed_image_real]
+         agent_call, tail, question_rejected, agent_async, queued_real, queued_waiting, notice_real, pasted_text, big_usage, record_zoo, typed_image_real,
+         context_real]
 
 
 class Adapter:

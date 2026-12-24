@@ -398,6 +398,7 @@ FocusScope {
         model.effortRequested.connect(value => requestSwitch(model, ref, "setEffort", {
                 "effort": value
             }));
+        model.contextRequested.connect(() => requestContext(model, ref));
         lastSwitch = {};
         const prefix = ref.agent + ".chat.";
         try {
@@ -495,6 +496,18 @@ FocusScope {
                 // `unconfirmed`: the command may have gone, as a message of send.
                 const prefix = verb === "setModel" ? "Model not changed: " : "Effort not changed: ";
                 actionError = (error.data && error.data.unconfirmed === true ? "" : prefix) + errorText(error);
+            }
+        });
+    }
+
+    function requestContext(model, ref) {
+        actionError = "";
+        Roost.commands.run(ref.agent + ".chat.readContext", {
+            "session": ref.id
+        }, error => {
+            if (chat === model && error) {
+                const prefix = error.data && error.data.unconfirmed === true ? "" : "Categories not read: ";
+                actionError = prefix + errorText(error);
             }
         });
     }

@@ -48,6 +48,16 @@ RowLayout {
     readonly property bool choosable: models.length > 0
     readonly property var switching: chat !== null ? chat.switching : ({})
     property bool dialogOpen: false
+    // What the context is made of; an agent that cannot tell has no `state`.
+    readonly property var categories: chat !== null ? chat.categories : ({})
+    readonly property bool categoriesKnown: categories.state !== undefined
+    readonly property var categoryRows: categories.rows ?? []
+    readonly property bool readingCategories: categories.state === "pending"
+    // Why the categories cannot be read now; empty when they can.
+    readonly property string categoriesLock: working ? "Claude is working. Read the categories when it is done." : dialogOpen ? "Answer the dialog first." : switchGoes ? "Wait for the change of the model to finish." : ""
+    readonly property string categoriesError: "Could not read the categories. Open the terminal to see /context."
+    // The chat whose read was seen to go: only its end is said.
+    property var readingOf: null
     readonly property bool switchGoes: switching.state === "pending" || switching.state === "waiting"
     readonly property bool effortLocked: switchGoes || dialogOpen
     // The backend refuses a model to a session that works.
@@ -86,6 +96,17 @@ RowLayout {
     onSwitchingChanged: Qt.callLater(modelPopup.keepFocus)
     onContextChanged: if (context === null)
         contextPopup.close()
+    onCategoriesLockChanged: Qt.callLater(contextPopup.keepFocus)
+    onCategoriesKnownChanged: Qt.callLater(contextPopup.keepFocus)
+    onCategoriesChanged: {
+        if (readingOf === chat && categories.state === "failed") {
+            Accessible.announce(categoriesError, Accessible.Assertive);
+        } else if (readingOf === chat && categories.state === "idle") {
+            Accessible.announce("Categories updated");
+        }
+        // Not readingCategories: its binding may not have run yet.
+        readingOf = categories.state === "pending" ? chat : null;
+    }
     onLimitChanged: if (limit === null)
         usagePopup.close()
 
@@ -1044,6 +1065,14 @@ RowLayout {
         objectName: "chatContextPopup"
         first: compactButton
 
+        // The button that had the keyboard is off or gone.
+        function keepFocus() {
+            const item = root.Window.activeFocusItem;
+            if (opened && !(item instanceof T.AbstractButton && item.enabled && item.visible)) {
+                compactButton.forceActiveFocus(Qt.TabFocusReason);
+            }
+        }
+
         Title {
             text: "Context"
         }
@@ -1069,16 +1098,80 @@ RowLayout {
             }
         }
 
-        RoostButton {
-            id: compactButton
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: root.categoriesKnown && root.categoryRows.length > 0
+            spacing: Roost.theme.spaceSmall
 
-            objectName: "chatContextCompact"
-            text: "Compact…"
-            onClicked: {
-                // The input takes the keyboard, not the button of the card.
-                contextPopup.opener = null;
-                contextPopup.close();
-                root.compactRequested();
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Roost.theme.line
+            }
+
+            Note {
+                objectName: "chatContextEstimated"
+                text: "By category" + (root.categories.at > 0 ? ", estimated at " + Qt.formatTime(new Date(root.categories.at * 1000), "HH:mm") : "")
+            }
+
+            Repeater {
+                model: root.categoryRows
+
+                Fact {
+                    required property var modelData
+
+                    name: modelData.name
+                    value: modelData.tokens
+                }
+            }
+        }
+
+        Note {
+            objectName: "chatContextCategoriesError"
+            visible: root.categories.state === "failed"
+            color: Roost.theme.error
+            // No line break after the slash of the command.
+            text: root.categoriesError.replace("/", "/\u2060")
+        }
+
+        Note {
+            objectName: "chatContextCategoriesNote"
+            visible: root.categoriesKnown && !root.readingCategories
+            text: root.categoriesLock !== "" ? root.categoriesLock : "Claude gets the answer of /\u2060context with your next message, about 1k tokens."
+        }
+
+        // Wraps in a narrow card.
+        Flow {
+            Layout.fillWidth: true
+            spacing: Roost.theme.space
+            // The buttons stay at the same place in the row, so it is the row
+            // that says where they are now: the list above it came, or the
+            // layout placed it.
+            onYChanged: contextPopup.reveal()
+
+            RoostButton {
+                id: categoriesButton
+
+                objectName: "chatContextCategories"
+                visible: root.categoriesKnown
+                // On while it reads, so that it keeps the keyboard.
+                enabled: root.readingCategories || root.categoriesLock === ""
+                text: root.readingCategories ? "Reading Categories…" : root.categoryRows.length > 0 ? "Update Categories" : "Show Categories"
+                onClicked: if (!root.readingCategories)
+                    root.chat.readContext()
+            }
+
+            RoostButton {
+                id: compactButton
+
+                objectName: "chatContextCompact"
+                text: "Compact…"
+                onClicked: {
+                    // The input takes the keyboard, not the button of the card.
+                    contextPopup.opener = null;
+                    contextPopup.close();
+                    root.compactRequested();
+                }
             }
         }
     }

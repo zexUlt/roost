@@ -162,6 +162,10 @@ public:
     // session that does not work.
     void SetModel(const QString& id, const QJsonValue& model, Reply reply);
     void SetEffort(const QString& id, const QJsonValue& effort, Reply reply);
+    // `/context` through Send, for an open chat of a session that does not
+    // work; the status says how the read goes (`categories`). Claude gets the
+    // output with the next message, so it goes only when asked for.
+    void ReadContext(const QString& id, Reply reply);
     // The width of the chat column in characters, which the status line
     // command reads as COLUMNS; InvalidParams for a chat that is not open.
     plugin::jsonrpc::Result SetColumns(const QString& id,
@@ -258,7 +262,10 @@ private:
     };
     void SendWith(const QString& id, const QJsonValue& text,
                   const QJsonValue& images, SendHooks hooks, Reply reply);
-    void Switch(const QString& id, bool effort, const QString& to, Reply reply);
+    // A command of the chat whose record it waits for.
+    enum class EChange { Model, Effort, Context };
+    void Switch(const QString& id, EChange kind, const QString& to,
+                Reply reply);
     // The chat of the session, open or warm; none: nullptr.
     Chat* FindLoaded(const QString& id) const;
     // After a listing: reads the answer, confirms the question of `/model`, or
