@@ -103,6 +103,14 @@ private slots:
             << true;
         QTest::newRow("size hints on the offscreen platform")
             << "This plugin does not support propagateSizeHints()" << false;
+        QTest::newRow("late hover of Qt Quick")
+            << "QBasicTimer::start: negative intervals aren't allowed; the "
+               "interval will be set to 1ms."
+            << false;
+        QTest::newRow("another timer message")
+            << "QBasicTimer::start: Timers cannot be started from another "
+               "thread"
+            << true;
         QTest::newRow("anything else") << "qml: something" << true;
         QTest::newRow("allowed message on the second line")
             << "qml: something\n"

@@ -2397,6 +2397,17 @@ private slots:
         QVERIFY(OpenPanel(*window));
         QTRY_VERIFY_WITH_TIMEOUT(
             window->Panel()->property("storeRead").toBool(), TIMEOUT_MS);
+        // The window writes that the panel is open; a write that roostd leaves
+        // unanswered is a warning. Answers come in the order of the requests.
+        QTRY_VERIFY_WITH_TIMEOUT(window->Api->Store()
+                                     .Cached("layout")
+                                     .value_or(QJsonObject{})["bottomPanel"]
+                                     .toObject()["open"]
+                                     .toBool(),
+                                 TIMEOUT_MS);
+        const auto barrier =
+            window->Api->Store().Patch("layout", QJsonObject{{"probe", 1}});
+        QTRY_VERIFY_WITH_TIMEOUT(barrier.isFinished(), TIMEOUT_MS);
         QVERIFY(Daemon_->Stop());
         QTRY_VERIFY_WITH_TIMEOUT(!window->Singleton->connected(), TIMEOUT_MS);
         QQuickItem* toggle = window->Find("logWrapSwitch");
