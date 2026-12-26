@@ -1399,11 +1399,26 @@ private slots:
         WAIT_FOR_EFFECTS();
         QVERIFY(TerminalShows(ALPHA));
         QVERIFY(Chat() == nullptr);
+        // The pointer on the button: the tip says why. Away and back, as the
+        // case before may have left it there and Qt sends no move in place.
+        const QPoint onSwitch =
+            SceneRect(SwitchButton(SLOT)).center().toPoint();
+        QTest::mouseMove(Window(), onSwitch + QPoint(0, 200));
+        QTest::mouseMove(Window(), onSwitch);
+        QQuickItem* const off =
+            SlotByInstance(SLOT)->findChild<QQuickItem*>("panelSwitchViewOff");
+        QTRY_COMPARE_WITH_TIMEOUT(Attached(off, "ToolTip.visible"),
+                                  QString("true"), TIMEOUT_MS);
+        QCOMPARE(Attached(off, "ToolTip.text"),
+                 QString("Switch to Chat\nNot now: the agent of this session "
+                         "has no chat"));
+        QVERIFY(testing::SaveSnapshot(Window(), "off-tip"));
 
         Select("fixchat", ONE);
         QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(SLOT, true, "Switch to Chat"),
                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!off->isVisible(), TIMEOUT_MS);
 
         // A chat beside the terminal of its session, until the terminal goes.
         const QString side = "chat.view-2";
