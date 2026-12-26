@@ -263,7 +263,7 @@ private:
     QQuickItem* Chat() {
         return TheSlot() == nullptr
                    ? nullptr
-                   : TheSlot()->property("chatPanel").value<QQuickItem*>();
+                   : TheSlot()->property("otherPanel").value<QQuickItem*>();
     }
     QString ShownType() {
         return TheSlot() == nullptr
@@ -1162,6 +1162,159 @@ private slots:
         QQuickItem* panel = PanelByInstance(chat);
         return panel != nullptr && SessionOf(panel) == id &&
                SessionOf(PanelByInstance(SLOT)) == id && IsShown(panel);
+    }
+
+private:
+    // The slot `instance` shows its terminal with the session; its chat, if
+    // there is one, holds none.
+    bool TerminalIn(const QString& instance, const QString& id) {
+        QQuickItem* slot = SlotByInstance(instance);
+        if (slot == nullptr ||
+            slot->property("shownType").toString() != TERMINAL_VIEW) {
+            return false;
+        }
+        const bool chatLeaf =
+            slot->property("panelType").toString() == CHAT_VIEW;
+        auto* own = PanelByInstance(instance);
+        auto* other = slot->property("otherPanel").value<QQuickItem*>();
+        auto* terminal = chatLeaf ? other : own;
+        auto* chat = chatLeaf ? own : other;
+        return IsShown(terminal) && SessionOf(terminal) == id &&
+               (chat == nullptr ||
+                (!IsShown(chat) && SessionOf(chat).isEmpty()));
+    }
+
+    // The same for the chat.
+    bool ChatIn(const QString& instance, const QString& id) {
+        QQuickItem* slot = SlotByInstance(instance);
+        if (slot == nullptr ||
+            slot->property("shownType").toString() != CHAT_VIEW) {
+            return false;
+        }
+        const bool chatLeaf =
+            slot->property("panelType").toString() == CHAT_VIEW;
+        auto* own = PanelByInstance(instance);
+        auto* other = slot->property("otherPanel").value<QQuickItem*>();
+        auto* chat = chatLeaf ? own : other;
+        auto* terminal = chatLeaf ? other : own;
+        return IsShown(chat) && SessionOf(chat) == id &&
+               (terminal == nullptr ||
+                (!IsShown(terminal) && SessionOf(terminal).isEmpty()));
+    }
+
+    // The default layout with the terminal closed and "Split with… Chat" of
+    // the list: a chat with no terminal panel in the window.
+    void ChatAlone() {
+        FocusSlot(SLOT);
+        QCOMPARE(RunError("layout.close"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(SLOT) == nullptr, TIMEOUT_MS);
+        KeyboardSettled();
+        FocusSlot("list");
+        SplitFocused(true, CHAT_VIEW);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance("chat.view-2") != nullptr,
+                                 TIMEOUT_MS);
+        KeyboardSettled();
+    }
+
+    // An edit of the layout gives the keyboard to a panel a turn of the loop
+    // later: waited for, or it takes the keyboard from a later step.
+    void KeyboardSettled() {
+        auto* view = Root()->findChild<QQuickItem*>("layoutView");
+        QVERIFY(view != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(view->property("pendingFocus").toString(),
+                                  QString(), TIMEOUT_MS);
+    }
+
+private slots:
+    void AChatAloneSwitchesToTheTerminalAndBack() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        ChatAlone();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString chat = "chat.view-2";
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, ONE), TIMEOUT_MS);
+        FocusSlot(chat);
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(chat, ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(chat), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ShownSessions(),
+            (QJsonArray{QJsonObject{{"agent", "fixchat"}, {"id", ONE}}}),
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "chat-leaf-terminal"));
+        QPointer<QQuickItem> terminal =
+            SlotByInstance(chat)->property("otherPanel").value<QQuickItem*>();
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(terminal.isNull(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(chat), TIMEOUT_MS);
+        // The choice goes with another session: it opens in the chat.
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(chat, ONE), TIMEOUT_MS);
+        // And it survives a layout that is published again.
+        QCOMPARE(RunError("layout.toggleLists"), QString());
+        QCOMPARE(RunError("layout.toggleLists"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(chat, ONE), TIMEOUT_MS);
+        Select("fixchat", TWO);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, TWO), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SlotByInstance(chat)->property("otherPanel").value<QQuickItem*>() ==
+                nullptr,
+            TIMEOUT_MS);
+    }
+
+    void ASplitOffTerminalSwitchesToTheChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        SetOpenInChat(true);
+        WaitForTheChatSlot();
+        // Of the list: a terminal split off a terminal is fed by nothing.
+        FocusSlot("list");
+        SplitFocused(true, TERMINAL_VIEW);
+        const QString split = "terminal.view-2";
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(split) != nullptr, TIMEOUT_MS);
+        KeyboardSettled();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        // The setting decides for the terminal of the default layout only.
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(SLOT, ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(split, ONE), TIMEOUT_MS);
+        FocusSlot(split);
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(split, ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(split), TIMEOUT_MS);
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(split, ONE), TIMEOUT_MS);
+    }
+
+    void AnswerInTerminalOfAChatAloneShowsTheTerminalInPlace() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ChatAlone();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString chat = "chat.view-2";
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, ONE), TIMEOUT_MS);
+        // The keyboard is elsewhere, as after a click of the button.
+        FocusSlot("list");
+        QMetaObject::invokeMethod(PanelByInstance(chat), "answerInTerminal");
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(chat, ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(chat), TIMEOUT_MS);
     }
 
     // "Split with… Chat" of the menu of the terminal (the command with the

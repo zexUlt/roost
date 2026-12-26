@@ -417,6 +417,13 @@ Item {
         // The slot of the terminal already shows the chat of the session (the
         // setting `openInChat`): the keyboard goes there, no second chat.
         if (action === "openChat") {
+            // A chat slot that shows its terminal is the chat again.
+            const own = view.sessionSlotOf(target);
+            if (own !== null && own.chatLeaf && own.otherShown) {
+                own.viewFor = null;
+                own.forceActiveFocus();
+                return;
+            }
             const shown = view.chatShownInTerminalSlot(target);
             if (shown !== null) {
                 shown.forceActiveFocus();
@@ -592,8 +599,8 @@ Item {
         return target !== null && !view.companionTypes.includes(target.panelType) && target.shownType === "chat.view" ? target : null;
     }
 
-    // The command chat.toggleView: the terminal slot of the panel with the
-    // keyboard shows the other view of its session. The refusal is a thrown
+    // The command chat.toggleView: the slot of the session of the panel with
+    // the keyboard shows the other view of it. The refusal is a thrown
     // error, as that of `guarded`: the strip says why. The keyboard stays in the
     // slot (`PanelSlot.arrange`).
     function toggleChatView() {
@@ -601,8 +608,12 @@ Item {
         if (target === null) {
             throw new Error("no panel here shows a session");
         }
-        if (view.companionTypes.includes(target.panelType)) {
+        if (target.chatLeaf && !target.otherShown && view.terminalElsewhere(target, target.linkedSession)) {
             throw new Error("the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)");
+        }
+        // The other view of a plugin that is not loaded would be no panel.
+        if ((target.chatLeaf || target.panelType === "terminal.view") && !target.otherShown && target.linkedSession !== null && !view.panelTypes.includes(target.otherType)) {
+            throw new Error("there is no panel type " + target.otherType + ": is the plugin " + target.otherType.split(".")[0] + " disabled?");
         }
         const why = target.toggleView();
         if (why !== "") {
@@ -629,8 +640,16 @@ Item {
         }
     }
 
+    // Whether a slot other than `own` is the terminal of `session`: a
+    // terminal.view leaf, or a chat that shows its terminal.
+    function terminalElsewhere(own, session) {
+        return Object.values(view.slots).some(slot => slot !== own && (slot.panelType === "terminal.view" || slot.shownType === "terminal.view") && slot.sameSession(slot.linkedSession, session));
+    }
+
     // "Answer in terminal" of the chat panel `instance`: the terminal slots
-    // that show the chat of its session show the terminal instead.
+    // that show the chat of its session show the terminal instead; with no
+    // terminal of it anywhere, the chat shows it in place and takes the
+    // keyboard.
     function showTerminalOf(instance) {
         const chat = view.slotOf(instance);
         const session = chat !== null && chat.panel !== null ? (chat.panel.session ?? null) : null;
@@ -646,6 +665,14 @@ Item {
                     "view": "terminal"
                 };
             }
+        }
+        if (chat.panelType === "chat.view" && !view.terminalElsewhere(chat, session)) {
+            chat.viewFor = {
+                "agent": session.agent,
+                "id": session.id,
+                "view": "terminal"
+            };
+            chat.forceActiveFocus();
         }
     }
 
@@ -668,9 +695,10 @@ Item {
 
     function reopenFed(instance, session) {
         for (const slot of fedBy(instance)) {
-            const panel = slot.panel;
-            if (panel !== null && typeof panel.reopenWhenEnded === "function") {
-                panel.reopenWhenEnded(session);
+            for (const panel of [slot.panel, slot.otherPanel]) {
+                if (panel !== null && typeof panel.reopenWhenEnded === "function") {
+                    panel.reopenWhenEnded(session);
+                }
             }
         }
     }

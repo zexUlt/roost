@@ -103,11 +103,12 @@ TerminalOpening OpeningOf(const QQuickItem* panel) {
 }
 
 // The session the links of the slot bring to its terminal panel, "agent/id",
-// or empty (none, or the slot shows the chat). PanelSlot.qml writes it to the
+// or empty (none, or the slot shows a chat). PanelSlot.qml writes it to the
 // panel only once the event loop is idle (`delayed`), so for a moment the panel
 // shows none or the one before.
 QString LinkedKey(const QQuickItem* slotItem) {
-    if (slotItem == nullptr || slotItem->property("chatShown").toBool()) {
+    if (slotItem == nullptr || slotItem->property("shownType").toString() ==
+                                   QLatin1String("chat.view")) {
         return {};
     }
     QVariant linked = slotItem->property("linkedSession");
@@ -263,7 +264,7 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
                            .Type = item->property("panelType").toString(),
                            .Instance = {},
                            .Panel = {},
-                           .ChatPanel = {},
+                           .OtherPanel = {},
                            .LinkProblems = {},
                            .Links = {},
                            .BrokenLinks = {},
@@ -354,10 +355,11 @@ Shell::Shell(QObject& root, PluginLoader& loader, api::Api& api,
 Shell::~Shell() {
     disconnect(&Loader_, nullptr, this, nullptr);
     for (Slot& slot : Slots_) {
-        if (QQuickItem* chat = slot.ChatPanel.data()) {
-            Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(nullptr));
-            slot.ChatPanel.clear();
-            Loader_.DestroyPanel(chat);
+        if (QQuickItem* other = slot.OtherPanel.data()) {
+            Write(slot, "otherPanel",
+                  QVariant::fromValue<QQuickItem*>(nullptr));
+            slot.OtherPanel.clear();
+            Loader_.DestroyPanel(other);
         }
         QQuickItem* panel = slot.Panel.data();
         if (panel == nullptr) {
@@ -405,7 +407,11 @@ Shell::Readiness Shell::CheckReadiness() const {
         if (!TakesSession(slot)) {
             continue;
         }
-        const TerminalOpening opening = OpeningOf(slot.Panel.data());
+        // The terminal of a chat leaf that shows one is its second view.
+        const TerminalOpening opening =
+            OpeningOf(slot.Type == QLatin1String(CHAT_PANEL) && slot.OtherPanel
+                          ? slot.OtherPanel.data()
+                          : slot.Panel.data());
         openings.append({&slot, opening});
         if (opening.Wanted && opening.Status == QLatin1String("failed")) {
             failures.append(QStringLiteral("panel %1 could not open %2: %3")
@@ -606,7 +612,7 @@ void Shell::ApplyChatSetting(const QJsonValue& document) {
     // The terminal of the default layout waits for the setting: it would open
     // the session in the TUI and let go of it a moment later.
     if (wasKnown) {
-        SyncChat();
+        SyncViews();
     } else {
         Refill();
     }
@@ -617,45 +623,61 @@ bool Shell::FollowsChat(const Slot& slot) const {
            slot.Instance == QLatin1String(TERMINAL_INSTANCE);
 }
 
-bool Shell::WantsChat(const Slot& slot) const {
-    return FollowsChat(slot) &&
-           (OpenInChat_ ||
-            (slot.Item && slot.Item->property("chatWanted").toBool()));
+QString Shell::OtherType(const Slot& slot) const {
+    if (!LayoutMode_) {
+        return {};
+    }
+    if (slot.Type == QLatin1String(TERMINAL_PANEL)) {
+        return QLatin1String(CHAT_PANEL);
+    }
+    if (slot.Type == QLatin1String(CHAT_PANEL)) {
+        return QLatin1String(TERMINAL_PANEL);
+    }
+    return {};
 }
 
-void Shell::OnChatWanted() { SyncChat(); }
+bool Shell::WantsOther(const Slot& slot) const {
+    return !OtherType(slot).isEmpty() &&
+           ((FollowsChat(slot) && OpenInChat_) ||
+            (slot.Item && slot.Item->property("otherWanted").toBool()));
+}
 
-void Shell::MakeChat(Slot& slot) {
-    if (!WantsChat(slot) || !slot.ChatPanel.isNull()) {
+void Shell::OnOtherWanted() { SyncViews(); }
+
+void Shell::MakeOther(Slot& slot) {
+    if (!WantsOther(slot) || !slot.OtherPanel.isNull()) {
         return;
     }
-    QQuickItem* chat = Loader_.CreatePanel(
-        QLatin1String(CHAT_PANEL), slot.Instance + QStringLiteral(".chat"));
-    if (chat != nullptr) {
-        slot.ChatPanel = chat;
+    const QString type = OtherType(slot);
+    QQuickItem* other = Loader_.CreatePanel(
+        type, slot.Instance + (type == QLatin1String(CHAT_PANEL)
+                                   ? QStringLiteral(".chat")
+                                   : QStringLiteral(".terminal")));
+    if (other != nullptr) {
+        slot.OtherPanel = other;
         Write(slot, "chatAgents", ChatAgents_);
-        Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(chat));
+        Write(slot, "otherPanel", QVariant::fromValue<QQuickItem*>(other));
     }
-    // No chat: the slot keeps the terminal, whatever the view asked for.
-    Write(slot, "chatUnavailable", chat == nullptr);
+    // No second view: the slot keeps its own, whatever the view asked for.
+    Write(slot, "otherUnavailable", other == nullptr);
 }
 
-void Shell::SyncChat() {
+void Shell::SyncViews() {
     for (Slot& slot : Slots_) {
-        if (!FollowsChat(slot)) {
+        if (OtherType(slot).isEmpty()) {
             continue;
         }
-        const bool wants = WantsChat(slot);
-        Write(slot, "chatByDefault", OpenInChat_);
+        const bool wants = WantsOther(slot);
+        Write(slot, "chatByDefault", FollowsChat(slot) && OpenInChat_);
         if (!wants) {
-            Write(slot, "chatUnavailable", false);
+            Write(slot, "otherUnavailable", false);
         }
         if (wants && slot.Panel) {
-            MakeChat(slot);
-        } else if (!wants && slot.ChatPanel) {
-            // PanelAboutToBeDestroyed tells the slot; the chat closes its
+            MakeOther(slot);
+        } else if (slot.OtherPanel) {
+            // PanelAboutToBeDestroyed tells the slot; the panel closes its
             // session when it goes.
-            Loader_.DestroyPanel(slot.ChatPanel.data());
+            Loader_.DestroyPanel(slot.OtherPanel.data());
         }
     }
 }
@@ -682,9 +704,10 @@ void Shell::OnPanelTypesChanged() {
 
 void Shell::OnPanelAboutToBeDestroyed(QQuickItem* panel) {
     for (Slot& slot : Slots_) {
-        if (slot.ChatPanel == panel) {
-            Write(slot, "chatPanel", QVariant::fromValue<QQuickItem*>(nullptr));
-            slot.ChatPanel.clear();
+        if (slot.OtherPanel == panel) {
+            Write(slot, "otherPanel",
+                  QVariant::fromValue<QQuickItem*>(nullptr));
+            slot.OtherPanel.clear();
             continue;
         }
         if (slot.Panel != panel) {
@@ -729,7 +752,7 @@ void Shell::Refill() {
         }
     } while (FillAgain_);
     Filling_ = false;
-    SyncChat();
+    SyncViews();
     UpdateLinks();
 }
 
@@ -760,7 +783,7 @@ void Shell::Fill(Slot& slot) {
         panel->setProperty("panelState", leaf->State.toVariantMap());
     }
     // Before the panel: the slot must know the chat when the link comes.
-    MakeChat(slot);
+    MakeOther(slot);
     if (slot.Instance.isEmpty()) {
         SetLegacyLink(slot, *info);
     }
@@ -931,11 +954,10 @@ void Shell::OnSlotCreated(const QVariant& value) {
     // to it would let go of the links of the panel that moves to the new one.
     slot->Item = item;
     Write(*slot, "chatAgents", ChatAgents_);
-    Write(*slot, "followsChat", FollowsChat(*slot));
     Write(*slot, "chatByDefault", FollowsChat(*slot) && OpenInChat_);
-    // Queued: the chat panel is made or let go of outside the handler of the
+    // Queued: the second view is made or let go of outside the handler of the
     // slot's own property.
-    connect(item, SIGNAL(chatWantedChanged()), this, SLOT(OnChatWanted()),
+    connect(item, SIGNAL(otherWantedChanged()), this, SLOT(OnOtherWanted()),
             Qt::QueuedConnection);
     slot->Links.clear();
     slot->BrokenLinks.clear();
@@ -943,8 +965,8 @@ void Shell::OnSlotCreated(const QVariant& value) {
     slot->LinkOutput.clear();
     if (slot->Panel) {
         Write(*slot, "error", QString());
-        Write(*slot, "chatPanel",
-              QVariant::fromValue<QQuickItem*>(slot->ChatPanel));
+        Write(*slot, "otherPanel",
+              QVariant::fromValue<QQuickItem*>(slot->OtherPanel));
         Write(*slot, "panel", QVariant::fromValue<QQuickItem*>(slot->Panel));
     } else {
         Write(*slot, "error", ErrorFor(slot->Type));
@@ -1078,8 +1100,8 @@ void Shell::ApplyLayout(Layout layout) {
         if (found != wanted.cend() && found.value() == slot.Type) {
             continue;
         }
-        if (QQuickItem* chat = slot.ChatPanel.data()) {
-            Loader_.DestroyPanel(chat);
+        if (QQuickItem* other = slot.OtherPanel.data()) {
+            Loader_.DestroyPanel(other);
         }
         if (QQuickItem* panel = slot.Panel.data()) {
             Loader_.DestroyPanel(panel);
@@ -1109,7 +1131,7 @@ void Shell::ApplyLayout(Layout layout) {
                            .Type = type,
                            .Instance = instance,
                            .Panel = {},
-                           .ChatPanel = {},
+                           .OtherPanel = {},
                            .LinkProblems = {},
                            .Links = {},
                            .BrokenLinks = {},

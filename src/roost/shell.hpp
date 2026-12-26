@@ -65,14 +65,14 @@ namespace roost {
 // command to the list looks for one), and `chatAgents`, the ids of the agents
 // with the capability `chat`.
 //
-// The setting `openInChat` of the plugin chat (its document, key `settings`)
-// decides what the terminal of the default layout, the leaf "terminal" of
-// terminal.view, opens a session in: the TUI of the agent (off, the default) or
-// the panel chat.view. While it is on, the shell makes a second panel for that
-// slot (`chatPanel`) and gives it back when it goes off; the slot shows the
-// chat for a session of an agent in `chatAgents` (PanelSlot.qml). The setting
-// is read when the window connects and follows store.changed; a plugin chat
-// that is not loaded counts as off.
+// A slot of terminal.view or chat.view has a second view of its session, the
+// other of the two (`otherPanel`, PanelSlot.qml): the shell makes it while the
+// slot wants it and gives it back when it does not. The setting `openInChat` of
+// the plugin chat (its document, key `settings`) decides only what the terminal
+// of the default layout, the leaf "terminal" of terminal.view, opens a session
+// in: the TUI of the agent (off, the default) or the panel chat.view. It is
+// read when the window connects and follows store.changed; a plugin chat that
+// is not loaded counts as off.
 //
 // A link of a leaf names its input, the leaf it comes from and the output
 // there. It works when both panels exist, the types of the ports match and
@@ -143,9 +143,9 @@ private slots:
     // command or the panel menu (layout_commands.hpp), or the request to show
     // the link editor.
     void OnLayoutEdit(const QString& action, const QVariant& args);
-    // The slot's `chatWantedChanged`: the person chose the chat or the
+    // The slot's `otherWantedChanged`: the person chose the chat or the
     // terminal for the session of the slot (the command chat.toggleView).
-    void OnChatWanted();
+    void OnOtherWanted();
     // A command that a person ran starts, and its failure (the service's
     // `Started` and `Failed`): the strip names the command by its title.
     void OnCommandStarted();
@@ -159,10 +159,9 @@ private:
         // view.
         QString Instance;
         QPointer<QQuickItem> Panel;
-        // The chat.view of a terminal that follows the setting of the chat
-        // plugin, while the setting is on or the person chose the chat for the
-        // session of the slot; null otherwise.
-        QPointer<QQuickItem> ChatPanel;
+        // The second view of the slot (OtherType) while it is wanted
+        // (WantsOther); null otherwise.
+        QPointer<QQuickItem> OtherPanel;
         // Why the links of this panel are off, if a declaration is wrong.
         QStringList LinkProblems;
         // What the slot was last told about its links.
@@ -188,17 +187,20 @@ private:
     void ReadChatSetting();
     bool ChatIsListed() const;
     void ApplyChatSetting(const QJsonValue& document);
-    // Makes the chat panel of the slot if it wants one and has none.
-    void MakeChat(Slot& slot);
-    // The slot wants a chat panel: the setting is on, or the person chose the
-    // chat for its session (the slot's `chatWanted`).
-    bool WantsChat(const Slot& slot) const;
-    // Gives the terminal of the default layout its chat panel while it wants
-    // one, and takes it away when it does not.
-    void SyncChat();
+    // Makes the second view of the slot if it wants one and has none.
+    void MakeOther(Slot& slot);
+    // The slot wants its second view: the person chose it for its session (the
+    // slot's `otherWanted`), or it follows the setting and that is on.
+    bool WantsOther(const Slot& slot) const;
+    // Gives each slot its second view while it wants one, and takes it away
+    // when it does not or its own panel is gone.
+    void SyncViews();
+    // The panel type of the second view: chat.view of a terminal.view leaf,
+    // terminal.view of a chat.view leaf, empty for every other slot.
+    QString OtherType(const Slot& slot) const;
     // The slot follows the setting: the leaf "terminal" of terminal.view,
     // the terminal of the default layout. A leaf that the user made with
-    // "Split with…" keeps its own type.
+    // "Split with…" opens in its own view.
     bool FollowsChat(const Slot& slot) const;
     void OnPanelTypesChanged();
     void OnPanelAboutToBeDestroyed(QQuickItem* panel);

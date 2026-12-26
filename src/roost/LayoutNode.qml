@@ -205,8 +205,8 @@ Item {
                         root.view.focusFed(slot.instanceId);
                     }
 
-                    // The chat of a session ("Answer in terminal") beside a terminal
-                    // slot that shows that chat.
+                    // A chat slot asks for the terminal of its session ("Answer
+                    // in terminal").
                     function onTerminalRequested() {
                         root.view.showTerminalOf(slot.instanceId);
                     }
@@ -217,6 +217,20 @@ Item {
 
                     function onWidthStepRequested(step) {
                         root.stepWidth(step);
+                    }
+                }
+
+                // The terminal that a chat slot shows asks like a terminal slot.
+                Connections {
+                    target: slot.otherPanel
+                    ignoreUnknownSignals: true
+
+                    function onRemoveRequested(session) {
+                        root.view.askFrom(slot.instanceId, "askRemove", session);
+                    }
+
+                    function onRespawnRequested(session) {
+                        root.view.askFrom(slot.instanceId, "askRespawn", session);
                     }
                 }
             }
