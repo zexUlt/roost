@@ -121,10 +121,11 @@ error and warning counts of the log item in the status bar. Installed with the
 logs plugin as QML.
 
 Version 3.55.0: the paths of icons/outline/dots.svg, icons/outline/x.svg,
-icons/outline/link.svg, icons/outline/link-off.svg and
-icons/outline/layout-columns.svg are in src/roost/PanelHeader.qml, the menu,
-close, links and "Split with…" buttons of the header of a panel. Compiled into
-roost as QML.
+icons/outline/link.svg, icons/outline/link-off.svg,
+icons/outline/layout-columns.svg, icons/outline/terminal-2.svg and
+icons/outline/message.svg are in src/roost/PanelHeader.qml, the menu, close,
+links, "Split with…" and chat/terminal switch buttons of the header of a panel.
+Compiled into roost as QML.
 
 Version 3.55.0: the paths of icons/outline/arrows-sort.svg, icons/outline/plus.svg
 and icons/outline/arrow-left.svg are in plugins/sessions/qml/SessionsPanel.qml,

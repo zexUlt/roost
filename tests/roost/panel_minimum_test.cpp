@@ -13,6 +13,7 @@
 #include <QSaveFile>
 #include <QTest>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include "helpers/layout_window.hpp"
@@ -107,6 +108,15 @@ private:
     // header's, the larger): it grows with the font.
     double ListMinimum() {
         return SlotByInstance("list")->property("minimumWidth").toDouble();
+    }
+
+    // The same of the terminal: what it declares, or what its header needs
+    // (the button of the other view is in the narrow one too), the larger.
+    double TerminalMinimum() {
+        const QQuickItem* const header =
+            SlotByInstance("terminal")->findChild<QQuickItem*>("panelHeader");
+        return std::max(Declared("terminal", "minimumWidth"),
+                        header->property("minimumWidth").toDouble());
     }
 
     double Wide(const QString& instance) {
@@ -449,9 +459,9 @@ private slots:
             "session", {.From = "list", .Output = "selected", .Problem = {}});
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
-        const double declared = Declared("terminal", "minimumWidth");
-        QVERIFY(declared > 0);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), declared, TIMEOUT_MS);
+        QVERIFY(Declared("terminal", "minimumWidth") > 0);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), TerminalMinimum(),
+                                  TIMEOUT_MS);
     }
 
     void ASplitInsideASplitNeedsWhatItsChildrenNeed() {
@@ -474,8 +484,7 @@ private slots:
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
         // The column is as wide as the wider of the list and the terminal.
-        const double column =
-            std::max(ListMinimum(), Declared("terminal", "minimumWidth"));
+        const double column = std::max(ListMinimum(), TerminalMinimum());
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), column, TIMEOUT_MS);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), column, TIMEOUT_MS);
         const auto left = [&](const QString& instance) {
@@ -545,29 +554,35 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
-        // The fixed children take 800 px, more than the window leaves for the
-        // list that takes the rest: it keeps its minimum, and the children
-        // before the last are as the layout says. The window is as wide as the
-        // list's minimum, the three dividers, the four fixed sizes and half
-        // way between the second list's minimum and its 400 px: whatever the
-        // font, the second list gives up part of its size, not all of it.
+        // The fixed children take 800 px and a little more, more than the
+        // window leaves for the list that takes the rest: it keeps its minimum,
+        // and the children before the last are as the layout says. The window
+        // is as wide as the list's minimum, the three dividers, the four fixed
+        // sizes and half way between the second list's minimum and its 400 px:
+        // whatever the font, the second list gives up part of its size, not all
+        // of it.
         const double listMinimum = ListMinimum();
-        const int windowWidth = 3 + 400 + static_cast<int>(listMinimum) +
+        const int terminal =
+            std::max(200, static_cast<int>(std::ceil(TerminalMinimum())));
+        const int windowWidth = 3 + 2 * terminal +
+                                static_cast<int>(listMinimum) +
                                 (static_cast<int>(listMinimum) + 400) / 2;
-        const double secondList = windowWidth - 3 - 400 - listMinimum;
+        const double secondList = windowWidth - 3 - 2 * terminal - listMinimum;
         QVERIFY(secondList > listMinimum && secondList < 400);
         Window()->resize(windowWidth, 600);
         Layout layout;
         layout.Root = Split(true,
                             {Leaf("list", LIST), LinkedTerminal("terminal"),
                              LinkedTerminal("terminal-2"), Leaf("list2", LIST)},
-                            {LayoutSize::Rest(), LayoutSize::Px(200),
-                             LayoutSize::Px(200), LayoutSize::Px(400)});
+                            {LayoutSize::Rest(), LayoutSize::Px(terminal),
+                             LayoutSize::Px(terminal), LayoutSize::Px(400)});
         Shell_->SetLayout(layout);
         WaitForLayout({{"list", "terminal"}}, false);
         QTRY_COMPARE_WITH_TIMEOUT(Wide("list"), ListMinimum(), TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"), 200.0, TIMEOUT_MS);
-        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"), 200.0, TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal"),
+                                  static_cast<double>(terminal), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Wide("terminal-2"),
+                                  static_cast<double>(terminal), TIMEOUT_MS);
         // The room for the first list is short of its minimum, and the last
         // child gives up the rest, above its own minimum (the second list has
         // the same one as the first).
@@ -676,8 +691,8 @@ private slots:
                                  ->findChild<QQuickItem*>("toolBar")
                                  ->property("leastWidth")
                                  .toDouble();
-        const int pairMinimum = static_cast<int>(std::max(
-            ListMinimum() + Declared("terminal", "minimumWidth") + 1, strip));
+        const int pairMinimum = static_cast<int>(
+            std::max(ListMinimum() + TerminalMinimum() + 1, strip));
         QTRY_COMPARE_WITH_TIMEOUT(Window()->minimumWidth(), pairMinimum,
                                   TIMEOUT_MS);
         QVERIFY(pairMinimum >= ListMinimum() + 1);
@@ -693,8 +708,7 @@ private slots:
         // manager that refuses a smaller size; Qt itself raises a window that
         // is under a new minimum.)
         const int fourMinimum = static_cast<int>(
-            ListMinimum() + 2 * Declared("terminal", "minimumWidth") +
-            ListMinimum() + 3 * 1);
+            ListMinimum() + 2 * TerminalMinimum() + ListMinimum() + 3 * 1);
         Layout layout;
         layout.Root = Split(true,
                             {Leaf("list", LIST), LinkedTerminal("terminal"),

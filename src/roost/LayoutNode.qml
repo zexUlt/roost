@@ -126,6 +126,7 @@ Item {
                 askedStore: root.view.viewAsked
                 resolveSource: instance => root.view.slotOf(instance)
                 terminalLeafShows: session => root.view.terminalLeafShows(session)
+                viewRefusal: one => root.view.viewRefusal(one)
                 canClose: root.view.describe(root.node.instance).canClose
                 hasInputs: root.view.describe(root.node.instance).hasInputs
                 onLinksRequested: root.view.edit("editLinks", {

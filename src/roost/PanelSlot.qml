@@ -55,6 +55,11 @@ FocusScope {
     // Whether a terminal.view leaf shows the terminal of a session; given by
     // the layout view.
     property var terminalLeafShows: session => false
+    // Why the slot cannot switch between chat and terminal, "" if it can; given
+    // by the layout view, which knows the other slots.
+    property var viewRefusal: slot => ""
+    readonly property bool hasOtherView: root.panelType === "terminal.view" || root.chatLeaf
+    readonly property string switchRefusal: root.viewRefusal(root)
 
     // How narrow and how low the panel may get: its optional properties
     // `minimumWidth` and `minimumHeight`, 40 when it declares none, a value
@@ -155,27 +160,18 @@ FocusScope {
         return root.inChat(s) === chat ? s : null;
     }
 
-    // The command chat.toggleView: the other view of the session the slot
-    // shows. Returns why it cannot, or "".
+    // The command chat.toggleView and the button of the header: the other view
+    // of the session the slot shows. Returns why it cannot, or "".
     function toggleView() {
+        const why = root.viewRefusal(root);
+        if (why !== "") {
+            return why;
+        }
         const s = root.linkedSession;
-        if (root.panelType !== "terminal.view" && !root.chatLeaf) {
-            return "this panel has no chat view (Open Chat opens one beside it)";
-        }
-        if (s === null) {
-            return "this panel shows no session";
-        }
-        const toChat = !root.inChat(s);
-        if (toChat && !root.chatAgents.includes(s.agent)) {
-            return "the agent of this session has no chat";
-        }
-        if (root.otherUnavailable) {
-            return root.chatLeaf ? "the terminal panel could not be made, so this session stays in the chat" : "the chat panel could not be made, so this session stays in the terminal";
-        }
         root.viewFor = {
             "agent": s.agent,
             "id": s.id,
-            "view": toChat ? "chat" : "terminal"
+            "view": root.inChat(s) ? "terminal" : "chat"
         };
         return "";
     }

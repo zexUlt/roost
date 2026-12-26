@@ -1104,6 +1104,24 @@ private slots:
                                  TIMEOUT_MS);
     }
 
+    // The list and the files have no second view: no button that switches it,
+    // and no place for one.
+    void TheListAndTheFilesHaveNoSwitchButton() {
+        BootArtifacts(false, ListShellArtifacts());
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        for (const char* instance : {"list", "artifacts"}) {
+            QQuickItem* const button = InHeader(instance, "panelSwitchView");
+            QVERIFY2(button != nullptr && !button->isVisible(), instance);
+            QCOMPARE(SlotByInstance(instance)
+                         ->findChild<QQuickItem*>("panelHeader")
+                         ->property("switchStep")
+                         .toInt(),
+                     0);
+        }
+    }
+
     // A header narrower than `fullWidth` has the menu and the close only; at
     // `fullWidth` it has all four, and nothing of them is outside the header or
     // over another. The header is made narrow by freeing its right edge: the
