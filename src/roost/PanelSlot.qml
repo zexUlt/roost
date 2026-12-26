@@ -52,6 +52,9 @@ FocusScope {
     property string brokenLinks: ""
     // The slot of an instance id, or null; given by the layout view.
     property var resolveSource: instance => null
+    // Whether a terminal.view leaf shows the terminal of a session; given by
+    // the layout view.
+    property var terminalLeafShows: session => false
 
     // How narrow and how low the panel may get: its optional properties
     // `minimumWidth` and `minimumHeight`, 40 when it declares none, a value
@@ -98,6 +101,17 @@ FocusScope {
             delete root.askedStore[root.instanceId];
         } else {
             root.askedStore[root.instanceId] = root.viewFor;
+        }
+    }
+    // A chat slot gives the terminal of its session up to a terminal.view leaf
+    // that shows it: it is the chat again, the choice gone. Only chat slots
+    // give way, and to terminal slots alone, so none can take it back in turn.
+    readonly property bool yields: root.chatLeaf && root.otherWanted && root.terminalLeafShows(root.linkedSession)
+    // Later: the choice is what `yields` reads.
+    onYieldsChanged: Qt.callLater(root.giveWay)
+    function giveWay() {
+        if (root.yields) {
+            root.viewFor = null;
         }
     }
     // Written by the shell: the setting `openInChat` for the terminal of the
@@ -151,7 +165,8 @@ FocusScope {
         if (s === null) {
             return "this panel shows no session";
         }
-        if (!root.chatAgents.includes(s.agent)) {
+        const toChat = !root.inChat(s);
+        if (toChat && !root.chatAgents.includes(s.agent)) {
             return "the agent of this session has no chat";
         }
         if (root.otherUnavailable) {
@@ -160,7 +175,7 @@ FocusScope {
         root.viewFor = {
             "agent": s.agent,
             "id": s.id,
-            "view": root.inChat(s) ? "terminal" : "chat"
+            "view": toChat ? "chat" : "terminal"
         };
         return "";
     }

@@ -31,7 +31,8 @@ Item {
     // Instance id -> the view (terminal or chat) that the person chose for a
     // session of the slot ("Answer in terminal", chat.toggleView); written by
     // the slots, and it outlives them: a layout that is published again makes
-    // new slots.
+    // new slots. It goes with the leaf (`onTreeChanged`): a new leaf may get
+    // the same instance id.
     readonly property var viewAsked: ({})
     // The strip the hidden lists collapse into: `stripWidth` wide, at the edge
     // of the layout where the lists were (the end when the first hidden list
@@ -179,7 +180,15 @@ Item {
     // goes with it. A layout that is replaced names none: the ring goes to its
     // first panel, as the keyboard does at start, and the keyboard follows when
     // the slot that had it is deleted and left it nowhere.
-    onTreeChanged: Qt.callLater(view.keepRing)
+    onTreeChanged: {
+        // At once, before a later tree can give the id to a new leaf.
+        for (const id of Object.keys(view.viewAsked)) {
+            if (view.tree === null || view.stackAbove(view.tree, id, []) === null) {
+                delete view.viewAsked[id];
+            }
+        }
+        Qt.callLater(view.keepRing);
+    }
 
     function keepRing() {
         if (view.lastFocused === "" || view.pendingFocus !== "" || view.holdsLastFocused(view.tree)) {
@@ -609,7 +618,9 @@ Item {
             throw new Error("no panel here shows a session");
         }
         if (target.chatLeaf && !target.otherShown && view.terminalElsewhere(target, target.linkedSession)) {
-            throw new Error("the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)");
+            const session = target.linkedSession;
+            const panel = Object.values(view.slots).some(slot => slot.panelType === "terminal.view" && slot.sameSession(slot.linkedSession, session));
+            throw new Error(panel ? "the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)" : "another chat panel already shows the terminal of this session (switch that panel back to the chat first)");
         }
         // The other view of a plugin that is not loaded would be no panel.
         if ((target.chatLeaf || target.panelType === "terminal.view") && !target.otherShown && target.linkedSession !== null && !view.panelTypes.includes(target.otherType)) {
@@ -644,6 +655,12 @@ Item {
     // terminal.view leaf, or a chat that shows its terminal.
     function terminalElsewhere(own, session) {
         return Object.values(view.slots).some(slot => slot !== own && (slot.panelType === "terminal.view" || slot.shownType === "terminal.view") && slot.sameSession(slot.linkedSession, session));
+    }
+
+    // Whether a terminal.view leaf shows the terminal of `session`, not its
+    // chat.
+    function terminalLeafShows(session) {
+        return Object.values(view.slots).some(slot => slot.panelType === "terminal.view" && !slot.inChat(slot.linkedSession) && slot.sameSession(slot.linkedSession, session));
     }
 
     // "Answer in terminal" of the chat panel `instance`: the terminal slots

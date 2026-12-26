@@ -125,6 +125,7 @@ Item {
                 chatAgents: root.view.chatAgents
                 askedStore: root.view.viewAsked
                 resolveSource: instance => root.view.slotOf(instance)
+                terminalLeafShows: session => root.view.terminalLeafShows(session)
                 canClose: root.view.describe(root.node.instance).canClose
                 hasInputs: root.view.describe(root.node.instance).hasInputs
                 onLinksRequested: root.view.edit("editLinks", {

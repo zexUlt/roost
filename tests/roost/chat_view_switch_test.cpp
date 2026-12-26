@@ -1225,6 +1225,20 @@ private:
                                   QString(), TIMEOUT_MS);
     }
 
+    // ChatAlone with the session ONE, switched to the terminal.
+    void ChatAloneInTerminal() {
+        ChatAlone();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn("chat.view-2", ONE), TIMEOUT_MS);
+        FocusSlot("chat.view-2");
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn("chat.view-2", ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
+    }
+
 private slots:
     void AChatAloneSwitchesToTheTerminalAndBack() {
         Boot();
@@ -1315,6 +1329,122 @@ private slots:
         QMetaObject::invokeMethod(PanelByInstance(chat), "answerInTerminal");
         QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(chat, ONE), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard(chat), TIMEOUT_MS);
+    }
+
+    // A new leaf takes the instance id of the closed one, not its choice.
+    void AClosedChatLeafForgetsTheTerminal() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ChatAloneInTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString chat = "chat.view-2";
+        QCOMPARE(RunError("layout.close"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(chat) == nullptr, TIMEOUT_MS);
+        KeyboardSettled();
+        FocusSlot("list");
+        SplitFocused(true, CHAT_VIEW);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, ONE), TIMEOUT_MS);
+    }
+
+    void OpenChatAfterUndoOfTheChatLeafIsAChat() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ChatAloneInTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString chat = "chat.view-2";
+        // The split of the chat, then the close of the terminal.
+        QCOMPARE(RunError("layout.undo"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(chat) == nullptr, TIMEOUT_MS);
+        QCOMPARE(RunError("layout.undo"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        KeyboardSettled();
+        FocusSlot(SLOT);
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, ONE) && TerminalShows(ONE),
+                                 TIMEOUT_MS);
+    }
+
+    void AChatLeafYieldsTheSessionToATerminalLeaf() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ChatAloneInTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString chat = "chat.view-2";
+        const QString split = "terminal.view-2";
+        FocusSlot("list");
+        SplitFocused(true, TERMINAL_VIEW);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(split, ONE) && ChatIn(chat, ONE),
+                                 TIMEOUT_MS);
+        KeyboardSettled();
+        QVERIFY(!HasKeyboard(chat));
+        // The choice is gone, not held back: the chat stays one.
+        FocusSlot(split);
+        QCOMPARE(RunError("layout.close"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(split) == nullptr, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, ONE), TIMEOUT_MS);
+    }
+
+    void AChatLeafOfAnAgentWithoutAChatSwitchesToTheTerminal() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ChatAlone();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString chat = "chat.view-2";
+        Select("claude", ALPHA);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(chat, ALPHA), TIMEOUT_MS);
+        FocusSlot(chat);
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(chat, ALPHA), TIMEOUT_MS);
+        // There is no chat to go back to.
+        const QString error = RunError("chat.toggleView");
+        QVERIFY2(error.contains("no chat"), qPrintable(error));
+        QVERIFY(TerminalIn(chat, ALPHA));
+    }
+
+    void TheSecondOfTwoChatsNamesTheOneThatShowsTheTerminal() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        ChatAlone();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        const QString first = "chat.view-2";
+        const QString second = "chat.view-3";
+        FocusSlot("list");
+        SplitFocused(true, CHAT_VIEW);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(second) != nullptr,
+                                 TIMEOUT_MS);
+        KeyboardSettled();
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatIn(first, ONE) && ChatIn(second, ONE),
+                                 TIMEOUT_MS);
+        FocusSlot(first);
+        QCOMPARE(RunError("chat.toggleView"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalIn(first, ONE), TIMEOUT_MS);
+        FocusSlot(second);
+        const QString error = RunError("chat.toggleView");
+        QVERIFY2(error.contains("another chat panel") &&
+                     !error.contains("terminal panel"),
+                 qPrintable(error));
+        QVERIFY(ChatIn(second, ONE));
     }
 
     // "Split with… Chat" of the menu of the terminal (the command with the
