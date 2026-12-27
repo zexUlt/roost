@@ -617,19 +617,37 @@ Item {
         if (target === null) {
             throw new Error("no panel here shows a session");
         }
-        if (target.chatLeaf && !target.otherShown && view.terminalElsewhere(target, target.linkedSession)) {
-            const session = target.linkedSession;
-            const panel = Object.values(view.slots).some(slot => slot.panelType === "terminal.view" && slot.sameSession(slot.linkedSession, session));
-            throw new Error(panel ? "the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)" : "another chat panel already shows the terminal of this session (switch that panel back to the chat first)");
-        }
-        // The other view of a plugin that is not loaded would be no panel.
-        if ((target.chatLeaf || target.panelType === "terminal.view") && !target.otherShown && target.linkedSession !== null && !view.panelTypes.includes(target.otherType)) {
-            throw new Error("there is no panel type " + target.otherType + ": is the plugin " + target.otherType.split(".")[0] + " disabled?");
-        }
         const why = target.toggleView();
         if (why !== "") {
             throw new Error(why);
         }
+    }
+
+    // Why the slot cannot show the other view of its session, "" if it can: for
+    // chat.toggleView and the button of the header (`PanelSlot.switchRefusal`).
+    function viewRefusal(slot) {
+        const session = slot.linkedSession;
+        if (slot.chatLeaf && !slot.otherShown && view.terminalElsewhere(slot, session)) {
+            const panel = Object.values(view.slots).some(one => one.panelType === "terminal.view" && one.sameSession(one.linkedSession, session));
+            return panel ? "the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)" : "another chat panel already shows the terminal of this session (switch that panel back to the chat first)";
+        }
+        // The other view of a plugin that is not loaded would be no panel.
+        if (slot.hasOtherView && !slot.otherShown && session !== null && !view.panelTypes.includes(slot.otherType)) {
+            return "there is no panel type " + slot.otherType + ": is the plugin " + slot.otherType.split(".")[0] + " disabled?";
+        }
+        if (!slot.hasOtherView) {
+            return "this panel has no chat view (Open Chat opens one beside it)";
+        }
+        if (session === null) {
+            return "this panel shows no session";
+        }
+        if (!slot.inChat(session) && !view.chatAgents.includes(session.agent)) {
+            return "the agent of this session has no chat";
+        }
+        if (slot.otherUnavailable) {
+            return slot.chatLeaf ? "the terminal panel could not be made, so this session stays in the chat" : "the chat panel could not be made, so this session stays in the terminal";
+        }
+        return "";
     }
 
     // The commands chat.model, chat.effort, chat.context and chat.usage: a

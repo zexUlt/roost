@@ -44,6 +44,26 @@ const QString TERMINAL_VIEW = QStringLiteral("terminal.view");
 const QString CHAT_VIEW = QStringLiteral("chat.view");
 const QString SLOT = QStringLiteral("terminal");
 
+// The dark theme for the pictures, as in panel_header_test.cpp.
+const QByteArray DARK_THEME = R"({
+    "windowBackground": "#11161c", "windowText": "#e6edf3",
+    "controlBackground": "#1b222a", "inputBackground": "#151b22",
+    "panelBackground": "#1a2129", "overlayBackground": "#f21a2129",
+    "text": "#e6edf3", "textStrong": "#e6edf3",
+    "textSecondary": "#a9b6c3", "textMuted": "#93a1b0",
+    "accent": "#7fb0ff", "accentTint": "#1c2f4d",
+    "selection": "#2a4a7a", "cursorFocused": "#1e2a3a",
+    "cursorUnfocused": "#1a222b", "warning": "#e0b36a",
+    "error": "#ff7b80", "canvas": "#11161c", "surface": "#1a2129",
+    "line": "#2b3540", "selectedBackground": "#1c2f4d",
+    "focus": "#7fb0ff", "primary": "#3d78d8",
+    "primaryHover": "#4a86e8", "hoverBackground": "#212a34",
+    "pressedBackground": "#2a3542", "codeBackground": "#232d38",
+    "promptBackground": "#1c2f4d", "stateWorking": "#6fcf8a",
+    "primaryText": "#ffffff", "terminalBackground": "#11161c",
+    "terminalForeground": "#d6dde4"
+})";
+
 // A key of the terminal, in keymap.json: it runs a command of the fixture.
 const QByteArray KEYMAP =
     R"([{"key": "Ctrl+Alt+Y", "command": "fixture.echo",
@@ -105,6 +125,7 @@ private:
     std::optional<ScopedEnv> Home_;
     std::optional<ScopedEnv> Socket_;
     std::optional<ScopedEnv> Config_;
+    std::optional<ScopedEnv> Theme_;
 
     QString PluginDir() const { return Dir_->filePath("plugins/fixchat"); }
 
@@ -681,6 +702,7 @@ private slots:
     }
     void cleanup() {
         Teardown();
+        Theme_.reset();
         Config_.reset();
         Socket_.reset();
         Home_.reset();
@@ -1239,7 +1261,213 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(HasKeyboard("chat.view-2"), TIMEOUT_MS);
     }
 
+    // The button of the header of the slot that switches the view; null if the
+    // slot is not there.
+    QQuickItem* SwitchButton(const QString& instance) {
+        QQuickItem* const slot = SlotByInstance(instance);
+        return slot == nullptr
+                   ? nullptr
+                   : slot->findChild<QQuickItem*>("panelSwitchView");
+    }
+    static QString Attached(QQuickItem* item, const QString& expression) {
+        return item == nullptr
+                   ? QString()
+                   : QQmlExpression(qmlContext(item), item, expression)
+                         .evaluate()
+                         .toString();
+    }
+    // The button is on screen, on or off as `enabled`, and says `tip`.
+    bool SwitchSays(const QString& instance, bool enabled, const QString& tip,
+                    const QString& why = {}) {
+        QQuickItem* const button = SwitchButton(instance);
+        return IsShown(button) && button->isEnabled() == enabled &&
+               Attached(button, "Accessible.name") == tip &&
+               button->property("tip").toString() == tip &&
+               Attached(button, "Accessible.description") == why;
+    }
+    void ClickSwitch(const QString& instance) {
+        QQuickItem* const button = SwitchButton(instance);
+        QVERIFY(button != nullptr);
+        const QPoint center =
+            button
+                ->mapToScene(QPointF(button->width() / 2, button->height() / 2))
+                .toPoint();
+        QTest::mouseMove(Window(), center);
+        QTest::mouseClick(Window(), Qt::LeftButton, Qt::NoModifier, center);
+    }
+    static QRectF SceneRect(QQuickItem* item) {
+        return item->mapRectToScene(
+            QRectF(0, 0, item->width(), item->height()));
+    }
+    void UseDarkTheme() {
+        QFile theme(Dir_->filePath("dark-theme.json"));
+        QVERIFY(theme.open(QIODevice::WriteOnly));
+        theme.write(DARK_THEME);
+        theme.close();
+        Theme_.emplace("ROOST_TEST_THEME_FILE",
+                       Dir_->filePath("dark-theme.json").toUtf8());
+    }
+
 private slots:
+    void TheHeaderButtonSwitchesTheViewBothWays_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void TheHeaderButtonSwitchesTheViewBothWays() {
+        QFETCH(bool, dark);
+        const QString look = dark ? "dark" : "light";
+        if (dark) {
+            UseDarkTheme();
+        }
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        if (dark) {
+            const QFuture<rpc::Result> set = Api_->Store().Set(
+                QStringLiteral("settings"), QJsonObject{{"theme", "test"}});
+            QTRY_VERIFY_WITH_TIMEOUT(set.isFinished(), TIMEOUT_MS);
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(SLOT, true, "Switch to Chat"),
+                                 TIMEOUT_MS);
+        FocusSlot(SLOT);
+        QVERIFY(testing::SaveSnapshot(Window(), look + "-terminal"));
+
+        ClickSwitch(SLOT);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Chat()->hasActiveFocus(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(SLOT, true, "Switch to Terminal"),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), look + "-chat"));
+
+        ClickSwitch(SLOT);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(PanelByInstance(SLOT)->hasActiveFocus(),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(SLOT, true, "Switch to Chat"),
+                                 TIMEOUT_MS);
+    }
+
+    void TheHeaderButtonLeavesTheKeyboardInTheOtherPanel() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(SLOT, true, "Switch to Chat"),
+                                 TIMEOUT_MS);
+        // The list has no second view: no button in its header.
+        QVERIFY(SwitchButton("list") != nullptr);
+        QVERIFY(!SwitchButton("list")->isVisible());
+        FocusSlot("list");
+
+        ClickSwitch(SLOT);
+        QTRY_VERIFY_WITH_TIMEOUT(ChatShows(ONE), TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(Calls("open"), 1, TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(HasKeyboard("list"));
+
+        ClickSwitch(SLOT);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(HasKeyboard("list"));
+    }
+
+    // Off, the button says why, and turns on when the reason is gone. The
+    // narrow header keeps it.
+    void TheHeaderButtonIsOffWithTheReason() {
+        Boot();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(SLOT, false, "Switch to Chat",
+                                            "this panel shows no session"),
+                                 TIMEOUT_MS);
+        Select("claude", ALPHA);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ALPHA), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SwitchSays(SLOT, false, "Switch to Chat",
+                       "the agent of this session has no chat"),
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "off"));
+        ClickSwitch(SLOT);
+        WAIT_FOR_EFFECTS();
+        QVERIFY(TerminalShows(ALPHA));
+        QVERIFY(Chat() == nullptr);
+        // The pointer on the button: the tip says why. Away and back, as the
+        // case before may have left it there and Qt sends no move in place.
+        const QPoint onSwitch =
+            SceneRect(SwitchButton(SLOT)).center().toPoint();
+        QTest::mouseMove(Window(), onSwitch + QPoint(0, 200));
+        QTest::mouseMove(Window(), onSwitch);
+        QQuickItem* const off =
+            SlotByInstance(SLOT)->findChild<QQuickItem*>("panelSwitchViewOff");
+        QTRY_COMPARE_WITH_TIMEOUT(Attached(off, "ToolTip.visible"),
+                                  QString("true"), TIMEOUT_MS);
+        QCOMPARE(Attached(off, "ToolTip.text"),
+                 QString("Switch to Chat\nNot now: the agent of this session "
+                         "has no chat"));
+        QVERIFY(testing::SaveSnapshot(Window(), "off-tip"));
+
+        Select("fixchat", ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(TerminalShows(ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(SLOT, true, "Switch to Chat"),
+                                 TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!off->isVisible(), TIMEOUT_MS);
+
+        // A chat beside the terminal of its session, until the terminal goes.
+        const QString side = "chat.view-2";
+        FocusSlot("list");
+        QCOMPARE(RunError("chat.open"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(BothShow(side, ONE), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SwitchSays(side, false, "Switch to Terminal",
+                       "the chat beside the terminal has no other view (use "
+                       "Switch Between Chat and Terminal in the terminal "
+                       "panel)"),
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "side-chat"));
+        FocusSlot(SLOT);
+        QCOMPARE(RunError("layout.close"), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(SlotByInstance(SLOT) == nullptr, TIMEOUT_MS);
+        KeyboardSettled();
+        QTRY_VERIFY_WITH_TIMEOUT(SwitchSays(side, true, "Switch to Terminal"),
+                                 TIMEOUT_MS);
+
+        QQuickItem* const header =
+            SlotByInstance(side)->findChild<QQuickItem*>("panelHeader");
+        QVERIFY(header != nullptr);
+        QObject* const anchors = header->property("anchors").value<QObject*>();
+        const QMetaObject* const meta = anchors->metaObject();
+        QVERIFY(meta->property(meta->indexOfProperty("right")).reset(anchors));
+        const qreal least = header->property("minimumWidth").toReal();
+        header->setWidth(least);
+        QTRY_VERIFY_WITH_TIMEOUT(header->property("narrow").toBool(),
+                                 TIMEOUT_MS);
+        const auto in = [&](const char* name) {
+            return header->findChild<QQuickItem*>(name);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !in("panelSplit")->isVisible() && !in("panelLinks")->isVisible(),
+            TIMEOUT_MS);
+        QVERIFY(IsShown(SwitchButton(side)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            SceneRect(in("panelClose")).right() <= SceneRect(header).right(),
+            TIMEOUT_MS);
+        QVERIFY(SceneRect(in("panelHeaderTitle")).right() <=
+                SceneRect(SwitchButton(side)).left());
+        QVERIFY(SceneRect(SwitchButton(side)).right() <=
+                SceneRect(in("panelMenuButton")).left());
+        QVERIFY(SceneRect(in("panelMenuButton")).right() <=
+                SceneRect(in("panelClose")).left());
+        QVERIFY(testing::SaveSnapshot(Window(), "narrow"));
+    }
+
     void AChatAloneSwitchesToTheTerminalAndBack() {
         Boot();
         if (QTest::currentTestFailed()) {

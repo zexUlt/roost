@@ -15,12 +15,11 @@ import Roost.Api
 // header writes the width left for the controls into `panelControlsRoom` of the
 // panel, if it declares that.
 //
-// The buttons of the layout (links, Split with…, the menu, the close) show
-// while the pointer is on the slot, the keyboard is in it, or the menu that
-// they opened is open, and take no keyboard; the links button of a panel that
-// has inputs shows always: it is a state, not an action. The place for them is
-// always taken, so that the title does not move. A header narrower than
-// `fullWidth` has the menu and the close only: the others stay in the menu.
+// The buttons of the layout (the other view, links, Split with…, the menu, the
+// close) show always, save while roostd is waited for, and take no keyboard.
+// The first is there for a slot with a second view (chat and terminal) only. A
+// header narrower than `fullWidth` has no links and Split with…: they stay in
+// the menu.
 Item {
     id: root
 
@@ -51,13 +50,15 @@ Item {
         return typeof wanted === "number" && Number.isFinite(wanted) ? Math.max(80, Math.ceil(wanted)) : 80;
     }
     readonly property int buttonStep: Roost.theme.iconButtonSize + Roost.theme.spaceSmall
-    // The room of the buttons of the layout: links, Split with…, the menu and
-    // the close; the narrow header has the last two. A panel with no inputs
-    // has no place for the links button, so that its own controls stand right
+    // The room of the buttons of the layout: the other view, links, Split with…,
+    // the menu and the close; the narrow header has no links and Split with…. A
+    // panel with no inputs has no place for the links button, and a panel with
+    // no second view none for the first, so that its own controls stand right
     // before the others.
+    readonly property int switchStep: root.slot.hasOtherView ? root.buttonStep : 0
     readonly property int linksStep: root.hasInputs ? root.buttonStep : 0
-    readonly property int fullButtonsWidth: 3 * Roost.theme.iconButtonSize + 2 * Roost.theme.spaceSmall + root.linksStep
-    readonly property int narrowButtonsWidth: 2 * Roost.theme.iconButtonSize + Roost.theme.spaceSmall
+    readonly property int fullButtonsWidth: 3 * Roost.theme.iconButtonSize + 2 * Roost.theme.spaceSmall + root.switchStep + root.linksStep
+    readonly property int narrowButtonsWidth: 2 * Roost.theme.iconButtonSize + Roost.theme.spaceSmall + root.switchStep
     readonly property real fixedWidth: root.leftPadding + root.titleMinimum + Roost.theme.panelGap + Roost.theme.space
     // The controls of the shown panel (`panelControls`), or null, and the room
     // they take: their width and the space before them, 0 when they show nothing.
@@ -71,13 +72,13 @@ Item {
     readonly property real controlsHeight: root.controls !== null ? root.controls.implicitHeight : 0
     readonly property real holderHeight: Math.max(Roost.theme.iconButtonSize, root.controlsHeight)
     readonly property real controlsSpan: root.controlsWidth > 0 ? Roost.theme.space + root.controlsWidth : 0
-    // The width at which the header has all four buttons and the title keeps
+    // The width at which the header has all its buttons and the title keeps
     // its minimum, with the controls of the panel.
     readonly property real fullWidth: root.fixedWidth + root.controlsSpan + root.fullButtonsWidth
     readonly property bool narrow: root.width < root.fullWidth
     readonly property int buttonsWidth: root.narrow ? root.narrowButtonsWidth : root.fullButtonsWidth
     readonly property real minimumWidth: root.fixedWidth + root.controlsSpan + root.narrowButtonsWidth
-    // What the controls may take when all four buttons are there: it does not
+    // What the controls may take when all the buttons are there: it does not
     // depend on `narrow`, which depends on the controls.
     readonly property real controlsRoom: Math.max(0, root.width - root.fixedWidth - Roost.theme.space - root.fullButtonsWidth)
     // The panel takes inputs (written by the layout node).
@@ -262,13 +263,51 @@ Item {
             Item {
                 anchors.fill: parent
 
+                // The command chat.toggleView for this panel. The picture and
+                // the name say what it switches to; off, the reason is the
+                // description and the tip of the item over it.
+                RoostIconButton {
+                    id: switchView
+
+                    readonly property bool toTerminal: root.slot.shownType === "chat.view"
+
+                    objectName: "panelSwitchView"
+                    x: 0
+                    visible: root.slot.hasOtherView && !root.waiting
+                    enabled: root.slot.switchRefusal === ""
+                    focusPolicy: Qt.NoFocus
+                    tip: toTerminal ? "Switch to Terminal" : "Switch to Chat"
+                    Accessible.description: root.slot.switchRefusal
+                    key: {
+                        Roost.keymapRevision;
+                        return Roost.keyOf("chat.toggleView");
+                    }
+                    // Tabler Icons, icons/outline/terminal-2.svg and message.svg (THIRD_PARTY_LICENSES).
+                    paths: toTerminal ? '<path d="M8 9l3 3l-3 3"/><path d="M13 15l3 0"/><path d="M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12"/>' : '<path d="M8 9h8"/><path d="M8 13h6"/><path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"/>'
+                    onClicked: root.slot.toggleView()
+                }
+
+                // A button that is off gets no hover: its tip is here.
+                Item {
+                    objectName: "panelSwitchViewOff"
+                    anchors.fill: switchView
+                    visible: switchView.visible && !switchView.enabled
+                    ToolTip.visible: switchViewHover.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: switchView.tip + "\nNot now: " + root.slot.switchRefusal
+
+                    HoverHandler {
+                        id: switchViewHover
+                    }
+                }
+
                 // Opens the editor of the links of this panel, as the item
                 // Edit links… of the menu. `link` when the panel is fed,
                 // `link-off` when it has inputs and no link set, `link` in the warning
                 // colour when a link is set and does not work: the shape says it.
                 RoostIconButton {
                     objectName: "panelLinks"
-                    x: 0
+                    x: root.switchStep
                     visible: !root.narrow && root.hasInputs && !root.waiting
                     focusPolicy: Qt.NoFocus
                     tip: root.linksTip
@@ -285,7 +324,7 @@ Item {
                 // The menu of the panel types, under the button.
                 RoostIconButton {
                     objectName: "panelSplit"
-                    x: root.linksStep
+                    x: root.switchStep + root.linksStep
                     visible: !root.narrow && !root.waiting
                     focusPolicy: Qt.NoFocus
                     tip: "Split with…"
@@ -296,7 +335,7 @@ Item {
 
                 RoostIconButton {
                     objectName: "panelMenuButton"
-                    x: root.narrow ? 0 : root.linksStep + root.buttonStep
+                    x: root.switchStep + (root.narrow ? 0 : root.linksStep + root.buttonStep)
                     visible: !root.waiting
                     focusPolicy: Qt.NoFocus
                     tip: "Panel menu"
@@ -309,7 +348,7 @@ Item {
                 // panel cannot be closed: the button is off).
                 RoostIconButton {
                     objectName: "panelClose"
-                    x: root.narrow ? root.buttonStep : root.linksStep + 2 * root.buttonStep
+                    x: root.switchStep + (root.narrow ? root.buttonStep : root.linksStep + 2 * root.buttonStep)
                     visible: !root.waiting
                     enabled: root.slot.canClose
                     focusPolicy: Qt.NoFocus
