@@ -31,7 +31,8 @@ Item {
     // Instance id -> the view (terminal or chat) that the person chose for a
     // session of the slot ("Answer in terminal", chat.toggleView); written by
     // the slots, and it outlives them: a layout that is published again makes
-    // new slots.
+    // new slots. It goes with the leaf (`onTreeChanged`): a new leaf may get
+    // the same instance id.
     readonly property var viewAsked: ({})
     // The strip the hidden lists collapse into: `stripWidth` wide, at the edge
     // of the layout where the lists were (the end when the first hidden list
@@ -179,7 +180,15 @@ Item {
     // goes with it. A layout that is replaced names none: the ring goes to its
     // first panel, as the keyboard does at start, and the keyboard follows when
     // the slot that had it is deleted and left it nowhere.
-    onTreeChanged: Qt.callLater(view.keepRing)
+    onTreeChanged: {
+        // At once, before a later tree can give the id to a new leaf.
+        for (const id of Object.keys(view.viewAsked)) {
+            if (view.tree === null || view.stackAbove(view.tree, id, []) === null) {
+                delete view.viewAsked[id];
+            }
+        }
+        Qt.callLater(view.keepRing);
+    }
 
     function keepRing() {
         if (view.lastFocused === "" || view.pendingFocus !== "" || view.holdsLastFocused(view.tree)) {
@@ -417,6 +426,13 @@ Item {
         // The slot of the terminal already shows the chat of the session (the
         // setting `openInChat`): the keyboard goes there, no second chat.
         if (action === "openChat") {
+            // A chat slot that shows its terminal is the chat again.
+            const own = view.sessionSlotOf(target);
+            if (own !== null && own.chatLeaf && own.otherShown) {
+                own.viewFor = null;
+                own.forceActiveFocus();
+                return;
+            }
             const shown = view.chatShownInTerminalSlot(target);
             if (shown !== null) {
                 shown.forceActiveFocus();
@@ -592,8 +608,8 @@ Item {
         return target !== null && !view.companionTypes.includes(target.panelType) && target.shownType === "chat.view" ? target : null;
     }
 
-    // The command chat.toggleView: the terminal slot of the panel with the
-    // keyboard shows the other view of its session. The refusal is a thrown
+    // The command chat.toggleView: the slot of the session of the panel with
+    // the keyboard shows the other view of it. The refusal is a thrown
     // error, as that of `guarded`: the strip says why. The keyboard stays in the
     // slot (`PanelSlot.arrange`).
     function toggleChatView() {
@@ -601,8 +617,14 @@ Item {
         if (target === null) {
             throw new Error("no panel here shows a session");
         }
-        if (view.companionTypes.includes(target.panelType)) {
-            throw new Error("the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)");
+        if (target.chatLeaf && !target.otherShown && view.terminalElsewhere(target, target.linkedSession)) {
+            const session = target.linkedSession;
+            const panel = Object.values(view.slots).some(slot => slot.panelType === "terminal.view" && slot.sameSession(slot.linkedSession, session));
+            throw new Error(panel ? "the chat beside the terminal has no other view (use Switch Between Chat and Terminal in the terminal panel)" : "another chat panel already shows the terminal of this session (switch that panel back to the chat first)");
+        }
+        // The other view of a plugin that is not loaded would be no panel.
+        if ((target.chatLeaf || target.panelType === "terminal.view") && !target.otherShown && target.linkedSession !== null && !view.panelTypes.includes(target.otherType)) {
+            throw new Error("there is no panel type " + target.otherType + ": is the plugin " + target.otherType.split(".")[0] + " disabled?");
         }
         const why = target.toggleView();
         if (why !== "") {
@@ -629,8 +651,22 @@ Item {
         }
     }
 
+    // Whether a slot other than `own` is the terminal of `session`: a
+    // terminal.view leaf, or a chat that shows its terminal.
+    function terminalElsewhere(own, session) {
+        return Object.values(view.slots).some(slot => slot !== own && (slot.panelType === "terminal.view" || slot.shownType === "terminal.view") && slot.sameSession(slot.linkedSession, session));
+    }
+
+    // Whether a terminal.view leaf shows the terminal of `session`, not its
+    // chat.
+    function terminalLeafShows(session) {
+        return Object.values(view.slots).some(slot => slot.panelType === "terminal.view" && !slot.inChat(slot.linkedSession) && slot.sameSession(slot.linkedSession, session));
+    }
+
     // "Answer in terminal" of the chat panel `instance`: the terminal slots
-    // that show the chat of its session show the terminal instead.
+    // that show the chat of its session show the terminal instead; with no
+    // terminal of it anywhere, the chat shows it in place and takes the
+    // keyboard.
     function showTerminalOf(instance) {
         const chat = view.slotOf(instance);
         const session = chat !== null && chat.panel !== null ? (chat.panel.session ?? null) : null;
@@ -646,6 +682,14 @@ Item {
                     "view": "terminal"
                 };
             }
+        }
+        if (chat.panelType === "chat.view" && !view.terminalElsewhere(chat, session)) {
+            chat.viewFor = {
+                "agent": session.agent,
+                "id": session.id,
+                "view": "terminal"
+            };
+            chat.forceActiveFocus();
         }
     }
 
@@ -668,9 +712,10 @@ Item {
 
     function reopenFed(instance, session) {
         for (const slot of fedBy(instance)) {
-            const panel = slot.panel;
-            if (panel !== null && typeof panel.reopenWhenEnded === "function") {
-                panel.reopenWhenEnded(session);
+            for (const panel of [slot.panel, slot.otherPanel]) {
+                if (panel !== null && typeof panel.reopenWhenEnded === "function") {
+                    panel.reopenWhenEnded(session);
+                }
             }
         }
     }

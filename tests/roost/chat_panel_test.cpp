@@ -2862,6 +2862,11 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // A chat alone would give its place to the terminal.
+        AddTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         Open();
         QSignalSpy activated(PanelByInstance("list"), SIGNAL(activated()));
         QTRY_VERIFY_WITH_TIMEOUT(Line().startsWith("Chat needs"), TIMEOUT_MS);
@@ -7664,6 +7669,14 @@ private slots:
         if (QTest::currentTestFailed()) {
             return;
         }
+        // The card has "Answer in terminal": a chat alone would give its
+        // place to the terminal. Wider, so that the chat keeps the width of
+        // its footer with the terminal beside it.
+        Window()->setWidth(1600);
+        AddTerminal();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
         Open();
         QSignalSpy activated(PanelByInstance("list"), SIGNAL(activated()));
         const auto publish = [this](int rev, const QJsonObject& change,
@@ -8475,6 +8488,11 @@ private slots:
     void AnswerInTerminalRunsTheCommandOfTheList() {
         QJsonArray items{Message(0, "user", "Do it"), Tool(1, "waiting")};
         Boot({{"open", Result(Snapshot(items, "blocked"))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        // A chat alone would give its place to the terminal.
+        AddTerminal();
         if (QTest::currentTestFailed()) {
             return;
         }

@@ -227,7 +227,7 @@ private:
     // The chat of the terminal slot, which shows the session instead of the
     // terminal while `openInChat` is on.
     QQuickItem* ChatPanel() {
-        return Slot(TERMINAL)->property("chatPanel").value<QQuickItem*>();
+        return Slot(TERMINAL)->property("otherPanel").value<QQuickItem*>();
     }
 
     QQuickItem* ChatPullsButton() {
