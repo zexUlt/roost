@@ -171,7 +171,7 @@ FocusScope {
         root.viewFor = {
             "agent": s.agent,
             "id": s.id,
-            "view": toChat ? "chat" : "terminal"
+            "view": root.inChat(s) ? "terminal" : "chat"
         };
         return "";
     }
