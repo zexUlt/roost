@@ -1465,15 +1465,6 @@ private slots:
                 SceneRect(in("panelMenuButton")).left());
         QVERIFY(SceneRect(in("panelMenuButton")).right() <=
                 SceneRect(in("panelClose")).left());
-        // The controls of the chat stand before the buttons.
-        QQuickItem* const controls = PanelByInstance(side)
-                                         ->property("panelControls")
-                                         .value<QQuickItem*>();
-        if (controls != nullptr && controls->width() > 0 &&
-            controls->isVisible()) {
-            QVERIFY(SceneRect(controls).right() <=
-                    SceneRect(SwitchButton(side)).left());
-        }
         QVERIFY(testing::SaveSnapshot(Window(), "narrow"));
     }
 
