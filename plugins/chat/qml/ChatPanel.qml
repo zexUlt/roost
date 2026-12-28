@@ -1549,10 +1549,21 @@ FocusScope {
                     event.accepted = true;
                 }
 
-                onMovementEnded: {
-                    root.following = isAtEnd();
+                // Where the view was before the last change of contentY.
+                property real lastContentY: 0
+
+                // The end of a swipe or of a press of the scroll bar: `pin` did
+                // nothing while it went on.
+                function settle() {
+                    if (isAtEnd()) {
+                        root.following = true;
+                    } else if (root.following) {
+                        queuePin();
+                    }
                     maybeLoadOlder();
                 }
+
+                onMovementEnded: settle()
                 // The view comes near its top by a drag, a key, or by the
                 // delegates replacing their estimated heights.
                 onContentYChanged: {
@@ -1564,6 +1575,17 @@ FocusScope {
                     if (moving && Math.abs(contentY - inBounds) > 0.5) {
                         contentY = inBounds;
                         return;
+                    }
+                    // Only a scroll up stops the following: the end also goes
+                    // away from the view when a message comes.
+                    const up = contentY < lastContentY;
+                    lastContentY = contentY;
+                    if (moving || ScrollBar.vertical.pressed) {
+                        if (isAtEnd()) {
+                            root.following = true;
+                        } else if (up) {
+                            root.following = false;
+                        }
                     }
                     if (!root.following || moving) {
                         maybeLoadOlder();
@@ -1584,8 +1606,7 @@ FocusScope {
                 ScrollBar.vertical: ScrollBar {
                     onPressedChanged: {
                         if (!pressed) {
-                            root.following = feed.isAtEnd();
-                            feed.maybeLoadOlder();
+                            feed.settle();
                         }
                     }
                 }

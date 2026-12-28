@@ -1105,6 +1105,15 @@ private:
         return atEnd.toBool();
     }
 
+    // The row 41 after BootPrompt(0), higher than a line.
+    void PublishTallAnswer() {
+        Publish(ONE + ".items",
+                {{"rev", 2},
+                 {"items", QJsonArray{Message(
+                               41, "assistant",
+                               "Later " + QString("word ").repeated(300))}}});
+    }
+
     // The view goes to the top of the feed by Home; the input keeps the keys.
     void ScrollToTopKeepingTheInput() {
         QQuickItem* feed = Feed();
@@ -2494,6 +2503,99 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(41)), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
         QVERIFY(!ToEndShown());
+    }
+
+    // A message that comes while the view is still moving at the end of the
+    // feed: the feed goes on following.
+    void AMessageDuringASwipeAtTheEndIsFollowed() {
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QQuickItem* feed = Feed();
+        const QPointF at =
+            feed->mapToScene(QPointF(feed->width() / 2, feed->height() / 2));
+        quint64 time = 1000;
+        const auto send = [&](int pixelsY, Qt::ScrollPhase phase) {
+            const QPoint pixels(0, pixelsY);
+            QWheelEvent wheel(at, Window()->mapToGlobal(at), pixels, pixels * 2,
+                              Qt::NoButton, Qt::NoModifier, phase, true,
+                              Qt::MouseEventSynthesizedBySystem);
+            wheel.setTimestamp(time += 8);
+            QGuiApplication::sendEvent(Window(), &wheel);
+            NextFrame();
+        };
+        // Up and back to the end, the fingers still on the trackpad.
+        send(0, Qt::ScrollBegin);
+        for (int step = 0; step < 5; ++step) {
+            send(20, Qt::ScrollUpdate);
+        }
+        for (int step = 0; step < 20; ++step) {
+            send(-20, Qt::ScrollUpdate);
+        }
+        QVERIFY(feed->property("moving").toBool());
+        QVERIFY(FeedAtEnd());
+
+        PublishTallAnswer();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 42, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!FeedAtEnd(), TIMEOUT_MS);
+        QVERIFY(feed->property("moving").toBool());
+        send(0, Qt::ScrollEnd);
+
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QVERIFY(Shown(RowItem(41)));
+    }
+
+    // The same with the button of the mouse held on the scroll bar.
+    void AMessageDuringAPressOfTheScrollBarAtTheEndIsFollowed() {
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QQuickItem* bar = nullptr;
+        for (QQuickItem* child : Feed()->childItems()) {
+            if (child->inherits("QQuickScrollBar")) {
+                bar = child;
+            }
+        }
+        QVERIFY(bar != nullptr);
+        const QPoint grip =
+            bar->mapToScene(QPointF(bar->width() / 2, bar->height() - 4))
+                .toPoint();
+        QTest::mousePress(Window(), Qt::LeftButton, Qt::NoModifier, grip);
+        QVERIFY(bar->property("pressed").toBool());
+        QVERIFY(FeedAtEnd());
+
+        PublishTallAnswer();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 42, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!FeedAtEnd(), TIMEOUT_MS);
+        QTest::mouseRelease(Window(), Qt::LeftButton, Qt::NoModifier, grip);
+
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        QVERIFY(Shown(RowItem(41)));
+    }
+
+    // Who scrolled up to read stays there when a message comes.
+    void AMessageDoesNotMoveAFeedThatIsScrolledUp() {
+        BootPrompt(0);
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(FeedAtEnd(), TIMEOUT_MS);
+        double outside = 0;
+        Swipe(2, outside);
+        QVERIFY(!FeedAtEnd());
+        const int row = TopRow();
+
+        PublishTallAnswer();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 42, TIMEOUT_MS);
+        for (int frame = 0; frame < 5; ++frame) {
+            NextFrame();
+        }
+        QCOMPARE(TopRow(), row);
+        QVERIFY(ToEndShown());
     }
 
     // The strip shows the text as the bubble does: no tags, no ">" marks.
