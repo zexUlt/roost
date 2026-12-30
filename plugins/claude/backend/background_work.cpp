@@ -562,4 +562,46 @@ QJsonArray BackgroundWork::ToJson(qint64 nowMs) const {
     return out;
 }
 
+namespace {
+
+constexpr QLatin1StringView META_SUFFIX{".meta.json"};
+constexpr QLatin1StringView TRANSCRIPT_SUFFIX{".jsonl"};
+
+QJsonObject ReadMeta(const QString& path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly)
+               ? QJsonDocument::fromJson(file.readAll()).object()
+               : QJsonObject();
+}
+
+}  // namespace
+
+QString FindSubagentTranscript(const QString& sessionTranscript,
+                               const QString& toolUseId) {
+    if (!sessionTranscript.endsWith(TRANSCRIPT_SUFFIX)) {
+        return {};
+    }
+    const QDir directory(sessionTranscript.chopped(TRANSCRIPT_SUFFIX.size()) +
+                         QStringLiteral("/subagents"));
+    for (const QString& meta : directory.entryList(
+             {QStringLiteral("agent-*.meta.json")}, QDir::Files)) {
+        const QString path = directory.filePath(meta);
+        if (ReadMeta(path).value(Key("toolUseId")).toString() == toolUseId) {
+            const QString transcript =
+                path.chopped(META_SUFFIX.size()) + TRANSCRIPT_SUFFIX;
+            return QFile::exists(transcript) ? transcript : QString();
+        }
+    }
+    return {};
+}
+
+bool SubagentFinished(const QString& subagentTranscript) {
+    const QString meta =
+        subagentTranscript.chopped(TRANSCRIPT_SUFFIX.size()) + META_SUFFIX;
+    // A second for the order of the two last writes.
+    return ReadMeta(meta).value(Key("finished")).toBool() &&
+           QFileInfo(subagentTranscript).lastModified() <=
+               QFileInfo(meta).lastModified().addSecs(1);
+}
+
 }  // namespace roost::claude

@@ -7,6 +7,11 @@ result. Once plugins/claude/backend/claude-acp.json exists (design.md §7,
 step 4.4), capture.py takes the pinned version and sha256 from it instead of
 its own constants, and this note moves there.
 
+agent_call.subagent.updates.ndjson is the answer of the same adapter to
+agent_call.subagent.jsonl put in projects/ as a session of its own with every
+`"isSidechain":true` changed to `false`, as the backend does for the chat of a
+subagent. With the mark the adapter answers `{}` and no update.
+
 queued_prompt.jsonl and queued_prompt.updates.ndjson are written by hand, not
 captured: its `queued_command` attachments have no
 source_uuid, and the adapter 0.117.1 gives no update for such an attachment, so

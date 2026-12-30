@@ -7,6 +7,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -148,6 +149,7 @@ public:
         environment.insert("ROOST_DATA", root + "/data");
         environment.insert("ROOST_CLAUDE_ACP_PIN", root + "/pin.json");
         environment.insert("HOME", root + "/home");
+        environment.insert("TMPDIR", root + "/tmp");
         environment.insert("PATH", root + "/home/bin:/usr/bin:/bin");
         environment.insert("CLAUDE_CONFIG_DIR", root + "/config");
         // Without a UTF-8 locale (the Linux CI has none) Qt in the adapter
@@ -698,6 +700,7 @@ private slots:
         Backend_.HeldSends.clear();
         Backend_.Document = QJsonObject{{"chatAdapter", "allowed"}};
         QVERIFY(QDir().mkpath(Path("home/bin")));
+        QVERIFY(QDir().mkpath(Path("tmp")));
         QVERIFY(QDir().mkpath(Path("config/projects")));
         // Claude Code runs no status line in a folder it does not trust; the
         // sessions of these tests are in trusted ones.
@@ -3636,6 +3639,101 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(
             LastStatusObject().value("limits").toObject().keys(),
             QStringList{"sevenDay"}, TIMEOUT_MS);
+    }
+
+    // The chat of a subagent, `<session>--<call>`: the transcript that the meta
+    // ties to the call, read by an adapter of its own without the
+    // `isSidechain` marks (the fake one gives nothing for a file that has
+    // them, as the real one does). It is only read, and it is done when the
+    // meta says so.
+    void TheChatOfASubagentIsReadFromItsOwnTranscript() {
+        const QString chat = "s1--toolu_a";
+        const QString sid =
+            QUuid::createUuidV5(QUuid(), chat).toString(QUuid::WithoutBraces);
+        const QString files =
+            Transcript(Dir_->path(), SID1).chopped(6) + "/subagents/agent-";
+        QFile fixture(QStringLiteral(FIXTURES_DIR) +
+                      "/claude_acp/agent_call.subagent.jsonl");
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        const QByteArray records = fixture.readAll();
+        QVERIFY(records.contains("\"isSidechain\":true"));
+        Touch(SID1);
+        WriteFile(files + "b2.meta.json", R"({"toolUseId":"toolu_b"})");
+        WriteFile(files + "b2.jsonl", "{}\n");
+        WriteFile(files + "a1.meta.json", R"({"toolUseId":"toolu_a"})");
+        WriteFile(files + "a1.jsonl", records);
+        Script(sid, {Play("agent_call.subagent.updates.ndjson")});
+        QVERIFY(StartBackend());
+        const QJsonObject opened =
+            Backend_.OpenWithNoStatusLine(chat).value("result").toObject();
+        QStringList kinds;
+        for (const QJsonValue& item : opened.value("items").toArray()) {
+            kinds.append(item.toObject().value("kind").toString());
+        }
+        QCOMPARE(kinds, (QStringList{"user", "tool", "assistant"}));
+        const QJsonObject status = opened.value("status").toObject();
+        QCOMPARE(status.value("state").toString(), "working");
+        QVERIFY(!status.contains("models"));
+        QVERIFY(!status.contains("categories"));
+        QCOMPARE(Backend_
+                     .Run("claude.chat.send",
+                          QJsonObject{{"session", chat}, {"text", "hi"}})
+                     .value("error")
+                     .toObject()
+                     .value("code")
+                     .toInt(),
+                 -32602);
+        QVERIFY(Backend_.Sends.isEmpty());
+        // What the subagent writes later is read too.
+        const qsizetype reads = ReadsOf(sid);
+        QFile own(files + "a1.jsonl");
+        QVERIFY(own.open(QIODevice::WriteOnly | QIODevice::Append));
+        own.write(records.split('\n').last(2).first() + '\n');
+        own.close();
+        QTRY_VERIFY_WITH_TIMEOUT(ReadsOf(sid) > reads, TIMEOUT_MS);
+        WriteFile(files + "a1.meta.json",
+                  R"({"toolUseId":"toolu_a","finished":true})");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Backend_.Of("claude.chat." + chat + ".status").isEmpty() &&
+                Backend_.Of("claude.chat." + chat + ".status")
+                        .last()
+                        .value("state") == "done",
+            TIMEOUT_MS);
+        // The copy it is read from goes with the last close, and the next open
+        // makes a new one.
+        const auto copies = [&] {
+            int found = 0;
+            QDirIterator it(Path("tmp"), {sid + ".jsonl"}, QDir::Files,
+                            QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                it.next();
+                ++found;
+            }
+            return found;
+        };
+        QVERIFY(Backend_.OpenWithNoStatusLine(chat).contains("result"));
+        QVERIFY(Backend_.Close(chat).contains("result"));
+        QCOMPARE(copies(), 1);
+        QVERIFY(Backend_.Close(chat).contains("result"));
+        QCOMPARE(copies(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Alive(Starts().last().value("pid").toInteger()), TIMEOUT_MS);
+        QCOMPARE(Backend_.OpenWithNoStatusLine(chat)
+                     .value("result")
+                     .toObject()
+                     .value("items")
+                     .toArray()
+                     .size(),
+                 3);
+        QCOMPARE(copies(), 1);
+        QVERIFY(Backend_.Close(chat).contains("result"));
+        // A session that is not in the listing has no subagents.
+        QCOMPARE(Backend_.OpenWithNoStatusLine("nope--toolu_a")
+                     .value("error")
+                     .toObject()
+                     .value("code")
+                     .toInt(),
+                 -32602);
     }
 
     // The status carries the background work of the transcript, in the open

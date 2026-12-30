@@ -54,6 +54,33 @@ FocusScope {
     // A SessionRef, {agent, id}, or null; the input of the panel.
     property var session: null
 
+    // The call that started the subagent whose chat is shown in place of the
+    // session's own, "" for the session's; and what the call says of it. The
+    // chat of a subagent is only read: it has no input.
+    property string subagent: ""
+    property string subagentTitle: ""
+
+    function openSubagent(call, title) {
+        subagentTitle = title;
+        subagent = call;
+        // After the list that asked has given the keyboard back.
+        Qt.callLater(takeKeyboard);
+    }
+
+    function closeSubagent() {
+        subagent = "";
+        Qt.callLater(takeKeyboard);
+    }
+
+    onSubagentChanged: sync()
+    // Esc in the chat of a subagent goes back; the popups take their own first.
+    Keys.onEscapePressed: event => {
+        event.accepted = subagent !== "";
+        if (event.accepted) {
+            closeSubagent();
+        }
+    }
+
     // An answer of the person on the card is on its way; why it was refused.
     property bool answeringDialog: false
     property string dialogError: ""
@@ -236,18 +263,26 @@ FocusScope {
         // The state line says where to answer; the field says why it is off.
         return "Sending is off while a dialog is open";
     }
-    readonly property bool canSend: feedShown && !dialogOpen && !sending && (input.text.trim() !== "" || images.length > 0)
-    readonly property bool canInterrupt: feedShown && state === "working"
+    // The chat takes messages: the feed is there, and it is the session's own.
+    readonly property bool inputShown: feedShown && subagent === ""
+    readonly property bool canSend: inputShown && !dialogOpen && !sending && (input.text.trim() !== "" || images.length > 0)
+    readonly property bool canInterrupt: inputShown && state === "working"
     // The panel shows the session: the window counts it as seen, and says no
-    // desktop notification of it (window.shownSessions, 19-ux.md).
-    readonly property bool showsSession: visible && feedShown && session !== null && session !== undefined
+    // desktop notification of it (window.shownSessions, 19-ux.md). The chat of
+    // a subagent does not show what the session asks.
+    readonly property bool showsSession: visible && inputShown && session !== null && session !== undefined
+
+    // The input, or the feed of a chat that has none.
+    function focusInput() {
+        (inputShown ? input : feed).forceActiveFocus(inputShown ? Qt.OtherFocusReason : Qt.TabFocusReason);
+    }
 
     // The keyboard goes to the input, or to the first button of the line
     // ("Answer in terminal" when the agent has no chat and there is no other).
     function takeKeyboard() {
         forceActiveFocus();
         if (feedShown) {
-            input.forceActiveFocus();
+            focusInput();
         } else {
             (noChat ? lineAnswer : linePrimary).forceActiveFocus(Qt.TabFocusReason);
         }
@@ -284,7 +319,8 @@ FocusScope {
         // change handler), so the session is checked here too.
         const want = wanted && session ? {
             "agent": String(session.agent),
-            "id": String(session.id)
+            // The backend's id of the chat of a subagent (07-agent-adapters.md).
+            "id": String(session.id) + (subagent !== "" ? "--" + subagent : "")
         } : null;
         if (openedRef !== null && !sameRef(openedRef, want)) {
             closeSession();
@@ -359,7 +395,11 @@ FocusScope {
     }
 
     onSessionChanged: {
+        const another = draftKey(session) !== shownDraftKey;
         switchDraft();
+        if (another) {
+            subagent = "";
+        }
         refreshInfo();
         sync();
     }
@@ -720,7 +760,7 @@ FocusScope {
     // of no use to the person.
     function sendColumns(columns) {
         const ref = openedRef;
-        if (ref) {
+        if (ref && subagent === "") {
             Roost.commands.run(ref.agent + ".chat.columns", {
                 "session": ref.id,
                 "columns": columns
@@ -783,7 +823,7 @@ FocusScope {
 
     function askCommands() {
         const ref = openedRef;
-        if (!ref) {
+        if (!ref || subagent !== "") {
             return;
         }
         const mine = ++slashAsked;
@@ -923,7 +963,7 @@ FocusScope {
     // item and the button by the selection) as a quote in the input. Does
     // nothing without a selection, so a stale key or palette run is silent.
     function quoteSelection(textEdit) {
-        if (textEdit === null || textEdit.selectedText === "") {
+        if (textEdit === null || textEdit.selectedText === "" || !inputShown) {
             return;
         }
         const markdown = ChatMarkdown.quote(textEdit.textDocument, textEdit.selectionStart, textEdit.selectionEnd);
@@ -1271,6 +1311,56 @@ FocusScope {
         anchors.bottomMargin: Roost.theme.space
         spacing: Roost.theme.panelGap
 
+        // Whose chat it is and the way back, over the chat of a subagent.
+        RowLayout {
+            objectName: "chatSubagentHead"
+            Layout.fillWidth: true
+            visible: root.subagent !== ""
+            spacing: Roost.theme.space
+
+            RoostIconButton {
+                objectName: "chatSubagentBack"
+                iconSize: Math.round(16 * Roost.theme.fontScale)
+                tip: "Back to the main chat"
+                key: "Esc"
+                // Tabler Icons, icons/outline/arrow-left.svg (THIRD_PARTY_LICENSES).
+                paths: '<path d="M5 12l14 0"/><path d="M5 12l6 6"/><path d="M5 12l6 -6"/>'
+                onClicked: root.closeSubagent()
+            }
+
+            Text {
+                id: subagentHeadTitle
+
+                objectName: "chatSubagentTitle"
+                Layout.fillWidth: true
+                text: "Subagent: " + root.oneLine(root.subagentTitle)
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                font: Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold)
+                color: Roost.theme.text
+                ToolTip.visible: truncated && subagentTitleHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: text
+
+                HoverHandler {
+                    id: subagentTitleHover
+                }
+            }
+
+            // What the session asks is in its own chat, which is not on screen.
+            Text {
+                objectName: "chatSubagentWaiting"
+                visible: root.info !== null && root.stateWord(root.info.state) === "waiting"
+                // In a narrow panel the title keeps the half of the line.
+                Layout.maximumWidth: parent.width / 2
+                elide: Text.ElideRight
+                text: "The main chat waits for you"
+                font: Roost.theme.metaFont
+                color: Roost.theme.attention
+            }
+        }
+
         // The runtime instead of the feed: one line, and the way to the page
         // where the person answers it. Not modal, and the keyboard is the
         // person's.
@@ -1486,11 +1576,21 @@ FocusScope {
                 // to the focus chain they would be ordered by the delegates' creation,
                 // which is not the order of the feed once rows are reused or history
                 // comes in above. After the last one Tab goes on to the input.
-                function pillAfter(row, step) {
-                    for (let at = row + step; at >= 0 && at < count; at += step) {
-                        const item = itemAtIndex(at);
-                        if (item && item.foldable === true) {
-                            return item.pillItem;
+                // The button of a subagent comes after its pill.
+                function stopsOf(row) {
+                    const item = itemAtIndex(row);
+                    return [item?.foldable === true ? item.pillItem : null, item?.subagentItem ?? null].filter(stop => stop !== null);
+                }
+                function stopAfter(row, step, current) {
+                    const own = stopsOf(row);
+                    const at = own.indexOf(current);
+                    if (at >= 0 && own[at + step] !== undefined) {
+                        return own[at + step];
+                    }
+                    for (let next = row + step; next >= 0 && next < count; next += step) {
+                        const stops = stopsOf(next);
+                        if (stops.length > 0) {
+                            return stops[step > 0 ? 0 : stops.length - 1];
                         }
                     }
                     return null;
@@ -1503,7 +1603,7 @@ FocusScope {
                     if (row === -2) {
                         return;
                     }
-                    const next = pillAfter(row, step);
+                    const next = stopAfter(row, step, current);
                     if (next) {
                         next.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
                         event.accepted = true;
@@ -2384,8 +2484,11 @@ FocusScope {
                             required property var diffs
                             required property bool truncated
                             required property int index
+                            // For the role `id`, which no property can be named.
+                            required property var model
 
                             readonly property Item pillItem: pill
+                            readonly property Item subagentItem: subagentButton.visible ? subagentButton : null
                             readonly property var rows: root.diffRows(diffs, line)
                             readonly property var counts: root.diffCounts(diffs)
                             // What the person has to see, or watch grow: not folded.
@@ -2427,8 +2530,9 @@ FocusScope {
                             // The keyboard of a pill that left the view goes to the feed, not
                             // nowhere (nor to the row that took the pill over).
                             function leaveTheKeyboard() {
-                                const had = pill.activeFocus;
+                                const had = pill.activeFocus || subagentButton.activeFocus;
                                 pill.focus = false;
+                                subagentButton.focus = false;
                                 if (had) {
                                     feed.forceActiveFocus();
                                 }
@@ -2718,6 +2822,31 @@ FocusScope {
                                     }
                                 }
 
+                                // `Agent` and `Task` start a subagent (07-agent-adapters.md, "Фоновая работа").
+                                RoostButton {
+                                    id: subagentButton
+
+                                    // Tab takes it from the feed, as the pills.
+                                    readonly property int foldRow: toolRow.index
+                                    activeFocusOnTab: false
+                                    objectName: "chatToolSubagent"
+                                    x: feed.columnLeft
+                                    visible: toolRow.open && (toolRow.name === "Agent" || toolRow.name === "Task")
+                                    text: "Open Subagent Chat"
+                                    onClicked: root.openSubagent(toolRow.model.id, toolRow.line)
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            feed.reveal(pill, subagentButton);
+                                        }
+                                    }
+                                    // The call ended and folded under the keyboard.
+                                    onVisibleChanged: {
+                                        if (!visible && activeFocus && feed.visible) {
+                                            feed.forceActiveFocus();
+                                        }
+                                    }
+                                }
+
                                 RoostButton {
                                     objectName: "chatToolAnswer"
                                     x: feed.columnLeft
@@ -2744,7 +2873,7 @@ FocusScope {
                 objectName: "chatQuoteButton"
                 text: "Quote"
                 z: 3
-                visible: feed.visible && place !== null
+                visible: root.inputShown && place !== null
                 x: place === null ? 0 : place.x
                 y: place === null ? 0 : place.y
                 onClicked: root.quoteSelection(root.quoteSource)
@@ -2949,7 +3078,7 @@ FocusScope {
             Layout.leftMargin: Roost.theme.space
             Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignHCenter
-            visible: root.feedShown && root.images.length > 0
+            visible: root.inputShown && root.images.length > 0
             spacing: Roost.theme.rowGap
 
             Repeater {
@@ -3025,8 +3154,8 @@ FocusScope {
             Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredHeight: field.implicitHeight
-            visible: root.feedShown
-            focus: root.feedShown
+            visible: root.inputShown
+            focus: root.inputShown
 
             Rectangle {
                 id: field
@@ -3233,18 +3362,20 @@ FocusScope {
             Layout.topMargin: -Roost.theme.spaceSmall
             Layout.alignment: Qt.AlignHCenter
             onCallRequested: id => root.showCall(id)
+            onSubagentRequested: (id, title) => root.openSubagent(id, title)
             dialogOpen: root.dialogOpen
+            compactable: root.inputShown
             onCompactRequested: root.typeCommand("/compact")
             onTerminalRequested: root.answerInTerminal()
-            onFocusReturned: input.forceActiveFocus()
+            onFocusReturned: root.focusInput()
         }
 
         // The status line of Claude Code under the bar, with its setting on.
         ChatStatusLine {
             id: statusLine
 
-            chat: root.feedShown && root.claudeStatusLine ? root.chat : null
-            active: root.feedShown && root.claudeStatusLine
+            chat: root.inputShown && root.claudeStatusLine ? root.chat : null
+            active: root.inputShown && root.claudeStatusLine
             room: Math.min(root.width - 2 * Roost.theme.panelPadding - 2 * Roost.theme.space, root.columnWidth - 16)
             Layout.fillWidth: true
             Layout.maximumWidth: root.columnWidth - 16
@@ -3252,7 +3383,7 @@ FocusScope {
             Layout.rightMargin: Roost.theme.space
             Layout.alignment: Qt.AlignHCenter
             onColumnsRequested: columns => root.sendColumns(columns)
-            onFocusReturned: input.forceActiveFocus()
+            onFocusReturned: root.focusInput()
             onTextTyped: text => {
                 input.forceActiveFocus();
                 input.insert(input.cursorPosition, text);
