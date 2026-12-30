@@ -2865,6 +2865,19 @@ FocusScope {
                 }
             }
 
+            // The room beside the column, up to the scroll bar, for the window
+            // of the running subagents (ChatWork.qml).
+            Item {
+                id: beside
+
+                readonly property bool roomy: feed.visible && width >= Math.round(180 * Roost.theme.fontScale)
+
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                x: feed.columnLeft + feed.column + Roost.theme.space
+                width: Math.min(Math.round(320 * Roost.theme.fontScale), feed.width - x - 16)
+            }
+
             // The panel's colour under the strip, so that the feed does not show
             // through the corners the rounded strip leaves.
             Rectangle {
@@ -3321,6 +3334,8 @@ FocusScope {
             // the column is 12.
             Layout.topMargin: -Roost.theme.spaceSmall
             Layout.alignment: Qt.AlignHCenter
+            side: beside
+            sideRoom: beside.roomy
             onCallRequested: id => root.showCall(id)
             onSubagentRequested: (id, title) => root.openSubagent(id, title)
             dialogOpen: root.dialogOpen

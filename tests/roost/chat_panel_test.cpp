@@ -8475,6 +8475,79 @@ private slots:
         QVERIFY(!In("chatSubagentHead")->isVisible());
     }
 
+    // With room beside the column of the feed the running subagents are in a
+    // window there and not in the footer; without it they are in the footer.
+    // The window is driven by the keys, and one that goes away with the
+    // keyboard in it gives it to the input.
+    void TheSubagentsAreInAWindowBesideTheFeedWhenThereIsRoom() {
+        Boot({{"open", Result(WorkSnapshot())}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
+        const auto beside = [this] { return Shown(In("chatSubagentsWindow")); };
+        const auto list = [this] {
+            const QList<QQuickItem*> lists = ItemsNamed("chatSubagentsList");
+            return lists.isEmpty() ? nullptr : lists.first();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterAgents")), TIMEOUT_MS);
+        QVERIFY(!beside());
+        const int narrow = Window()->width();
+        Window()->resize(1700, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(beside(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(!In("chatFooterAgents")->isVisible(),
+                                 TIMEOUT_MS);
+        QVERIFY(In("chatFooterTasks")->isVisible());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            WorkTexts("chatWorkTitle"),
+            (QStringList{"Review the diff", "Write the tests"}), TIMEOUT_MS);
+        // Beside the column, inside the feed, as high as its rows.
+        const QRectF frame =
+            In("chatSubagentsWindow")
+                ->mapRectToItem(Feed(),
+                                In("chatSubagentsWindow")->boundingRect());
+        const qreal columnEnd = Feed()->property("columnLeft").toReal() +
+                                Feed()->property("column").toReal();
+        QVERIFY(frame.left() >= columnEnd);
+        QVERIFY(frame.right() < Feed()->width());
+        QVERIFY(frame.height() > 2 * WORK_ROW_HEIGHT);
+        QVERIFY(frame.height() < 3 * WORK_ROW_HEIGHT);
+        QVERIFY(testing::SaveSnapshot(Window(), "beside"));
+
+        list()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(list()->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(list()->property("currentIndex").toInt(), 1,
+                                  TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "beside_keys"));
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatSubagentTitle"),
+                                  QString("Subagent: Write the tests"),
+                                  TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+
+        // The room goes: back to the footer, the keyboard to the input.
+        QTRY_VERIFY_WITH_TIMEOUT(beside(), TIMEOUT_MS);
+        list()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(list()->hasActiveFocus(), TIMEOUT_MS);
+        Window()->resize(narrow, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(!beside(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatFooterAgents")), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+
+        // The last subagent ends: no empty window.
+        Window()->resize(1700, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(beside(), TIMEOUT_MS);
+        list()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(list()->hasActiveFocus(), TIMEOUT_MS);
+        Publish(ONE + ".status", {{"rev", 2}, {"state", "working"}});
+        QTRY_VERIFY_WITH_TIMEOUT(!beside(), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+    }
+
     // Each button opens its own list: the subagents, or the shells and the
     // monitors, the latter in sections.
     void EachWorkButtonOpensItsOwnList_data() {

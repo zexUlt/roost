@@ -80,6 +80,9 @@ RowLayout {
 
     signal callRequested(string id)
     signal subagentRequested(string id, string title)
+    // Where ChatWork shows the running subagents; no room: in the bar.
+    property alias side: work.side
+    property alias sideRoom: work.sideRoom
     signal compactRequested
     signal terminalRequested
     // What had the keyboard when a card opened is gone.
@@ -834,6 +837,7 @@ RowLayout {
         onCallRequested: id => root.callRequested(id)
         onSubagentRequested: (id, title) => root.subagentRequested(id, title)
         onButtonChanged: Qt.callLater(root.keepKeyboard)
+        onKeyboardLost: root.focusReturned()
     }
 
     BarButton {
