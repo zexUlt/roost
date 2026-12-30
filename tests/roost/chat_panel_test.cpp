@@ -8472,12 +8472,13 @@ private slots:
                                  TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "subagent_call"));
         Answers({{"open", other}});
-        Click(SubagentButton());
+        // The feed may have the row and still move it to its place.
+        ClickWhenStill(SubagentButton());
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
         QCOMPARE(lastOpened(), ONE + "--t140");
         QCOMPARE(TextOf("chatSubagentTitle"), "Subagent: Review the diff");
         Answers({{"open", own}});
-        Click(In("chatSubagentBack"));
+        ClickWhenStill(In("chatSubagentBack"));
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
 
         // Another session is shown with its own chat.
