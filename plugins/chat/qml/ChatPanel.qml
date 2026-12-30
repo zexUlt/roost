@@ -1329,6 +1329,8 @@ FocusScope {
             }
 
             Text {
+                id: subagentHeadTitle
+
                 objectName: "chatSubagentTitle"
                 Layout.fillWidth: true
                 text: "Subagent: " + root.oneLine(root.subagentTitle)
@@ -1337,12 +1339,22 @@ FocusScope {
                 maximumLineCount: 1
                 font: Roost.theme.withWeight(Roost.theme.rowFont, Font.DemiBold)
                 color: Roost.theme.text
+                ToolTip.visible: truncated && subagentTitleHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: text
+
+                HoverHandler {
+                    id: subagentTitleHover
+                }
             }
 
             // What the session asks is in its own chat, which is not on screen.
             Text {
                 objectName: "chatSubagentWaiting"
                 visible: root.info !== null && root.stateWord(root.info.state) === "waiting"
+                // In a narrow panel the title keeps the half of the line.
+                Layout.maximumWidth: parent.width / 2
+                elide: Text.ElideRight
                 text: "The main chat waits for you"
                 font: Roost.theme.metaFont
                 color: Roost.theme.attention
@@ -1564,11 +1576,21 @@ FocusScope {
                 // to the focus chain they would be ordered by the delegates' creation,
                 // which is not the order of the feed once rows are reused or history
                 // comes in above. After the last one Tab goes on to the input.
-                function pillAfter(row, step) {
-                    for (let at = row + step; at >= 0 && at < count; at += step) {
-                        const item = itemAtIndex(at);
-                        if (item && item.foldable === true) {
-                            return item.pillItem;
+                // The button of a subagent comes after its pill.
+                function stopsOf(row) {
+                    const item = itemAtIndex(row);
+                    return [item?.foldable === true ? item.pillItem : null, item?.subagentItem ?? null].filter(stop => stop !== null);
+                }
+                function stopAfter(row, step, current) {
+                    const own = stopsOf(row);
+                    const at = own.indexOf(current);
+                    if (at >= 0 && own[at + step] !== undefined) {
+                        return own[at + step];
+                    }
+                    for (let next = row + step; next >= 0 && next < count; next += step) {
+                        const stops = stopsOf(next);
+                        if (stops.length > 0) {
+                            return stops[step > 0 ? 0 : stops.length - 1];
                         }
                     }
                     return null;
@@ -1581,7 +1603,7 @@ FocusScope {
                     if (row === -2) {
                         return;
                     }
-                    const next = pillAfter(row, step);
+                    const next = stopAfter(row, step, current);
                     if (next) {
                         next.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
                         event.accepted = true;
@@ -2466,6 +2488,7 @@ FocusScope {
                             required property var model
 
                             readonly property Item pillItem: pill
+                            readonly property Item subagentItem: subagentButton.visible ? subagentButton : null
                             readonly property var rows: root.diffRows(diffs, line)
                             readonly property var counts: root.diffCounts(diffs)
                             // What the person has to see, or watch grow: not folded.
@@ -2507,8 +2530,9 @@ FocusScope {
                             // The keyboard of a pill that left the view goes to the feed, not
                             // nowhere (nor to the row that took the pill over).
                             function leaveTheKeyboard() {
-                                const had = pill.activeFocus;
+                                const had = pill.activeFocus || subagentButton.activeFocus;
                                 pill.focus = false;
+                                subagentButton.focus = false;
                                 if (had) {
                                     feed.forceActiveFocus();
                                 }
@@ -2800,11 +2824,27 @@ FocusScope {
 
                                 // `Agent` and `Task` start a subagent (07-agent-adapters.md, "Фоновая работа").
                                 RoostButton {
+                                    id: subagentButton
+
+                                    // Tab takes it from the feed, as the pills.
+                                    readonly property int foldRow: toolRow.index
+                                    activeFocusOnTab: false
                                     objectName: "chatToolSubagent"
                                     x: feed.columnLeft
                                     visible: toolRow.open && (toolRow.name === "Agent" || toolRow.name === "Task")
                                     text: "Open Subagent Chat"
                                     onClicked: root.openSubagent(toolRow.model.id, toolRow.line)
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            feed.reveal(pill, subagentButton);
+                                        }
+                                    }
+                                    // The call ended and folded under the keyboard.
+                                    onVisibleChanged: {
+                                        if (!visible && activeFocus && feed.visible) {
+                                            feed.forceActiveFocus();
+                                        }
+                                    }
                                 }
 
                                 RoostButton {
@@ -3339,6 +3379,7 @@ FocusScope {
             onCallRequested: id => root.showCall(id)
             onSubagentRequested: (id, title) => root.openSubagent(id, title)
             dialogOpen: root.dialogOpen
+            compactable: root.inputShown
             onCompactRequested: root.typeCommand("/compact")
             onTerminalRequested: root.answerInTerminal()
             onFocusReturned: root.focusInput()

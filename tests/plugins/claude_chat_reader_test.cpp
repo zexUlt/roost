@@ -7,6 +7,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -148,6 +149,7 @@ public:
         environment.insert("ROOST_DATA", root + "/data");
         environment.insert("ROOST_CLAUDE_ACP_PIN", root + "/pin.json");
         environment.insert("HOME", root + "/home");
+        environment.insert("TMPDIR", root + "/tmp");
         environment.insert("PATH", root + "/home/bin:/usr/bin:/bin");
         environment.insert("CLAUDE_CONFIG_DIR", root + "/config");
         // Without a UTF-8 locale (the Linux CI has none) Qt in the adapter
@@ -698,6 +700,7 @@ private slots:
         Backend_.HeldSends.clear();
         Backend_.Document = QJsonObject{{"chatAdapter", "allowed"}};
         QVERIFY(QDir().mkpath(Path("home/bin")));
+        QVERIFY(QDir().mkpath(Path("tmp")));
         QVERIFY(QDir().mkpath(Path("config/projects")));
         // Claude Code runs no status line in a folder it does not trust; the
         // sessions of these tests are in trusted ones.
@@ -3696,6 +3699,33 @@ private slots:
                         .last()
                         .value("state") == "done",
             TIMEOUT_MS);
+        // The copy it is read from goes with the last close, and the next open
+        // makes a new one.
+        const auto copies = [&] {
+            int found = 0;
+            QDirIterator it(Path("tmp"), {sid + ".jsonl"}, QDir::Files,
+                            QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                it.next();
+                ++found;
+            }
+            return found;
+        };
+        QVERIFY(Backend_.OpenWithNoStatusLine(chat).contains("result"));
+        QVERIFY(Backend_.Close(chat).contains("result"));
+        QCOMPARE(copies(), 1);
+        QVERIFY(Backend_.Close(chat).contains("result"));
+        QCOMPARE(copies(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !Alive(Starts().last().value("pid").toInteger()), TIMEOUT_MS);
+        QCOMPARE(Backend_.OpenWithNoStatusLine(chat)
+                     .value("result")
+                     .toObject()
+                     .value("items")
+                     .toArray()
+                     .size(),
+                 3);
+        QCOMPARE(copies(), 1);
         QVERIFY(Backend_.Close(chat).contains("result"));
         // A session that is not in the listing has no subagents.
         QCOMPARE(Backend_.OpenWithNoStatusLine("nope--toolu_a")

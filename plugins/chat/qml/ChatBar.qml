@@ -48,6 +48,8 @@ RowLayout {
     readonly property bool choosable: models.length > 0
     readonly property var switching: chat !== null ? chat.switching : ({})
     property bool dialogOpen: false
+    // Whether the chat has an input that can take /compact.
+    property bool compactable: true
     // What the context is made of; an agent that cannot tell has no `state`.
     readonly property var categories: chat !== null ? chat.categories : ({})
     readonly property bool categoriesKnown: categories.state !== undefined
@@ -823,7 +825,7 @@ RowLayout {
     }
 
     // The running subagents, shells and monitors: counts and a list; Enter on a
-    // row scrolls the feed to the call that started it.
+    // row opens the chat of the subagent or scrolls the feed to the call.
     ChatWork {
         id: work
 
@@ -1095,13 +1097,13 @@ RowLayout {
         id: contextPopup
 
         objectName: "chatContextPopup"
-        first: compactButton
+        first: root.compactable ? compactButton : null
 
         // The button that had the keyboard is off or gone.
         function keepFocus() {
             const item = root.Window.activeFocusItem;
             if (opened && !(item instanceof T.AbstractButton && item.enabled && item.visible)) {
-                compactButton.forceActiveFocus(Qt.TabFocusReason);
+                (first ?? contentItem).forceActiveFocus(Qt.TabFocusReason);
             }
         }
 
@@ -1204,6 +1206,7 @@ RowLayout {
                 id: compactButton
 
                 objectName: "chatContextCompact"
+                visible: root.compactable
                 text: "Compact…"
                 onClicked: {
                     // The input takes the keyboard, not the button of the card.
