@@ -18,6 +18,9 @@ import Roost.Api
 // the chat of a subagent (`subagentRequested(id, title)`) or the call of a shell
 // or a monitor (`callRequested(id)`) and closes, Escape or a press outside
 // closes; the keyboard goes back to the button.
+//
+// With room beside the feed (`sideRoom`) the running subagents are in a small
+// window there, always in sight, and not in the footer.
 RowLayout {
     id: root
 
@@ -31,6 +34,10 @@ RowLayout {
     property bool compact: false
     // One button for all the work, with the number of its entries.
     property bool merged: false
+    // The place of the window of the subagents, and whether it is wide enough.
+    property Item side: null
+    property bool sideRoom: false
+    onSideRoomChanged: refresh()
 
     // The panel shows the call of the entry `id` in the feed.
     signal callRequested(string id)
@@ -38,9 +45,11 @@ RowLayout {
     signal subagentRequested(string id, string title)
     // A button was shown or hidden, or got or lost the keyboard.
     signal buttonChanged
+    // The window of the subagents went away with the keyboard in it.
+    signal keyboardLost
 
     readonly property int keepFinishedMs: 30000
-    readonly property int rowHeight: 48
+    readonly property int rowHeight: 4 * Math.round(12 * Math.max(1, Roost.theme.fontScale))
     readonly property int maxRows: 8
 
     // The clock of the durations and of the end of a finished entry's stay: it
@@ -48,11 +57,13 @@ RowLayout {
     property double nowMs: Date.now()
     // Where nowMs is read from, ms since the epoch; a test sets its own.
     property var clock: () => Date.now()
-    // The entries to show: the running ones and the recently finished, sorted
+    // The running subagents that the window beside the feed shows.
+    property var sideAgents: []
+    // The entries of the footer: the running ones and the recently finished, sorted
     // as the list shows them (subagents, shells, monitors). Replaced only when
     // the content changes, so the cursor of the list is not lost on a tick.
     property var shown: []
-    property string shownSignature: "[]"
+    property string shownSignature: ""
 
     readonly property int agents: count("agent", false)
     readonly property int shells: count("shell", false)
@@ -94,14 +105,46 @@ RowLayout {
         return number + " " + word + (number === 1 ? "" : "s");
     }
 
+    // {id, kind, section, title, meta, startedAt, endedAt, failed} of a row.
+    function rowOf(entry) {
+        const section = {
+            "agent": "Subagents",
+            "shell": "Shells",
+            "monitor": "Monitors"
+        }[entry.kind];
+        let meta;
+        if (entry.kind === "agent") {
+            meta = [entry.type || "agent", entry.background ? "background" : "foreground", entry.step || ""];
+        } else {
+            meta = [entry.endedAt === undefined ? "running" : entry.outcome];
+        }
+        return {
+            "id": entry.id,
+            "kind": entry.kind,
+            "section": section,
+            "title": entry.title,
+            "meta": meta.filter(part => part !== "").join(" · "),
+            "startedAt": entry.startedAt,
+            "endedAt": entry.endedAt,
+            "failed": entry.failed === true
+        };
+    }
+
     function refresh() {
         nowMs = clock();
-        const kinds = ["agent", "shell", "monitor"];
-        const next = (chat !== null ? chat.work : []).filter(entry => entry.endedAt === undefined || nowMs - entry.endedAt <= keepFinishedMs).sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
-        const signature = JSON.stringify(next);
+        const kept = (chat !== null ? chat.work : []).filter(entry => entry.endedAt === undefined || nowMs - entry.endedAt <= keepFinishedMs);
+        // Not sort(): in QML it does not keep the order of equal entries.
+        const next = [].concat(...["agent", "shell", "monitor"].map(kind => kept.filter(entry => entry.kind === kind)));
+        const beside = entry => sideRoom && entry.kind === "agent";
+        const signature = JSON.stringify([sideRoom, next]);
         if (signature !== shownSignature) {
             shownSignature = signature;
-            shown = next;
+            shown = next.filter(entry => !beside(entry));
+            // The view goes to its start when its model is replaced.
+            const cursor = sideList.cursorId;
+            const scrolled = sideList.contentY;
+            sideAgents = next.filter(entry => beside(entry) && entry.endedAt === undefined);
+            sideList.restore(cursor, scrolled);
         }
     }
 
@@ -132,7 +175,7 @@ RowLayout {
     Timer {
         interval: 1000
         repeat: true
-        running: root.hasEnded || popup.opened
+        running: root.hasEnded || popup.opened || sideWindow.visible
         onTriggered: root.refresh()
     }
 
@@ -316,33 +359,9 @@ RowLayout {
     Popup {
         id: popup
 
-        // Rows of the list: {id, kind, section, title, meta, startedAt,
-        // endedAt, failed}.
         // The kinds the list shows, set by the button that opens it.
         property var kinds: ["agent", "shell", "monitor"]
-        readonly property var rows: root.shown.filter(entry => kinds.includes(entry.kind)).map(entry => {
-            const section = {
-                "agent": "Subagents",
-                "shell": "Shells",
-                "monitor": "Monitors"
-            }[entry.kind];
-            let meta;
-            if (entry.kind === "agent") {
-                meta = [entry.type || "agent", entry.background ? "background" : "foreground", entry.step || ""];
-            } else {
-                meta = [entry.endedAt === undefined ? "running" : entry.outcome];
-            }
-            return {
-                "id": entry.id,
-                "kind": entry.kind,
-                "section": section,
-                "title": entry.title,
-                "meta": meta.filter(part => part !== "").join(" · "),
-                "startedAt": entry.startedAt,
-                "endedAt": entry.endedAt,
-                "failed": entry.failed === true
-            };
-        })
+        readonly property var rows: root.shown.filter(entry => kinds.includes(entry.kind)).map(entry => root.rowOf(entry))
         // The rows are of more than one kind: only then they have headers.
         readonly property bool sectioned: rows.some(row => row.kind !== rows[0].kind)
         property string cursorId: ""
@@ -460,95 +479,190 @@ RowLayout {
                 color: Roost.theme.textMuted
             }
 
-            delegate: Item {
-                id: row
+            delegate: WorkRow {}
+        }
+    }
 
-                required property int index
-                required property var modelData
-                readonly property bool ended: modelData.endedAt !== undefined
-                readonly property color tint: modelData.failed ? Roost.theme.error : Roost.theme.textSecondary
-                readonly property string time: modelData.startedAt > 0 ? root.duration((ended ? modelData.endedAt : root.nowMs) - modelData.startedAt) : ""
+    // A row of a list of the work; the list has accept().
+    component WorkRow: Item {
+        id: row
 
-                objectName: "chatWorkRow"
-                width: ListView.view.width
-                height: root.rowHeight
-                Accessible.role: Accessible.ListItem
-                Accessible.name: [modelData.title, modelData.meta, time].filter(part => part !== "").join(", ")
+        required property int index
+        required property var modelData
+        readonly property bool ended: modelData.endedAt !== undefined
+        readonly property color tint: modelData.failed ? Roost.theme.error : Roost.theme.textSecondary
+        readonly property string time: modelData.startedAt > 0 ? root.duration((ended ? modelData.endedAt : root.nowMs) - modelData.startedAt) : ""
 
-                Rectangle {
-                    anchors.fill: parent
-                    radius: Roost.theme.radiusControl
-                    color: row.ListView.isCurrentItem ? Roost.theme.hoverBackground : "transparent"
+        // All rows of the window are subagents: no picture for each.
+        property bool pictured: true
+        readonly property alias hovered: hover.hovered
+        // The cursor of the list is on the row, and is shown.
+        property bool marked: ListView.isCurrentItem
+
+        objectName: "chatWorkRow"
+        width: ListView.view.width
+        height: root.rowHeight
+        Accessible.role: Accessible.ListItem
+        Accessible.name: [modelData.title, modelData.meta, time].filter(part => part !== "").join(", ")
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Roost.theme.radiusControl
+            color: row.marked ? Roost.theme.hoverBackground : "transparent"
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Roost.theme.space
+            anchors.rightMargin: Roost.theme.space
+            spacing: Roost.theme.space
+
+            Icon {
+                objectName: "chatWorkIcon"
+                visible: row.pictured
+                color: row.tint
+                paths: popup.iconPaths(row.modelData.kind)
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 0
+
+                Text {
+                    objectName: "chatWorkTitle"
+                    Layout.fillWidth: true
+                    text: row.modelData.title
+                    textFormat: Text.PlainText
+                    font: Roost.theme.rowFont
+                    color: Roost.theme.text
+                    elide: Text.ElideRight
                 }
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Roost.theme.space
-                    anchors.rightMargin: Roost.theme.space
-                    spacing: Roost.theme.space
-
-                    Icon {
-                        objectName: "chatWorkIcon"
-                        color: row.tint
-                        paths: popup.iconPaths(row.modelData.kind)
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: 0
-
-                        Text {
-                            objectName: "chatWorkTitle"
-                            Layout.fillWidth: true
-                            text: row.modelData.title
-                            textFormat: Text.PlainText
-                            font: Roost.theme.rowFont
-                            color: Roost.theme.text
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            objectName: "chatWorkMeta"
-                            Layout.fillWidth: true
-                            text: row.modelData.meta
-                            textFormat: Text.PlainText
-                            font: Roost.theme.metaFont
-                            color: row.tint
-                            elide: Text.ElideRight
-                        }
-                    }
-
-                    Text {
-                        objectName: "chatWorkTime"
-                        visible: row.time !== ""
-                        text: row.time
-                        textFormat: Text.PlainText
-                        font: Roost.theme.withWeight(Roost.theme.metaFont, Font.Normal, true)
-                        color: Roost.theme.textSecondary
-                    }
+                Text {
+                    objectName: "chatWorkMeta"
+                    Layout.fillWidth: true
+                    text: row.modelData.meta
+                    textFormat: Text.PlainText
+                    font: Roost.theme.metaFont
+                    color: row.tint
+                    elide: Text.ElideRight
                 }
+            }
 
-                HoverHandler {
-                    id: hover
+            Text {
+                objectName: "chatWorkTime"
+                visible: row.time !== ""
+                text: row.time
+                textFormat: Text.PlainText
+                font: Roost.theme.withWeight(Roost.theme.metaFont, Font.Normal, true)
+                color: Roost.theme.textSecondary
+            }
+        }
 
-                    onHoveredChanged: {
-                        if (hovered) {
-                            list.currentIndex = row.index;
-                        }
-                    }
+        HoverHandler {
+            id: hover
+
+            onHoveredChanged: {
+                if (hovered) {
+                    row.ListView.view.currentIndex = row.index;
                 }
+            }
+        }
 
-                TapHandler {
-                    onTapped: {
-                        list.currentIndex = row.index;
-                        list.accept();
-                    }
+        TapHandler {
+            onTapped: {
+                row.ListView.view.currentIndex = row.index;
+                row.ListView.view.accept();
+            }
+        }
+
+        ToolTip.visible: hover.hovered && row.modelData.title !== ""
+        ToolTip.text: row.modelData.title
+        ToolTip.delay: 600
+    }
+
+    // The window beside the feed. Tab reaches its list, the arrows and Enter go
+    // as in the popup.
+    Rectangle {
+        id: sideWindow
+
+        objectName: "chatSubagentsWindow"
+        parent: root.side
+        width: parent?.width ?? 0
+        height: Math.min(parent?.height ?? 0, sideTitle.height + sideList.contentHeight + 2 * Roost.theme.spaceSmall, sideTitle.height + root.maxRows * root.rowHeight + 2 * Roost.theme.spaceSmall)
+        visible: root.sideRoom && root.sideAgents.length > 0
+        // A hidden item keeps the keyboard. Not when the whole panel is hidden.
+        onVisibleChanged: {
+            if (!visible && sideList.activeFocus && root.side.visible) {
+                root.keyboardLost();
+            }
+        }
+        radius: Roost.theme.radiusControl
+        color: Roost.theme.surface
+        border.width: sideList.activeFocus ? Roost.theme.cursorRingWidth : 1
+        border.color: sideList.activeFocus ? Roost.theme.focus : Roost.theme.line
+
+        Text {
+            id: sideTitle
+
+            x: Roost.theme.spaceSmall
+            y: Roost.theme.spaceSmall
+            width: parent.width - 2 * x
+            height: Math.max(24, implicitHeight + 8)
+            leftPadding: Roost.theme.space
+            verticalAlignment: Text.AlignVCenter
+            text: "Subagents"
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font: Roost.theme.metaFont
+            color: Roost.theme.textMuted
+        }
+
+        ListView {
+            id: sideList
+
+            // The entry under the cursor.
+            property string cursorId: ""
+
+            function restore(id, scrolled) {
+                forceLayout();
+                currentIndex = Math.max(0, root.sideAgents.findIndex(entry => entry.id === id));
+                cursorId = root.sideAgents[currentIndex]?.id ?? "";
+                contentY = Math.max(0, Math.min(scrolled, contentHeight - height));
+            }
+
+            function accept() {
+                const entry = root.sideAgents[currentIndex];
+                if (entry !== undefined) {
+                    root.subagentRequested(entry.id, entry.title);
                 }
+            }
 
-                ToolTip.visible: hover.hovered && row.modelData.title !== ""
-                ToolTip.text: row.modelData.title
-                ToolTip.delay: 600
+            objectName: "chatSubagentsList"
+            anchors.fill: parent
+            anchors.margins: Roost.theme.spaceSmall
+            anchors.topMargin: Roost.theme.spaceSmall + sideTitle.height
+            model: root.sideAgents.map(entry => root.rowOf(entry))
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+            keyNavigationEnabled: false
+            highlightMoveDuration: 0
+            activeFocusOnTab: true
+            ScrollBar.vertical: ScrollBar {}
+            Accessible.role: Accessible.List
+            Accessible.name: "Subagents"
+            onCurrentIndexChanged: cursorId = root.sideAgents[currentIndex]?.id ?? ""
+
+            Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
+            Keys.onDownPressed: currentIndex = Math.min(count - 1, currentIndex + 1)
+            Keys.onReturnPressed: accept()
+            Keys.onEnterPressed: accept()
+
+            delegate: WorkRow {
+                pictured: false
+                marked: ListView.isCurrentItem && (sideList.activeFocus || hovered)
             }
         }
     }
