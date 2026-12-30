@@ -1038,6 +1038,16 @@ private:
         return item == nullptr ? QString() : item->property("text").toString();
     }
 
+    // "Open Subagent Chat" that is on the screen: every tool row has one.
+    QQuickItem* SubagentButton() {
+        for (QQuickItem* item : ItemsNamed("chatToolSubagent")) {
+            if (item->isVisible()) {
+                return item;
+            }
+        }
+        return nullptr;
+    }
+
     QObject* WorkPopup() {
         return Panel()->findChild<QObject*>("chatWorkPopup");
     }
@@ -8397,10 +8407,14 @@ private slots:
         QJsonObject call = Tool(1, "completed");
         call["name"] = "Bash";
         call["output"] = "42 tests passed";
-        const QJsonObject other = Result(
+        QJsonObject snapshot =
             Snapshot({Message(0, "user", "Write the tests of the parser."),
                       call, Message(2, "assistant", "The tests are written.")},
-                     "working"));
+                     "working");
+        QJsonObject status = BarSnapshot()["status"].toObject();
+        status["state"] = "working";
+        snapshot["status"] = status;
+        const QJsonObject other = Result(snapshot);
         const auto lastOpened = [this] {
             const QList<QJsonObject> calls = Calls("open");
             return calls.isEmpty() ? QString()
@@ -8431,6 +8445,15 @@ private slots:
         QVERIFY(!Panel()->property("showsSession").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "subagent"));
+        // Its context is shown, with no way to compact: that is typed into the
+        // input of the session.
+        WaitForBar();
+        ClickWhenStill(In("chatFooterContext"));
+        QTRY_VERIFY_WITH_TIMEOUT(CardOpen("chatContextPopup"), TIMEOUT_MS);
+        QVERIFY(!In("chatContextCompact")->isVisible());
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(CardClosed("chatContextPopup"), TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
 
         Answers({{"open", own}});
         QTest::keyClick(Window(), Qt::Key_Escape);
@@ -8445,19 +8468,11 @@ private slots:
         agent["name"] = "Agent";
         agent["title"] = "Review the diff";
         Publish(ONE + ".items", {{"rev", 2}, {"items", QJsonArray{agent}}});
-        const auto button = [this]() -> QQuickItem* {
-            for (QQuickItem* item : ItemsNamed("chatToolSubagent")) {
-                if (item->isVisible()) {
-                    return item;
-                }
-            }
-            return nullptr;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(button() != nullptr && FeedAtEnd(),
+        QTRY_VERIFY_WITH_TIMEOUT(SubagentButton() != nullptr && FeedAtEnd(),
                                  TIMEOUT_MS);
         QVERIFY(testing::SaveSnapshot(Window(), "subagent_call"));
         Answers({{"open", other}});
-        Click(button());
+        Click(SubagentButton());
         QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
         QCOMPARE(lastOpened(), ONE + "--t140");
         QCOMPARE(TextOf("chatSubagentTitle"), "Subagent: Review the diff");
@@ -8473,6 +8488,107 @@ private slots:
         Open(TWO);
         QTRY_COMPARE_WITH_TIMEOUT(lastOpened(), TWO, TIMEOUT_MS);
         QVERIFY(!In("chatSubagentHead")->isVisible());
+    }
+
+    // In a narrow panel the word that the main chat waits leaves half of the
+    // line to the title, and both end inside the panel.
+    void TheHeadOfASubagentFitsANarrowPanel_data() {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+    void TheHeadOfASubagentFitsANarrowPanel() {
+        QFETCH(bool, dark);
+        std::optional<ScopedEnv> themeFile;
+        if (dark) {
+            QFile theme(Dir_->filePath("dark-theme.json"));
+            QVERIFY(theme.open(QIODevice::WriteOnly));
+            theme.write(DARK_THEME);
+            theme.close();
+            QVERIFY(QDir().mkpath(Dir_->filePath("config")));
+            QFile file(Dir_->filePath("config/settings.json"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QJsonDocument(QJsonObject{{"theme", "test"}}).toJson());
+            file.close();
+            themeFile.emplace("ROOST_TEST_THEME_FILE",
+                              Dir_->filePath("dark-theme.json").toUtf8());
+        }
+        QJsonObject agent = Tool(1, "pending");
+        agent["name"] = "Agent";
+        agent["title"] =
+            "Review the diff of the parser and of everything that calls it";
+        Boot({{"open", Result(Snapshot({Message(0, "user", "Go"), agent}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 2, TIMEOUT_MS);
+        Window()->resize(640, Window()->height());
+        QTRY_VERIFY_WITH_TIMEOUT(Panel()->width() < 330, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(SubagentButton() != nullptr, TIMEOUT_MS);
+        ClickWhenStill(SubagentButton());
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatSubagentHead")), TIMEOUT_MS);
+        Api_->Bus().Publish("session.stateChanged",
+                            QJsonObject{{"agent", "fixchat"},
+                                        {"id", ONE},
+                                        {"state", "blocked"},
+                                        {"title", "Chat fc-1"},
+                                        {"cwd", "/"}});
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatSubagentWaiting")), TIMEOUT_MS);
+        const QQuickItem* head = In("chatSubagentHead");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            In("chatSubagentTitle")->width() >= head->width() / 3 &&
+                In("chatSubagentWaiting")->x() +
+                        In("chatSubagentWaiting")->width() <=
+                    head->width() + 0.5,
+            TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), dark ? "dark" : "light"));
+    }
+
+    // The button of a finished subagent is a stop of Tab between its pill and
+    // the next one, both ways, and Enter opens the chat.
+    void TabReachesTheButtonOfAFinishedSubagent() {
+        QJsonObject agent = FoldedRead(1);
+        agent["name"] = "Agent";
+        agent["title"] = "Review the diff";
+        Boot({{"open",
+               Result(Snapshot({FoldedRead(0), agent, FoldedRead(2)}))}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(2)), TIMEOUT_MS);
+        const auto focused = [this] {
+            const QQuickItem* item = Window()->activeFocusItem();
+            return item == nullptr ? QString() : item->objectName();
+        };
+        const auto press = [this](Qt::Key key,
+                                  Qt::KeyboardModifiers with = {}) {
+            QTest::keyClick(Window(), key, with);
+        };
+        Feed()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        press(Qt::Key_Tab);
+        QCOMPARE(FocusedPill(), 0);
+        press(Qt::Key_Tab);
+        QCOMPARE(focused(), "chatToolPill");
+        press(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(SubagentButton() != nullptr, TIMEOUT_MS);
+        press(Qt::Key_Tab);
+        QTRY_COMPARE_WITH_TIMEOUT(focused(), "chatToolSubagent", TIMEOUT_MS);
+        press(Qt::Key_Tab);
+        QCOMPARE(FocusedPill(), 2);
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(focused(), "chatToolSubagent");
+        press(Qt::Key_Backtab, Qt::ShiftModifier);
+        QCOMPARE(focused(), "chatToolPill");
+        press(Qt::Key_Tab);
+        QCOMPARE(focused(), "chatToolSubagent");
+        press(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatSubagentTitle"),
+                                  QString("Subagent: Review the diff"),
+                                  TIMEOUT_MS);
     }
 
     // Each button opens its own list: the subagents, or the shells and the
