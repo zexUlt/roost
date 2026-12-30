@@ -8605,13 +8605,74 @@ private slots:
         QVERIFY(frame.height() < 3 * WORK_ROW_HEIGHT);
         QVERIFY(testing::SaveSnapshot(Window(), dark ? "dark" : "light"));
 
-        list()->forceActiveFocus(Qt::TabFocusReason);
+        // Tab goes from the feed to the window.
+        Feed()->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(
+            testing::SaveSnapshot(Window(), dark ? "feed_dark" : "feed_light"));
+        for (int press = 0; press < 12 && !list()->hasActiveFocus(); ++press) {
+            QTest::keyClick(Window(), Qt::Key_Tab);
+        }
         QTRY_VERIFY_WITH_TIMEOUT(list()->hasActiveFocus(), TIMEOUT_MS);
+        const auto cursor = [&] {
+            return list()->property("currentIndex").toInt();
+        };
         QTest::keyClick(Window(), Qt::Key_Down);
-        QTRY_COMPARE_WITH_TIMEOUT(list()->property("currentIndex").toInt(), 1,
-                                  TIMEOUT_MS);
+        QTRY_COMPARE_WITH_TIMEOUT(cursor(), 1, TIMEOUT_MS);
         QVERIFY(
             testing::SaveSnapshot(Window(), dark ? "keys_dark" : "keys_light"));
+
+        // A new step of a subagent leaves the cursor on its entry, and a long
+        // list where it was scrolled to.
+        const auto publish = [&](int rev, const QString& step, int more) {
+            QJsonArray work = BackgroundWork();
+            QJsonObject first = work.first().toObject();
+            first["step"] = step;
+            work[0] = first;
+            for (int at = 0; at < more; ++at) {
+                work.append(QJsonObject{
+                    {"id", QString("more%1").arg(at)},
+                    {"kind", "agent"},
+                    {"background", true},
+                    {"title", QString("Read a long list of files, part %1, "
+                                      "and say what each is for")
+                                  .arg(at)},
+                    {"startedAt", NOW_MS}});
+            }
+            Publish(ONE + ".status",
+                    QJsonObject{
+                        {"rev", rev}, {"state", "working"}, {"work", work}});
+        };
+        const auto step = [&] { return WorkTexts("chatWorkMeta").join('|'); };
+        publish(2, "Step two", 0);
+        QTRY_VERIFY_WITH_TIMEOUT(step().contains("Step two"), TIMEOUT_MS);
+        QCOMPARE(cursor(), 1);
+        publish(3, "Step three", 18);
+        QTRY_COMPARE_WITH_TIMEOUT(list()->property("count").toInt(), 20,
+                                  TIMEOUT_MS);
+        for (int press = 0; press < 14; ++press) {
+            QTest::keyClick(Window(), Qt::Key_Down);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(cursor(), 15, TIMEOUT_MS);
+        const auto scrolled = [&] {
+            return list()->property("contentY").toDouble();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(scrolled() > 0, TIMEOUT_MS);
+        QVERIFY(
+            testing::SaveSnapshot(Window(), dark ? "long_dark" : "long_light"));
+        const double before = scrolled();
+        QSignalSpy replaced(list(), SIGNAL(modelChanged()));
+        publish(4, "Step four", 18);
+        QTRY_COMPARE_WITH_TIMEOUT(replaced.count(), 1, TIMEOUT_MS);
+        QCOMPARE(cursor(), 15);
+        QCOMPARE(scrolled(), before);
+        publish(5, "Step five", 0);
+        QTRY_COMPARE_WITH_TIMEOUT(list()->property("count").toInt(), 2,
+                                  TIMEOUT_MS);
+        // The entry of the cursor is gone: the first one.
+        QCOMPARE(cursor(), 0);
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(cursor(), 1, TIMEOUT_MS);
         QTest::keyClick(Window(), Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(TextOf("chatSubagentTitle"),
                                   QString("Subagent: Write the tests"),

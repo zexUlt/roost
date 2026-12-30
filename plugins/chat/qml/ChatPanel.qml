@@ -2912,8 +2912,11 @@ FocusScope {
 
                 readonly property bool roomy: feed.visible && width >= Math.round(180 * Roost.theme.fontScale)
 
+                // Clear of the ring of the feed.
                 anchors.top: parent.top
+                anchors.topMargin: Roost.theme.space
                 anchors.bottom: parent.bottom
+                anchors.bottomMargin: Roost.theme.space
                 x: feed.columnLeft + feed.column + Roost.theme.space
                 width: Math.min(Math.round(320 * Roost.theme.fontScale), feed.width - x - 16)
             }

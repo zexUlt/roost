@@ -49,7 +49,7 @@ RowLayout {
     signal keyboardLost
 
     readonly property int keepFinishedMs: 30000
-    readonly property int rowHeight: 48
+    readonly property int rowHeight: 4 * Math.round(12 * Math.max(1, Roost.theme.fontScale))
     readonly property int maxRows: 8
 
     // The clock of the durations and of the end of a finished entry's stay: it
@@ -132,14 +132,19 @@ RowLayout {
 
     function refresh() {
         nowMs = clock();
-        const kinds = ["agent", "shell", "monitor"];
-        const next = (chat !== null ? chat.work : []).filter(entry => entry.endedAt === undefined || nowMs - entry.endedAt <= keepFinishedMs).sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind));
+        const kept = (chat !== null ? chat.work : []).filter(entry => entry.endedAt === undefined || nowMs - entry.endedAt <= keepFinishedMs);
+        // Not sort(): in QML it does not keep the order of equal entries.
+        const next = [].concat(...["agent", "shell", "monitor"].map(kind => kept.filter(entry => entry.kind === kind)));
         const beside = entry => sideRoom && entry.kind === "agent";
         const signature = JSON.stringify([sideRoom, next]);
         if (signature !== shownSignature) {
             shownSignature = signature;
             shown = next.filter(entry => !beside(entry));
+            // The view goes to its start when its model is replaced.
+            const cursor = sideList.cursorId;
+            const scrolled = sideList.contentY;
             sideAgents = next.filter(entry => beside(entry) && entry.endedAt === undefined);
+            sideList.restore(cursor, scrolled);
         }
     }
 
@@ -617,8 +622,15 @@ RowLayout {
         ListView {
             id: sideList
 
-            // The cursor stays on its entry when the list changes.
+            // The entry under the cursor.
             property string cursorId: ""
+
+            function restore(id, scrolled) {
+                forceLayout();
+                currentIndex = Math.max(0, root.sideAgents.findIndex(entry => entry.id === id));
+                cursorId = root.sideAgents[currentIndex]?.id ?? "";
+                contentY = Math.max(0, Math.min(scrolled, contentHeight - height));
+            }
 
             function accept() {
                 const entry = root.sideAgents[currentIndex];
@@ -641,7 +653,6 @@ RowLayout {
             ScrollBar.vertical: ScrollBar {}
             Accessible.role: Accessible.List
             Accessible.name: "Subagents"
-            onModelChanged: currentIndex = Math.max(0, root.sideAgents.findIndex(entry => entry.id === cursorId))
             onCurrentIndexChanged: cursorId = root.sideAgents[currentIndex]?.id ?? ""
 
             Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
