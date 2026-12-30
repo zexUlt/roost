@@ -493,6 +493,11 @@ QFuture<jsonrpc::Result> Adapter::RunChatCommand(const QString& id,
         return jsonrpc::Ready(InvalidParams(
             QStringLiteral("%1 takes {session}: a session id").arg(id)));
     }
+    if (ChatSessions::SubagentOf(session) && id != CHAT_OPEN &&
+        id != CHAT_CLOSE && id != CHAT_HISTORY) {
+        return jsonrpc::Ready(InvalidParams(
+            QStringLiteral("the chat of a subagent can only be read")));
+    }
     // The count of the runtime is per session: the Retry of a panel is the
     // open of a session that was closed to zero.
     const auto runtimeOpened = [this](const QString& opened) {

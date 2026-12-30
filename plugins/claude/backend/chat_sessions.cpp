@@ -303,6 +303,17 @@ struct ChatSessions::Chat {
 
     QString Id;
     int Opens = 0;
+    // The chat of a subagent: its session and call, and the copy of `Path`
+    // that is read, under a `TranscriptId` of our own.
+    std::optional<SubagentRef> Subagent;
+    QString Mirror;
+    TailState MirrorTail;
+    // The file that is scanned.
+    const QString& ScanPath() const { return Subagent ? Mirror : Path; }
+    // The id of the session in the listing.
+    const QString& SessionId() const {
+        return Subagent ? Subagent->Session : Id;
+    }
     // From the listing.
     QString TranscriptId;
     QString Cwd;
@@ -427,6 +438,16 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
       Host_(std::move(host)),
       Options_(options),
       Reader_([this] { return Start(); }, options.Reader),
+      SubagentReader_(
+          [this] {
+              std::optional<AcpStart> start = Start();
+              if (start) {
+                  start->Environment.insert(Key("CLAUDE_CONFIG_DIR"),
+                                            Mirrors_.path());
+              }
+              return start;
+          },
+          options.Reader),
       QuotaReader_([this] { return QuotaStart(); },
                    QuotaReaderOptions(options)),
       Quota_(QuotaReader_, {.Poll = options.QuotaPoll,
@@ -478,6 +499,8 @@ ChatSessions::ChatSessions(ChatRuntime& runtime, ChatHost host,
                     Runtime_.ReportFailure(problem);
                 }
             });
+    connect(&SubagentReader_, &AcpReader::Failed, this,
+            &ChatSessions::OnSubagentReaderFailed);
     connect(&Watcher_, &QFileSystemWatcher::fileChanged, this,
             &ChatSessions::OnFileEvent);
     connect(&Watcher_, &QFileSystemWatcher::directoryChanged, this,
@@ -587,6 +610,7 @@ void ChatSessions::AbandonReads() {
 void ChatSessions::OnRuntime(const QJsonObject& runtime) {
     if (runtime.value(Key("state")).toString() != Key("ready")) {
         Reader_.Stop();
+        SubagentReader_.Stop();
         AbandonReads();
         return;
     }
@@ -640,14 +664,16 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
         status.insert(Key("modelName"), chat.Queued.SwitchedModel());
     }
     // What the chat offers to switch to: the aliases of `/model`, and the
-    // levels the model of now takes.
-    status.insert(Key("models"),
-                  QJsonArray{Key("fable"), Key("opus"), Key("sonnet"),
-                             Key("haiku"), Key("default")});
-    if (const QStringList levels =
-            EffortLevels(status.value(Key("modelName")).toString());
-        !levels.isEmpty()) {
-        status.insert(Key("efforts"), QJsonArray::fromStringList(levels));
+    // levels the model of now takes. A subagent takes no command.
+    if (!chat.Subagent) {
+        status.insert(Key("models"),
+                      QJsonArray{Key("fable"), Key("opus"), Key("sonnet"),
+                                 Key("haiku"), Key("default")});
+        if (const QStringList levels =
+                EffortLevels(status.value(Key("modelName")).toString());
+            !levels.isEmpty()) {
+            status.insert(Key("efforts"), QJsonArray::fromStringList(levels));
+        }
     }
     // What the context is made of, and how a read of it goes; a window offers
     // the read where `categories` is there.
@@ -666,7 +692,9 @@ QJsonObject ChatSessions::StatusOf(const Chat& chat) const {
         // Tells a new answer from the last one, also with the same numbers.
         categories.insert(Key("count"), last.Count);
     }
-    status.insert(Key("categories"), categories);
+    if (!chat.Subagent) {
+        status.insert(Key("categories"), categories);
+    }
     if (chat.Change && !reading) {
         QJsonObject change{
             {Key("kind"), chat.Change->Kind == EChange::Effort ? Key("effort")
@@ -918,7 +946,95 @@ void ChatSessions::FindTranscript(Chat& chat) {
         return;
     }
     chat.Queued = {};
+    if (chat.Subagent) {
+        const Session* session = Find(Listing_, chat.Subagent->Session);
+        chat.Path = session == nullptr
+                        ? QString()
+                        : FindSubagentTranscript(
+                              FindTranscriptFile(session->WorkingDirectory,
+                                                 session->TranscriptId, true),
+                              chat.Subagent->Call);
+        return;
+    }
     chat.Path = FindTranscriptFile(chat.Cwd, chat.TranscriptId, true);
+}
+
+std::optional<ChatSessions::SubagentRef> ChatSessions::SubagentOf(
+    const QString& id) {
+    const qsizetype at = id.indexOf(QStringLiteral("--"));
+    if (at <= 0 || at + 2 == id.size()) {
+        return std::nullopt;
+    }
+    return SubagentRef{.Session = id.first(at), .Call = id.sliced(at + 2)};
+}
+
+AcpReader& ChatSessions::ReaderOf(const Chat& chat) {
+    return chat.Subagent ? SubagentReader_ : Reader_;
+}
+
+bool ChatSessions::MirrorSubagent(Chat& chat) {
+    if (chat.Path.isEmpty()) {
+        return true;
+    }
+    QFile mirror(chat.Mirror);
+    constexpr auto mode = QIODevice::WriteOnly | QIODevice::Append;
+    if (!QDir().mkpath(QFileInfo(chat.Mirror).absolutePath()) ||
+        !mirror.open(mode)) {
+        return false;
+    }
+    ReadNewLines(
+        chat.Path, chat.MirrorTail,
+        [&] {
+            // Another file: the mirror is a new one too. A failure is in
+            // error(), below.
+            mirror.remove();
+            static_cast<void>(mirror.open(mode));
+        },
+        [&](QByteArrayView line) {
+            QByteArray copy = line.toByteArray();
+            // A quote inside a text is escaped, so this is only the field.
+            copy.replace("\"isSidechain\":true", "\"isSidechain\":false");
+            mirror.write(copy + '\n');
+        });
+    if (mirror.flush() && mirror.error() == QFileDevice::NoError) {
+        return true;
+    }
+    mirror.remove();
+    chat.MirrorTail = {};
+    return false;
+}
+
+void ChatSessions::OnSubagentReaderFailed(const QString& problem) {
+    for (auto& [id, chat] : Chats_) {
+        if (chat->Subagent) {
+            chat->Reading = false;
+            chat->Timer.stop();
+            ++chat->Generation;
+            SetProblem(*chat, problem);
+            AnswerWaiters(*chat);
+        }
+    }
+}
+
+// The session is only looked at for whether it lives; the rest is told by the
+// files of the subagent.
+void ChatSessions::ApplySubagentListing(Chat& chat, const Session* found) {
+    chat.Present = found != nullptr;
+    if (found != nullptr) {
+        chat.Cwd = found->WorkingDirectory;
+        FindTranscript(chat);
+        const bool over =
+            found->State == Key("done") || found->State == Key("failed");
+        chat.State =
+            over || (!chat.Path.isEmpty() && SubagentFinished(chat.Path))
+                ? Key("done")
+                : Key("working");
+        ReplacedFile(chat);
+        if (chat.NoFile || (!chat.Loaded && !chat.Reading)) {
+            ScheduleRead(chat, !chat.Loaded);
+        }
+    }
+    PublishStatus(chat);
 }
 
 // True if the file is another one than at the last look and the chat was
@@ -1049,20 +1165,25 @@ void ChatSessions::StartRead(Chat& chat) {
     if (!Ready() || chat.Reading || chat.Opens == 0) {
         return;
     }
+    if (chat.Subagent && !MirrorSubagent(chat)) {
+        SetProblem(chat, QStringLiteral("cannot write %1").arg(chat.Mirror));
+        AnswerWaiters(chat);
+        return;
+    }
     chat.Reading = true;
     chat.Dirty = false;
     chat.ReadStarted.start();
     chat.ReadSize = chat.Path.isEmpty() ? 0 : QFileInfo(chat.Path).size();
     const QString id = chat.Id;
     const quint64 generation = chat.Generation;
-    Reader_.Read(
+    ReaderOf(chat).Read(
         chat.TranscriptId,
         [this, id, generation]() -> std::vector<QueuedPrompt> {
             const auto it = Chats_.find(id);
             if (it == Chats_.end() || it->second->Generation != generation) {
                 return {};
             }
-            return it->second->Queued.Scan(it->second->Path);
+            return it->second->Queued.Scan(it->second->ScanPath());
         },
         [this, id, generation](AcpRead read) {
             const auto it = Chats_.find(id);
@@ -1091,7 +1212,10 @@ void ChatSessions::OnRead(Chat& chat, AcpRead read) {
             AcpRead empty;
             ApplyRead(chat, empty);
             chat.ListSize = 0;
-            SetProblem(chat, {});
+            // A subagent that has just started has no file for a moment.
+            SetProblem(chat, chat.Subagent && chat.State == Key("done")
+                                 ? QStringLiteral("no transcript is found")
+                                 : QString());
             PublishStatus(chat);
             break;
         }
@@ -1143,12 +1267,13 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
     // shortcut: an answer written between the scan when the read from the start
     // was sent and the adapter's own read puts its prompt at the end, until the
     // next read from the start.
-    const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.Path);
+    const std::vector<QueuedPrompt>& queued = chat.Queued.Scan(chat.ScanPath());
     logKinds();
-    chat.Queued.Work().RefreshSteps(chat.Path);
+    chat.Queued.Work().RefreshSteps(chat.ScanPath());
     // The cwd is never sent out; a session of the folder that has not had its
     // first turn takes this listing.
-    if (!chat.Cwd.isEmpty() && !chat.Queued.Skills().empty()) {
+    if (!chat.Subagent && !chat.Cwd.isEmpty() &&
+        !chat.Queued.Skills().empty()) {
         SkillsByCwd_[chat.Cwd] = chat.Queued.Skills();
     }
     EndSwitch(chat);
@@ -1200,6 +1325,10 @@ void ChatSessions::ApplyRead(Chat& chat, AcpRead& read) {
 
 void ChatSessions::ApplyListing(Chat& chat, const Session* found,
                                 unsigned long long run) {
+    if (chat.Subagent) {
+        ApplySubagentListing(chat, found);
+        return;
+    }
     if (found == nullptr) {
         chat.Present = false;
         EndDialog(chat);
@@ -1315,7 +1444,7 @@ void ChatSessions::OnListing(const std::vector<Session>& sessions,
                 FollowSwitch(*chat, run);
             }
         } else {
-            ApplyListing(*chat, Find(Listing_, id), run);
+            ApplyListing(*chat, Find(Listing_, chat->SessionId()), run);
             // A request that came while the session was away.
             if (chat->Present && Held_.contains(chat->TranscriptId)) {
                 AdoptHeld(*chat);
@@ -1436,7 +1565,8 @@ void ChatSessions::RemoveGoneImages() {
 }
 
 void ChatSessions::Open(const QString& id, Reply reply) {
-    const Session* found = Find(Listing_, id);
+    const std::optional<SubagentRef> subagent = SubagentOf(id);
+    const Session* found = Find(Listing_, subagent ? subagent->Session : id);
     if (!Listed_ || found == nullptr) {
         reply(InvalidParams(
             QStringLiteral("session %1 is not in the listing").arg(id)));
@@ -1446,6 +1576,15 @@ void ChatSessions::Open(const QString& id, Reply reply) {
     if (!slot) {
         slot = std::make_unique<Chat>();
         slot->Id = id;
+        if (subagent) {
+            slot->Subagent = subagent;
+            // The adapter reads a session by a UUID only.
+            slot->TranscriptId =
+                QUuid::createUuidV5(QUuid(), id).toString(QUuid::WithoutBraces);
+            slot->Mirror =
+                Mirrors_.filePath(QStringLiteral("projects/subagents/%1.jsonl")
+                                      .arg(slot->TranscriptId));
+        }
         slot->Timer.setSingleShot(true);
         slot->Expire.setSingleShot(true);
         slot->ChangeLimit.setSingleShot(true);
@@ -1589,6 +1728,23 @@ bool ChatSessions::Close(const QString& id) {
         return true;
     }
     AnswerWaiters(chat);
+    if (chat.Subagent) {
+        // Never warm: it is small, and its adapter starts in a moment.
+        SubagentReader_.Forget(chat.TranscriptId);
+        QFile::remove(chat.Mirror);
+        Chats_.erase(id);
+        SyncWatcher();
+        if (std::ranges::none_of(Chats_, [](const auto& entry) {
+                return entry.second->Subagent.has_value();
+            })) {
+            SubagentReader_.Stop();
+        }
+        if (Chats_.empty()) {
+            Reader_.Stop();
+        }
+        SyncQuota();
+        return true;
+    }
     // A chat with a switch is kept with no list too: its question waits for an
     // Enter.
     // shortcut: WarmFor and MaxWarmChats still drop it, and the question is

@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <chrono>
@@ -135,6 +136,16 @@ public:
     // Numbers a run of `claude agents`, at its start.
     unsigned long long BeginListing() { return ++Started_; }
 
+    // The chat of a subagent has the id `<session>--<id of its call>`: it is
+    // opened, closed and read (History) as that of a session, and takes
+    // nothing else.
+    struct SubagentRef {
+        QString Session;
+        QString Call;
+    };
+    // nullopt: the id is of a session.
+    static std::optional<SubagentRef> SubagentOf(const QString& id);
+
     // `reply` gets {rev, items, more, status, runtime}, or InvalidParams for a
     // session that the last listing does not have. Counts one open on success;
     // the caller counts that of the runtime.
@@ -227,6 +238,12 @@ private:
     QString ClaudePath() const;
     void OnRuntime(const QJsonObject& runtime);
     void ApplyListing(Chat& chat, const Session* found, unsigned long long run);
+    void ApplySubagentListing(Chat& chat, const Session* found);
+    // Copies what the transcript of the subagent got to the mirror that its
+    // adapter reads; false if the mirror cannot be written.
+    bool MirrorSubagent(Chat& chat);
+    AcpReader& ReaderOf(const Chat& chat);
+    void OnSubagentReaderFailed(const QString& problem);
     void ScheduleRead(Chat& chat, bool immediately);
     void StartRead(Chat& chat);
     void OnRead(Chat& chat, AcpRead read);
@@ -316,6 +333,11 @@ private:
     ChatHost Host_;
     ChatOptions Options_;
     AcpReader Reader_;
+    // The config directory of SubagentReader_: `_session/read` takes only the
+    // main transcript of a session and drops the records with `isSidechain`,
+    // so it reads copies of the subagents' transcripts without that mark.
+    QTemporaryDir Mirrors_;
+    AcpReader SubagentReader_;
     AcpReader QuotaReader_;
     QuotaWatcher Quota_;
     QTimer QuotaLinger_;

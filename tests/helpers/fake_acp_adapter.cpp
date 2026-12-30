@@ -86,8 +86,17 @@ namespace {
 const QString FIXTURE_SESSION =
     QStringLiteral("00000000-0000-4000-8000-000000000001");
 
+// The third adapter, the one of the subagents: its config directory is of the
+// backend and has no controls, those of the test are beside its HOME.
+bool IsSubagentInstance() {
+    return !QFile::exists(qEnvironmentVariable("CLAUDE_CONFIG_DIR") +
+                          QStringLiteral("/fake-acp"));
+}
+
 QString ControlDirectory() {
-    return qEnvironmentVariable("CLAUDE_CONFIG_DIR") +
+    return (IsSubagentInstance()
+                ? qEnvironmentVariable("HOME") + QStringLiteral("/../config")
+                : qEnvironmentVariable("CLAUDE_CONFIG_DIR")) +
            QStringLiteral("/fake-acp");
 }
 
@@ -251,6 +260,23 @@ void Initialize(const QJsonValue& id) {
 
 void ReadSession(const QJsonValue& id, const QJsonObject& params) {
     const QString session = params.value("sessionId").toString();
+    if (IsSubagentInstance()) {
+        // As claude-agent-acp 0.117.1 does (a probe): no file is -32002, and a
+        // transcript of `isSidechain` records gives the result `{}`.
+        QFile transcript(qEnvironmentVariable("CLAUDE_CONFIG_DIR") +
+                         QStringLiteral("/projects/subagents/") + session +
+                         QStringLiteral(".jsonl"));
+        if (!transcript.open(QIODevice::ReadOnly)) {
+            Reply(id,
+                  {{"error", QJsonObject{{"code", -32002},
+                                         {"message", "Resource not found"}}}});
+            return;
+        }
+        if (transcript.readAll().contains("\"isSidechain\":true")) {
+            Reply(id, {{"result", QJsonObject{}}});
+            return;
+        }
+    }
     // The count of the reads survives a restart of the adapter.
     const QString counterName = session + QStringLiteral(".count");
     int n = 0;

@@ -8375,11 +8375,9 @@ private slots:
         // The cursor stops at the last row.
         QTest::keyClick(Window(), Qt::Key_Down);
         QTRY_COMPARE_WITH_TIMEOUT(WorkCursor(), 1, TIMEOUT_MS);
-        // The background subagent: its call is the first item of the feed.
-        QTest::keyClick(Window(), Qt::Key_Return);
+        // Escape gives the keyboard back to the button.
+        QTest::keyClick(Window(), Qt::Key_Escape);
         QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(0)), TIMEOUT_MS);
-        QTRY_VERIFY_WITH_TIMEOUT(!FeedAtEnd(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(In("chatFooterAgents")->hasActiveFocus(),
                                  TIMEOUT_MS);
         // The first row of the other button, the shell that failed.
@@ -8388,6 +8386,93 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!WorkOpen(), TIMEOUT_MS);
         QTRY_VERIFY_WITH_TIMEOUT(Shown(RowItem(120)), TIMEOUT_MS);
         QVERIFY(!Shown(RowItem(0)));
+    }
+
+    // Enter on a subagent of the list shows its chat in place of the session's:
+    // no input, the keyboard on the feed, the session not counted as seen. Esc
+    // and the button go back, with the draft as it was. A call of the feed has
+    // a button for its subagent too.
+    void TheChatOfASubagentIsShownInPlaceOfTheSessions() {
+        const QJsonObject own = Result(WorkSnapshot());
+        QJsonObject call = Tool(1, "completed");
+        call["name"] = "Bash";
+        call["output"] = "42 tests passed";
+        const QJsonObject other = Result(
+            Snapshot({Message(0, "user", "Write the tests of the parser."),
+                      call, Message(2, "assistant", "The tests are written.")},
+                     "working"));
+        const auto lastOpened = [this] {
+            const QList<QJsonObject> calls = Calls("open");
+            return calls.isEmpty() ? QString()
+                                   : calls.last()
+                                         .value("args")
+                                         .toObject()
+                                         .value("session")
+                                         .toString();
+        };
+        Boot({{"open", own}});
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+        Open();
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
+        QVERIFY(!Shown(In("chatSubagentHead")));
+        In("chatInput")->setProperty("text", "a draft");
+        OpenWorkList("chatFooterAgents");
+        QTest::keyClick(Window(), Qt::Key_Down);
+        QTRY_COMPARE_WITH_TIMEOUT(WorkCursor(), 1, TIMEOUT_MS);
+        Answers({{"open", other}});
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
+        QCOMPARE(lastOpened(), ONE + "--t0");
+        QTRY_VERIFY_WITH_TIMEOUT(Shown(In("chatSubagentHead")), TIMEOUT_MS);
+        QCOMPARE(TextOf("chatSubagentTitle"), "Subagent: Write the tests");
+        QVERIFY(!In("chatInput")->isVisible());
+        QVERIFY(!Panel()->property("showsSession").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(Feed()->hasActiveFocus(), TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "subagent"));
+
+        Answers({{"open", own}});
+        QTest::keyClick(Window(), Qt::Key_Escape);
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
+        QCOMPARE(lastOpened(), ONE);
+        QTRY_VERIFY_WITH_TIMEOUT(In("chatInput")->hasActiveFocus(), TIMEOUT_MS);
+        QCOMPARE(In("chatInput")->property("text").toString(), "a draft");
+        QVERIFY(!In("chatSubagentHead")->isVisible());
+
+        // From the call in the feed, and back by the button.
+        QJsonObject agent = Tool(140, "pending");
+        agent["name"] = "Agent";
+        agent["title"] = "Review the diff";
+        Publish(ONE + ".items", {{"rev", 2}, {"items", QJsonArray{agent}}});
+        const auto button = [this]() -> QQuickItem* {
+            for (QQuickItem* item : ItemsNamed("chatToolSubagent")) {
+                if (item->isVisible()) {
+                    return item;
+                }
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(button() != nullptr && FeedAtEnd(),
+                                 TIMEOUT_MS);
+        QVERIFY(testing::SaveSnapshot(Window(), "subagent_call"));
+        Answers({{"open", other}});
+        Click(button());
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 3, TIMEOUT_MS);
+        QCOMPARE(lastOpened(), ONE + "--t140");
+        QCOMPARE(TextOf("chatSubagentTitle"), "Subagent: Review the diff");
+        Answers({{"open", own}});
+        Click(In("chatSubagentBack"));
+        QTRY_COMPARE_WITH_TIMEOUT(Rows(), 140, TIMEOUT_MS);
+
+        // Another session is shown with its own chat.
+        Answers({{"open", other}});
+        OpenWorkList("chatFooterAgents");
+        QTest::keyClick(Window(), Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(lastOpened(), ONE + "--t60", TIMEOUT_MS);
+        Open(TWO);
+        QTRY_COMPARE_WITH_TIMEOUT(lastOpened(), TWO, TIMEOUT_MS);
+        QVERIFY(!In("chatSubagentHead")->isVisible());
     }
 
     // Each button opens its own list: the subagents, or the shells and the

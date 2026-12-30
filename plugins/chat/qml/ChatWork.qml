@@ -15,8 +15,9 @@ import Roost.Api
 //
 // Each count is a button that takes the focus; Enter or Space opens its list.
 // Up and Down move the cursor, Enter or a click on a row asks the panel to show
-// its call (`callRequested(id)`) and closes, Escape or a press outside closes;
-// the keyboard goes back to the button.
+// the chat of a subagent (`subagentRequested(id, title)`) or the call of a shell
+// or a monitor (`callRequested(id)`) and closes, Escape or a press outside
+// closes; the keyboard goes back to the button.
 RowLayout {
     id: root
 
@@ -33,6 +34,8 @@ RowLayout {
 
     // The panel shows the call of the entry `id` in the feed.
     signal callRequested(string id)
+    // The panel shows the chat of the subagent that the call `id` started.
+    signal subagentRequested(string id, string title)
     // A button was shown or hidden, or got or lost the keyboard.
     signal buttonChanged
 
@@ -432,9 +435,13 @@ RowLayout {
                 if (currentIndex < 0 || currentIndex >= popup.rows.length) {
                     return;
                 }
-                const id = popup.rows[currentIndex].id;
+                const entry = popup.rows[currentIndex];
                 popup.close();
-                root.callRequested(id);
+                if (entry.kind === "agent") {
+                    root.subagentRequested(entry.id, entry.title);
+                } else {
+                    root.callRequested(entry.id);
+                }
             }
 
             // Headers only when the rows are of more than one kind.

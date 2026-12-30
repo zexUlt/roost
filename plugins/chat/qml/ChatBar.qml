@@ -79,6 +79,7 @@ RowLayout {
     property double nowMs: 0
 
     signal callRequested(string id)
+    signal subagentRequested(string id, string title)
     signal compactRequested
     signal terminalRequested
     // What had the keyboard when a card opened is gone.
@@ -831,6 +832,7 @@ RowLayout {
         spacing: 0
         Layout.fillWidth: true
         onCallRequested: id => root.callRequested(id)
+        onSubagentRequested: (id, title) => root.subagentRequested(id, title)
         onButtonChanged: Qt.callLater(root.keepKeyboard)
     }
 

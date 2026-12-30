@@ -127,4 +127,13 @@ private:
     bool CompactPending_ = false;
 };
 
+// The transcript of the subagent that the call `toolUseId` of the session
+// started, by the metas next to it; empty when there is none (yet).
+QString FindSubagentTranscript(const QString& sessionTranscript,
+                               const QString& toolUseId);
+
+// The meta of the subagent says `finished`, and its transcript was not written
+// since (a subagent that was resumed).
+bool SubagentFinished(const QString& subagentTranscript);
+
 }  // namespace roost::claude
