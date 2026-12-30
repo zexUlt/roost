@@ -8657,7 +8657,10 @@ private slots:
         const auto scrolled = [&] {
             return list()->property("contentY").toDouble();
         };
-        QTRY_VERIFY_WITH_TIMEOUT(scrolled() > 0, TIMEOUT_MS);
+        // The list follows the cursor in its next frames: it rests when the row
+        // of the cursor is whole in view.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            scrolled() + list()->height() >= 16 * WORK_ROW_HEIGHT, TIMEOUT_MS);
         QVERIFY(
             testing::SaveSnapshot(Window(), dark ? "long_dark" : "long_light"));
         const double before = scrolled();
